@@ -116,7 +116,7 @@ cash_flow_annual_head = cash_flow_annual.head(num_rows)
 
 list_of_fcf = []
 list_of_fcf_growth_rate = []
-list_of_pe_ratios = []
+list_of_pfcf_ratios = []
 
 # Loop through all the financial statements simultaneously
 for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income_statement_head.iterrows())), reversed(list(balance_sheet_annual_head.iterrows())), reversed(list(cash_flow_annual_head.iterrows()))):
@@ -141,6 +141,7 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
         # Calculate Free Cash Flow (FCF)
         capitalExpenditures = int(cash_row['capitalExpenditures']) if cash_row['capitalExpenditures'] != "None" else 0
         freeCashFlow = cash_row['operatingCashflow'] - capitalExpenditures
+        freeCashFlowPerShare = freeCashFlow/balance_row['commonStockSharesOutstanding']
 
         workingCapital = balance_row['totalCurrentAssets'] - balance_row['totalCurrentLiabilities']
         treasuryStock = int(balance_row['treasuryStock']) if balance_row['treasuryStock'] != "None" else 0
@@ -212,7 +213,7 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
 
         # Add the pe ratio to the list of pe ratios
         if close_price is not None:
-            list_of_pe_ratios.append(float(close_price)/earningsPerShare)
+            list_of_pfcf_ratios.append(float(close_price)/freeCashFlowPerShare)
 
         prevRevenue = income_row['totalRevenue']
         prevNetIncome = income_row['netIncome']
@@ -228,7 +229,7 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
         prevFreeCashFlow = freeCashFlow
         prevCashAndCashEquivalents = balance_row['cashAndShortTermInvestments']
         
-
+# Generate the list of future free cash flows
 def generate_ffcf(last_fcf, average_fcf_growth_rate, years):
 
     # Initialize the list of future free cash flows
@@ -242,11 +243,54 @@ def generate_ffcf(last_fcf, average_fcf_growth_rate, years):
 
     return list_of_ffcf
 
-def discounted_cash_flow(last_fcf, average_fcf_growth_rate, average_pe_ratio, years):
+# Get the present value of a future projected value
+def pv_of_fv(future_value, discount_rate, year):
+    return future_value/((1+discount_rate)**year)
 
-    # Get the list of the future free cash flows for the next 8 years
+# Generate the list of present values of the future free cash flows
+def generate_pv_ffcf(list_of_ffcf, discount_rate):
+
+    # Initialize empty list of future free cash flows
+    list_of_pv_ffcf = []
+
+    # Iterate through the list of future free cash flows
+    for i, ffcf in enumerate(list_of_ffcf, start=1):
+        current_pv_ffcf = pv_of_fv(ffcf, discount_rate, i)
+        list_of_pv_ffcf.append(current_pv_ffcf)
+
+    return list_of_pv_ffcf
+
+def nm_discounted_cash_flow(last_fcf, average_fcf_growth_rate, average_pfcf_ratio, years):
+
+    # Get the list of the future free cash flows for the next X years
     list_of_ffcf = generate_ffcf(last_fcf, average_fcf_growth_rate, years)
-    print(list_of_ffcf)
+
+    # Get the last future free cash flow value
+    last_ffcf = list_of_ffcf[-1]
+
+    # Calculate the terminal value of the future free cash flows
+    discount_rate = 0.15
+    terminal_value = last_ffcf * average_pfcf_ratio
+
+    # Get the list of present value future free cash flows
+    list_of_pv_ffcf = generate_pv_ffcf(list_of_ffcf, discount_rate)
+
+    # Get the last present value of the future free cash flows
+    last_pv_ffcf = list_of_pv_ffcf[-1]
+
+    # Get the present terminal value
+    pv_terminal_value = last_pv_ffcf * average_pfcf_ratio
+
+    return sum(list_of_pv_ffcf) + pv_terminal_value
+
+# 
+def terminal_value(last_value, perpetual_growth_rate, discount_rate):
+    return (last_value * (1 + perpetual_growth_rate))/(discount_rate - perpetual_growth_rate)
+
+def discounted_cash_flow(last_fcf, average_fcf_growth_rate, years):
+
+    # Get the list of the future free cash flows for the next X years
+    list_of_ffcf = generate_ffcf(last_fcf, average_fcf_growth_rate, years)
 
     # Get the last future free cash flow value
     last_ffcf = list_of_ffcf[-1]
@@ -254,52 +298,42 @@ def discounted_cash_flow(last_fcf, average_fcf_growth_rate, average_pe_ratio, ye
     # Calculate the terminal value of the future free cash flows
     perpetual_growth_rate = 0.025
     discount_rate = 0.1
-    # terminal_value = (last_ffcf * (1 + perpetual_growth_rate))/(discount_rate - perpetual_growth_rate)
-    terminal_value = last_ffcf * average_pe_ratio
+    future_terminal_value = terminal_value(last_ffcf, perpetual_growth_rate, discount_rate)
 
     # Initialize empty list of future free cash flows
-    list_of_pv_ffcf = []
+    list_of_pv_ffcf = generate_pv_ffcf(list_of_ffcf, discount_rate)
 
-    # Iterate through the list of future free cash flows
-    for i, ffcf in enumerate(list_of_ffcf, start=1):
-        current_pv_ffcf = ffcf/((1+discount_rate)**i)
-        list_of_pv_ffcf.append(current_pv_ffcf)
+    # Get the present value of the future terminal value
+    pv_terminal_value = pv_of_fv(future_terminal_value, discount_rate, years+1)
 
-    # Get the last present value of the future free cash flows
-    last_pv_ffcf = list_of_pv_ffcf[-1]
+    # 
+    return sum(list_of_pv_ffcf) + pv_terminal_value
 
-    # Get the present value
-    pv_terminal_value =  (last_pv_ffcf * (1 + perpetual_growth_rate))/(discount_rate - perpetual_growth_rate)
-    # print("Old PV Terminal")
-    # print(pv_terminal_value)
-    pv_terminal_value = terminal_value*((1+discount_rate)**10)
-    # print("New PV Terminal")
-    # print(pv_terminal_value)
-
-    # return sum(list_of_pv_ffcf) + pv_terminal_value
-    return sum(list_of_pv_ffcf)
-
-last_fcf = prevFreeCashFlow
-# average_fcf_growth_rate = 20
+# Get the average growth rate of free cash flows
 average_fcf_growth_rate = (sum(list_of_fcf_growth_rate) / len(list_of_fcf_growth_rate))*0.7
-list_of_pe_ratios = [pe_ratio for pe_ratio in list_of_pe_ratios if pe_ratio >= 0]
-average_pe_ratio = (sum(list_of_pe_ratios) / len(list_of_pe_ratios))
-number_of_years = 10
 
 print("Average Growth Rate")
 print(average_fcf_growth_rate)
 
-print("Average PE")
-print(average_pe_ratio)
+# Get the total discounted cash flow value over the next 10 years
+number_of_years = 10
+total_discounted_cash_flow_value = discounted_cash_flow(prevFreeCashFlow, average_fcf_growth_rate, number_of_years) + prevCashAndCashEquivalents - prevLiabilities
 
-total_discounted_cash_flow_value = discounted_cash_flow(last_fcf, average_fcf_growth_rate, average_pe_ratio, number_of_years) + prevCashAndCashEquivalents - prevLiabilities
+# Filter out the negative PE ratios
+list_of_pfcf_ratios = [pe_ratio for pe_ratio in list_of_pfcf_ratios if pe_ratio >= 0]
 
-print("Total DCF Value")
-print(total_discounted_cash_flow_value)
+# Get the average price to free cash 
+average_pfcf_ratio = (sum(list_of_pfcf_ratios) / len(list_of_pfcf_ratios))
+print("Average Price to Free cash flow ratio")
+print(average_pfcf_ratio)
 
+discounted_cash_flow_value_per_share = total_discounted_cash_flow_value/prevSharesOutstanding
 print("Total DCF Value per share")
-print(total_discounted_cash_flow_value/prevSharesOutstanding)
+print(discounted_cash_flow_value_per_share)
 
-# currentTimestampSeconds = int(time.time())
-filename = f"{ticker}_annual.csv"
-income_balance_sheet.to_csv(filename, index=False)
+safety_margin = 0.3
+safety_discounted_cash_flow_value_per_share = discounted_cash_flow_value_per_share * (1 - safety_margin)
+print("Total DCF Value per share after margin")
+print(safety_discounted_cash_flow_value_per_share)
+
+income_balance_sheet.to_csv(f"{ticker}_annual.csv", index=False)

@@ -14,21 +14,16 @@ def sum_all_values(values):
 
     print(sum)
     return sum
+
+# Get the present value of a future projected value
+def pv_of_fv(future_value, discount_rate, year):
+    return future_value/((1+discount_rate)**year)
     
+terminal_value = 583536
+discount_rate = 0.095
+year = 10
 
-numbers = [
-    20000,
-    21800,
-    23762,
-    25901,
-    28232,
-    30772,
-    33542,
-    36561,
-    39851
-]
-
-for count, number in enumerate(numbers, start=1):
-    print(number)
-# print(sum(numbers))
-# print(formatted_growth_percentage(50, 100))
+print(pv_of_fv(terminal_value, discount_rate, year))
+# test calculating the PV terminal value
+# def pv_terminal_value_of_fv(terminal_value, discount_rate, year):
+#     return pv_of_fv(terminal_value, dis)
