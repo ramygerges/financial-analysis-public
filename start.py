@@ -5,6 +5,8 @@ import requests
 from alpha_vantage.fundamentaldata import FundamentalData
 import time
 from datetime import datetime, timedelta
+# dog.py
+from perpetuity_discounted_cash_flow import PerpetuityDiscountedCashFlow
 
 from dotenv import load_dotenv
 load_dotenv()
@@ -322,6 +324,25 @@ print(average_fcf_growth_rate)
 
 # Get the total discounted cash flow value over the next 10 years
 years = 10
+
+perpetuity_discounted_cash_flow = PerpetuityDiscountedCashFlow(
+    ticker, 
+    average_fcf_growth_rate, 
+    prevFreeCashFlow,
+    years,
+    prevSharesOutstanding,
+    0.1, # discount_rate
+    prevCashAndCashEquivalents,
+    prevLiabilities
+)
+
+print("Perpetuity Discounted Cash Flow")
+print(perpetuity_discounted_cash_flow.discounted_cash_flow_value())
+
+print("Perpetuity Discounted Cash Flow Per Share")
+print(perpetuity_discounted_cash_flow.discounted_cash_flow_value_per_share())
+
+
 total_discounted_cash_flow_value = discounted_cash_flow(prevFreeCashFlow, average_fcf_growth_rate, years) + prevCashAndCashEquivalents - prevLiabilities
 
 # Filter out the negative PE ratios
@@ -335,6 +356,9 @@ print("Average Price to Free cash flow ratio")
 print(average_pfcf_ratio)
 
 discounted_cash_flow_value_per_share = total_discounted_cash_flow_value/prevSharesOutstanding
+print("Total DCF Value")
+print(total_discounted_cash_flow_value)
+
 print("Total DCF Value per share")
 print(discounted_cash_flow_value_per_share)
 

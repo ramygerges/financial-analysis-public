@@ -1,6 +1,7 @@
 # discounted_cash_flow.py
-class DiscountedCashFlow:
+from abc import ABC, abstractmethod
 
+class DiscountedCashFlow(ABC):
 
     def __init__(self, 
                  ticker, 
@@ -27,8 +28,9 @@ class DiscountedCashFlow:
         pass
 
     @abstractmethod
-    def discounted_cash_flow_value_pershare(self) -> float:
+    def discounted_cash_flow_value_per_share(self) -> float:
         pass
+
     @abstractmethod
     def terminal_value(last_value, perpetual_growth_rate, discount_rate) -> int:
         pass
@@ -63,7 +65,7 @@ class DiscountedCashFlow:
 
         # Iterate through the list of future free cash flows
         for i, future_free_cash_flow in enumerate(future_free_cash_flows, start=1):
-            current_pv_ffcf = self.get_future_value_as_present_value(future_free_cash_flow, self.discount_rate, i)
+            current_pv_ffcf = self.get_future_value_as_present_value(future_free_cash_flow, i)
             present_value_future_free_cash_flows.append(current_pv_ffcf)
 
         return present_value_future_free_cash_flows
