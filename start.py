@@ -42,7 +42,6 @@ balance_sheet_annual[0]['fiscalDateEnding'] = pd.to_datetime(balance_sheet_annua
 
 # Format the balance sheet numbers as integers
 balance_sheet_annual[0]['totalAssets'] = balance_sheet_annual[0]['totalAssets'].astype(int)
-balance_sheet_annual[0]['totalLiabilities'] = balance_sheet_annual[0]['totalLiabilities'].astype(int)
 balance_sheet_annual[0]['commonStockSharesOutstanding'] = balance_sheet_annual[0]['commonStockSharesOutstanding'].astype(int)
 balance_sheet_annual[0]['totalShareholderEquity'] = balance_sheet_annual[0]['totalShareholderEquity'].astype(int)
 
@@ -61,11 +60,14 @@ income_balance_sheet = pd.DataFrame()
 def format_big_number(numeric_str):
     num = float(numeric_str)
     
-    if abs(num) >= 1_000_000_000:  # Check if the number is in billions
+    # Check if the number is in billions
+    if abs(num) >= 1_000_000_000:
         formatted = f"{num / 1_000_000_000:.2f}B"
-    elif abs(num) >= 1_000_000:  # Check if the number is in millions
+    # Check if the number is in millions
+    elif abs(num) >= 1_000_000:
         formatted = f"{num / 1_000_000:.2f}M"
-    else:  # Handle smaller numbers
+    # Handle smaller numbers
+    else:
         formatted = f"{num:.2f}"
 
     return formatted
@@ -139,27 +141,29 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
         freeCashFlow = cash_row['operatingCashflow'] - capitalExpenditures
         freeCashFlowPerShare = freeCashFlow/balance_row['commonStockSharesOutstanding']
 
+
+        totalLiabilities = int(balance_row['totalLiabilities']) if balance_row['totalLiabilities'] != "None" else 1
         totalCurrentAssets = int(balance_row['totalCurrentAssets']) if balance_row['totalCurrentAssets'] != "None" else 0
         totalCurrentLiabilities = int(balance_row['totalCurrentLiabilities']) if balance_row['totalCurrentLiabilities'] != "None" else 1
         workingCapital = totalCurrentAssets - totalCurrentLiabilities
-        treasuryStock = int(balance_row['treasuryStock']) if balance_row['treasuryStock'] != "None" else 0
+        treasuryStock = float(balance_row['treasuryStock']) if balance_row['treasuryStock'] != "None" else 0
         assetsLessIntangibleAssets = balance_row['totalAssets'] - int(balance_row['intangibleAssets']) if balance_row['intangibleAssets'] != "None" else balance_row['totalAssets']
-        totalAssetsToTotalLiabilities = float(assetsLessIntangibleAssets/balance_row['totalLiabilities'])
+        totalAssetsToTotalLiabilities = float(assetsLessIntangibleAssets/totalLiabilities)
         currentRatio = float(totalCurrentAssets/totalCurrentLiabilities)
         bookValuePerShare = balance_row['totalShareholderEquity']/balance_row['commonStockSharesOutstanding']
-        assetsLessLiabilities = assetsLessIntangibleAssets - balance_row['totalLiabilities']
+        assetsLessLiabilities = assetsLessIntangibleAssets - totalLiabilities
         grossProfitMargin = income_row['grossProfit']/income_row['totalRevenue']
         netProfitMargin = income_row['netIncome']/income_row['totalRevenue']
         earningsPerShare = income_row['netIncome']/balance_row['commonStockSharesOutstanding']
         
         # Calculate Invested Capital
-        investedCapital = balance_row['totalLiabilities'] + balance_row['totalShareholderEquity']
+        investedCapital = totalLiabilities + balance_row['totalShareholderEquity']
 
         # Calculate the Return on Capital (ROC)
         returnOnCapital = float(income_row['netIncome'] / investedCapital)
 
         # Must be less than one
-        debtToEquity = balance_row['totalLiabilities']/balance_row['totalShareholderEquity']
+        debtToEquity = totalLiabilities/balance_row['totalShareholderEquity']
 
         newRow = {
             'Fiscal Date': income_row['fiscalDateEnding'],
@@ -175,8 +179,8 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
             'Free Cash Flow': format_big_number(freeCashFlow),
             'Free Cash Flow Growth %': formatted_growth_percentage(prevFreeCashFlow, freeCashFlow) if prevFreeCashFlow is not None else "N/A",
             'Assets to Liabilities': f"{totalAssetsToTotalLiabilities:.2f}",
-            'Liabilities': format_big_number(balance_row['totalLiabilities']),
-            'Liabilities Growth %': formatted_growth_percentage(prevLiabilities, balance_row['totalLiabilities']) if prevLiabilities is not None else "N/A",
+            'Liabilities': format_big_number(totalLiabilities),
+            'Liabilities Growth %': formatted_growth_percentage(prevLiabilities, totalLiabilities) if prevLiabilities is not None else "N/A",
             'Current Assets': format_big_number(totalCurrentAssets),
             'Current Assets Growth %': formatted_growth_percentage(prevCurrentAssets, totalCurrentAssets) if prevCurrentAssets is not None else "N/A",
             'Current Liabilities': format_big_number(totalCurrentLiabilities),
@@ -215,7 +219,7 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
 
         prevRevenue = income_row['totalRevenue']
         prevNetIncome = income_row['netIncome']
-        prevLiabilities = balance_row['totalLiabilities']
+        prevLiabilities = totalLiabilities
         prevCurrentAssets = totalCurrentAssets
         prevCurrentLiabilities = totalCurrentLiabilities
         prevWorkingCapital = workingCapital
@@ -304,7 +308,6 @@ def discounted_cash_flow(last_fcf, average_fcf_growth_rate, years):
     # Get the present value of the future terminal value
     pv_terminal_value = pv_of_fv(future_terminal_value, discount_rate, years+1)
 
-    # 
     return sum(list_of_pv_ffcf) + pv_terminal_value
 
 # Get the average growth rate of free cash flows
@@ -331,7 +334,6 @@ average_pfcf_ratio = (sum(list_of_pfcf_ratios) / len(list_of_pfcf_ratios))
 print("Average Price to Free cash flow ratio")
 print(average_pfcf_ratio)
 
-
 discounted_cash_flow_value_per_share = total_discounted_cash_flow_value/prevSharesOutstanding
 print("Total DCF Value per share")
 print(discounted_cash_flow_value_per_share)
@@ -352,5 +354,13 @@ print(nm_discounted_cash_flow_value_per_share)
 print("")
 print("Total NM Value per share after margin")
 print(safety_nm_discounted_cash_flow_value_per_share)
+
+url = f'https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol={ticker}&apikey={alphaVantageApiKey}'
+response = requests.get(url)
+data = response.json()
+
+# Extract the current price
+current_price = data['Global Quote']['05. price']
+print(f"The current price of {ticker} is: ${current_price}")
 
 income_balance_sheet.to_csv(f"{ticker}_annual.csv", index=False)
