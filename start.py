@@ -343,7 +343,7 @@ safety_discounted_cash_flow_value_per_share = discounted_cash_flow_value_per_sha
 print("Total DCF Value per share after margin")
 print(safety_discounted_cash_flow_value_per_share)
 
-nm_discounted_cash_flow_value = nm_discounted_cash_flow(prevFreeCashFlow, average_fcf_growth_rate, average_pfcf_ratio, years)
+nm_discounted_cash_flow_value = nm_discounted_cash_flow(prevFreeCashFlow, average_fcf_growth_rate, average_pfcf_ratio, years) + prevCashAndCashEquivalents - prevLiabilities
 nm_discounted_cash_flow_value_per_share = nm_discounted_cash_flow_value/prevSharesOutstanding
 safety_nm_discounted_cash_flow_value_per_share = nm_discounted_cash_flow_value_per_share * (1 - safety_margin)
 
