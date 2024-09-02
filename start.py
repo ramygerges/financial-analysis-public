@@ -1,14 +1,19 @@
+# Packages that come with python
 import pandas as pd
-import nasdaqdatalink
 import os
 import requests
-from alpha_vantage.fundamentaldata import FundamentalData
 import time
 from datetime import datetime, timedelta
-# dog.py
-from perpetuity_discounted_cash_flow import PerpetuityDiscountedCashFlow
 
+# Installed packages
+from alpha_vantage.fundamentaldata import FundamentalData
 from dotenv import load_dotenv
+
+# Local packages
+from perpetuity_discounted_cash_flow import PerpetuityDiscountedCashFlow
+from exit_multiple_discounted_cash_flow import ExitMultipleDiscountedCashFlow
+
+# Load the .env variables
 load_dotenv()
 
 # Get the API key
@@ -142,8 +147,6 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
         capitalExpenditures = int(cash_row['capitalExpenditures']) if cash_row['capitalExpenditures'] != "None" else 0
         freeCashFlow = cash_row['operatingCashflow'] - capitalExpenditures
         freeCashFlowPerShare = freeCashFlow/balance_row['commonStockSharesOutstanding']
-
-
         totalLiabilities = int(balance_row['totalLiabilities']) if balance_row['totalLiabilities'] != "None" else 1
         totalCurrentAssets = int(balance_row['totalCurrentAssets']) if balance_row['totalCurrentAssets'] != "None" else 0
         totalCurrentLiabilities = int(balance_row['totalCurrentLiabilities']) if balance_row['totalCurrentLiabilities'] != "None" else 1
@@ -232,92 +235,14 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
         prevAssetsLessLiabilities = assetsLessLiabilities
         prevFreeCashFlow = freeCashFlow
         prevCashAndCashEquivalents = int(balance_row['cashAndShortTermInvestments']) if balance_row['cashAndShortTermInvestments'] != "None" else 0
-        
-# Generate the list of future free cash flows
-def generate_ffcf(last_fcf, average_fcf_growth_rate, years):
-
-    # Initialize the list of future free cash flows
-    list_of_ffcf = []
-
-    # Generate the list of future free cash flows
-    for i in range(1, years + 1):
-        current_ffcf = last_fcf * (1 + (average_fcf_growth_rate/100))
-        list_of_ffcf.append(current_ffcf)
-        last_fcf = current_ffcf
-
-    return list_of_ffcf
-
-# Get the present value of a future projected value
-def pv_of_fv(future_value, discount_rate, year):
-    return future_value/((1+discount_rate)**year)
-
-# Generate the list of present values of the future free cash flows
-def generate_pv_ffcf(list_of_ffcf, discount_rate):
-
-    # Initialize empty list of future free cash flows
-    list_of_pv_ffcf = []
-
-    # Iterate through the list of future free cash flows
-    for i, ffcf in enumerate(list_of_ffcf, start=1):
-        current_pv_ffcf = pv_of_fv(ffcf, discount_rate, i)
-        list_of_pv_ffcf.append(current_pv_ffcf)
-
-    return list_of_pv_ffcf
-
-def nm_discounted_cash_flow(last_fcf, average_fcf_growth_rate, average_pfcf_ratio, years):
-
-    # Get the list of the future free cash flows for the next X years
-    list_of_ffcf = generate_ffcf(last_fcf, average_fcf_growth_rate, years)
-
-    # Get the last future free cash flow value
-    last_ffcf = list_of_ffcf[-1]
-
-    # Calculate the terminal value of the future free cash flows
-    terminal_value = last_ffcf * average_pfcf_ratio
-
-    discount_rate = 0.15
-    # Get the list of present value future free cash flows
-    list_of_pv_ffcf = generate_pv_ffcf(list_of_ffcf, discount_rate)
-
-    # Get the last present value of the future free cash flows
-    last_pv_ffcf = list_of_pv_ffcf[-1]
-
-    # Get the present terminal value
-    pv_terminal_value = pv_of_fv(terminal_value, discount_rate, years+1)
-
-    return sum(list_of_pv_ffcf) + pv_terminal_value
-
-# 
-def terminal_value(last_value, perpetual_growth_rate, discount_rate):
-    return (last_value * (1 + perpetual_growth_rate))/(discount_rate - perpetual_growth_rate)
-
-def discounted_cash_flow(last_fcf, average_fcf_growth_rate, years):
-
-    # Get the list of the future free cash flows for the next X years
-    list_of_ffcf = generate_ffcf(last_fcf, average_fcf_growth_rate, years)
-
-    # Get the last future free cash flow value
-    last_ffcf = list_of_ffcf[-1]
-
-    # Calculate the terminal value of the future free cash flows
-    perpetual_growth_rate = 0.025
-    discount_rate = 0.1
-    future_terminal_value = terminal_value(last_ffcf, perpetual_growth_rate, discount_rate)
-
-    # Initialize empty list of future free cash flows
-    list_of_pv_ffcf = generate_pv_ffcf(list_of_ffcf, discount_rate)
-
-    # Get the present value of the future terminal value
-    pv_terminal_value = pv_of_fv(future_terminal_value, discount_rate, years+1)
-
-    return sum(list_of_pv_ffcf) + pv_terminal_value
 
 # Get the average growth rate of free cash flows
 average_fcf_growth_rate = (sum(list_of_fcf_growth_rate) / len(list_of_fcf_growth_rate))*0.7
 useAverageGrowthRate = input(f"Would you rather use the average growth rate of {average_fcf_growth_rate} or a custom one?")
 
+# If the user entered a positive integer, use that, otherwise, prompt the user for an integer
 if useAverageGrowthRate != "Y":
-    average_fcf_growth_rate = int(input("Enter the average growth rate to use:\n"))
+    average_fcf_growth_rate = int(input("Enter the average growth rate to use:\n")) if not useAverageGrowthRate.isdigit() else int(useAverageGrowthRate)
 
 print("Average Growth Rate")
 print(average_fcf_growth_rate)
@@ -325,6 +250,7 @@ print(average_fcf_growth_rate)
 # Get the total discounted cash flow value over the next 10 years
 years = 10
 
+# Create the perpetuity discounted cash flow class
 perpetuity_discounted_cash_flow = PerpetuityDiscountedCashFlow(
     ticker, 
     average_fcf_growth_rate, 
@@ -336,48 +262,44 @@ perpetuity_discounted_cash_flow = PerpetuityDiscountedCashFlow(
     prevLiabilities
 )
 
-print("Perpetuity Discounted Cash Flow")
-print(perpetuity_discounted_cash_flow.discounted_cash_flow_value())
-
+# Calculated the perpetuity discounted cash flow value per share
+perpetuity_discounted_cash_flow_value_per_share = perpetuity_discounted_cash_flow.discounted_cash_flow_value_per_share()
 print("Perpetuity Discounted Cash Flow Per Share")
-print(perpetuity_discounted_cash_flow.discounted_cash_flow_value_per_share())
+print(perpetuity_discounted_cash_flow_value_per_share)
 
-
-total_discounted_cash_flow_value = discounted_cash_flow(prevFreeCashFlow, average_fcf_growth_rate, years) + prevCashAndCashEquivalents - prevLiabilities
-
-# Filter out the negative PE ratios
-list_of_pfcf_ratios = [pe_ratio for pe_ratio in list_of_pfcf_ratios if pe_ratio >= 0 and pe_ratio < 1000]
-print("Price to Free cash flow ratios")
-print(list_of_pfcf_ratios)
+# Calculate the perpetuity discounted cash flow value per share after a margin of safety has been applied
+safety_margin = 0.3
+safety_discounted_cash_flow_value_per_share = perpetuity_discounted_cash_flow_value_per_share * (1 - safety_margin)
+print("Perpetuity Discounted Cash Flow Per Share after Margin")
+print(safety_discounted_cash_flow_value_per_share)
 
 # Get the average price to free cash 
 average_pfcf_ratio = (sum(list_of_pfcf_ratios) / len(list_of_pfcf_ratios))
 print("Average Price to Free cash flow ratio")
 print(average_pfcf_ratio)
 
-discounted_cash_flow_value_per_share = total_discounted_cash_flow_value/prevSharesOutstanding
-print("Total DCF Value")
-print(total_discounted_cash_flow_value)
+exit_multiple_discounted_cash_flow = ExitMultipleDiscountedCashFlow(
+    ticker, 
+    average_fcf_growth_rate, 
+    prevFreeCashFlow,
+    years,
+    prevSharesOutstanding,
+    0.15, # discount_rate
+    prevCashAndCashEquivalents,
+    prevLiabilities,
+    average_pfcf_ratio
+)
 
-print("Total DCF Value per share")
-print(discounted_cash_flow_value_per_share)
-
-safety_margin = 0.3
-safety_discounted_cash_flow_value_per_share = discounted_cash_flow_value_per_share * (1 - safety_margin)
-print("Total DCF Value per share after margin")
-print(safety_discounted_cash_flow_value_per_share)
-
-nm_discounted_cash_flow_value = nm_discounted_cash_flow(prevFreeCashFlow, average_fcf_growth_rate, average_pfcf_ratio, years) + prevCashAndCashEquivalents - prevLiabilities
-nm_discounted_cash_flow_value_per_share = nm_discounted_cash_flow_value/prevSharesOutstanding
-safety_nm_discounted_cash_flow_value_per_share = nm_discounted_cash_flow_value_per_share * (1 - safety_margin)
+exit_multiple_discounted_cash_flow_value_per_share = exit_multiple_discounted_cash_flow.discounted_cash_flow_value_per_share()
+safety_exit_mutliple_discounted_cash_flow_value_per_share = exit_multiple_discounted_cash_flow_value_per_share * (1 - safety_margin)
 
 print("")
 print("Total NM Value per share")
-print(nm_discounted_cash_flow_value_per_share)
+print(exit_multiple_discounted_cash_flow_value_per_share)
 
 print("")
 print("Total NM Value per share after margin")
-print(safety_nm_discounted_cash_flow_value_per_share)
+print(safety_exit_mutliple_discounted_cash_flow_value_per_share)
 
 url = f'https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol={ticker}&apikey={alphaVantageApiKey}'
 response = requests.get(url)

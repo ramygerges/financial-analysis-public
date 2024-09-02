@@ -24,16 +24,16 @@ class DiscountedCashFlow(ABC):
         self.liabilities = liabilities
 
     @abstractmethod
-    def discounted_cash_flow_value(self) -> int:
-        pass
-
-    @abstractmethod
-    def discounted_cash_flow_value_per_share(self) -> float:
+    def discounted_cash_flow_value(self) -> float:
         pass
 
     @abstractmethod
     def terminal_value(last_value, perpetual_growth_rate, discount_rate) -> int:
         pass
+
+    # Get the total discounted cash flow value per share of the stock
+    def discounted_cash_flow_value_per_share(self) -> float:
+        return (self.discounted_cash_flow_value()/self.shares_outstanding)
 
     # Method to generate the list of future free cash flows
     def generate_future_free_cash_flows(self):
