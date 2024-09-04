@@ -4,6 +4,7 @@ import os
 import requests
 import time
 from datetime import datetime, timedelta
+import re
 
 # Installed packages
 from alpha_vantage.fundamentaldata import FundamentalData
@@ -112,7 +113,8 @@ time_series = data['Time Series (Daily)']
 prevRevenue = prevNetIncome = prevWorkingCapital = prevAssetsLessIntangibleAssets = prevCurrentLiabilities = None
 prevLiabilities = prevLongTermDebt = prevCurrentAssets = prevCurrentRatio = prevWorkingCapital = None
 debtToEquity = prevNetProfitMargin = prevGrossProfitMargin = prevOperatingProfit = prevSharesOutstanding = None
-returnOnCapital = prevAssetsLessLiabilities = prevFreeCashFlow = prevGrossProfit = prevTreasuryStock = None
+returnOnCapital = prevAssetsLessLiabilities = prevOperatingCashFlow = prevFreeCashFlow = prevGrossProfit = prevTreasuryStock = None
+prevCapitalExpenditures = None
 
 # Get only the first "num_rows" rows of the financial statements, so that we only loop through what's necessary.
 income_statement_head = income_statement_annual.head(num_rows)
@@ -181,6 +183,10 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
             'Net Income Growth %': formatted_growth_percentage(prevNetIncome, income_row['netIncome']) if prevNetIncome is not None else "N/A",
             'Net Profit Margin': f"{netProfitMargin:.2f}",
             'Operating Income': format_big_number(income_row['operatingIncome']),
+            'Operating Cash Flow': format_big_number(cash_row['operatingCashflow']),
+            'Operating Cash Flow Growth %': formatted_growth_percentage(prevOperatingCashFlow, cash_row['operatingCashflow']) if prevOperatingCashFlow is not None else "N/A",
+            'Capital Expenditures': format_big_number(capitalExpenditures),
+            'Capital Expenditures Growth %': formatted_growth_percentage(prevCapitalExpenditures, capitalExpenditures) if prevCapitalExpenditures is not None else "N/A",
             'Free Cash Flow': format_big_number(freeCashFlow),
             'Free Cash Flow Growth %': formatted_growth_percentage(prevFreeCashFlow, freeCashFlow) if prevFreeCashFlow is not None else "N/A",
             'Assets to Liabilities': f"{totalAssetsToTotalLiabilities:.2f}",
@@ -233,8 +239,10 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
         prevGrossProfit = income_row['grossProfit']
         prevGrossProfitMargin = grossProfitMargin
         prevAssetsLessLiabilities = assetsLessLiabilities
+        prevOperatingCashFlow = cash_row['operatingCashflow']
         prevFreeCashFlow = freeCashFlow
-        prevCashAndCashEquivalents = int(balance_row['cashAndShortTermInvestments']) if balance_row['cashAndShortTermInvestments'] != "None" else 0
+        prevCashAndCashEquivalents = int(balance_row['cashAndCashEquivalentsAtCarryingValue']) if balance_row['cashAndCashEquivalentsAtCarryingValue'] != "None" else 0
+        prevCapitalExpenditures = capitalExpenditures
 
 # Get the average growth rate of free cash flows
 average_fcf_growth_rate = (sum(list_of_fcf_growth_rate) / len(list_of_fcf_growth_rate))*0.7
@@ -242,13 +250,13 @@ useAverageGrowthRate = input(f"Would you rather use the average growth rate of {
 
 # If the user entered a positive integer, use that, otherwise, prompt the user for an integer
 if useAverageGrowthRate != "Y":
-    average_fcf_growth_rate = int(input("Enter the average growth rate to use:\n")) if not useAverageGrowthRate.isdigit() else int(useAverageGrowthRate)
+    average_fcf_growth_rate = float(input("Enter the average growth rate to use:\n")) if re.match(r'^-?\d+(?:\.\d+)$', useAverageGrowthRate) is None else float(useAverageGrowthRate)
 
 print("Average Growth Rate")
 print(average_fcf_growth_rate)
 
 # Get the total discounted cash flow value over the next 10 years
-years = 10
+years = 9
 
 # Create the perpetuity discounted cash flow class
 perpetuity_discounted_cash_flow = PerpetuityDiscountedCashFlow(
