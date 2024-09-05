@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 # Local packages
 from perpetuity_discounted_cash_flow import PerpetuityDiscountedCashFlow
 from exit_multiple_discounted_cash_flow import ExitMultipleDiscountedCashFlow
+from graham_valuation import GrahamValuation
 
 # Load the .env variables
 load_dotenv()
@@ -308,6 +309,38 @@ print(exit_multiple_discounted_cash_flow_value_per_share)
 print("")
 print("Total NM Value per share after margin")
 print(safety_exit_mutliple_discounted_cash_flow_value_per_share)
+
+print("")
+print("EPS")
+print(earningsPerShare)
+
+# CB = 2.4
+# CVX = 3.6
+graham_valuation = GrahamValuation(
+    ticker,
+    earningsPerShare,
+    3.6,
+    4.44,
+    prevSharesOutstanding
+)
+
+# return (11.473879995962209 * (8.5 + (2 * 3.6)) * 4.4) / 4.44 
+
+print("")
+print("Graham Value per share")
+print(graham_valuation.value_per_share())
+
+print("")
+print("Graham Value per share after margin")
+print(graham_valuation.value_per_share_after_margin(0.3))
+
+print("")
+print("Reviser Graham Value per share")
+print(graham_valuation.revised_value_per_share())
+
+print("")
+print("Reviser Graham Value per share after margin")
+print(graham_valuation.revised_value_per_share_after_margin(0.3))
 
 url = f'https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol={ticker}&apikey={alphaVantageApiKey}'
 response = requests.get(url)

@@ -1,4 +1,3 @@
-# dog.py
 from discounted_cash_flow import DiscountedCashFlow
 
 class PerpetuityDiscountedCashFlow(DiscountedCashFlow):
