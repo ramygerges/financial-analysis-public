@@ -1,5 +1,3 @@
-from discounted_cash_flow import DiscountedCashFlow
-
 class GrahamValuation():
 
     PE_NO_GROWTH = 8.5

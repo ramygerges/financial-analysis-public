@@ -14,23 +14,24 @@ from dotenv import load_dotenv
 from perpetuity_discounted_cash_flow import PerpetuityDiscountedCashFlow
 from exit_multiple_discounted_cash_flow import ExitMultipleDiscountedCashFlow
 from graham_valuation import GrahamValuation
+from dividend_discount_model import DividendDiscountModel
 
 # Load the .env variables
 load_dotenv()
 
 # Get the API key
-alphaVantageApiKey = os.environ.get("ALPHA_VANTAGE_API_KEY")
+alpha_vantage_api_key = os.environ.get("ALPHA_VANTAGE_API_KEY")
 
 # Get the stock ticker to lookup
 ticker = input("Enter ticker: ")
-companyOverviewUrl = f'https://www.alphavantage.co/query?function=OVERVIEW&symbol={ticker}&apikey={alphaVantageApiKey}'
+companyOverviewUrl = f'https://www.alphavantage.co/query?function=OVERVIEW&symbol={ticker}&apikey={alpha_vantage_api_key}'
 companyOverviewResponse = requests.get(companyOverviewUrl).json()
 
 # Number of years we are looking back
 num_rows = 10
 
 print(f"The P/E Ratio for {ticker} is: {companyOverviewResponse['PERatio']}")
-fd = FundamentalData(key=alphaVantageApiKey, output_format='pandas')
+fd = FundamentalData(key=alpha_vantage_api_key, output_format='pandas')
 
 # Retrieve the annual financial statements
 income_statement_annual = fd.get_income_statement_annual(ticker)
@@ -57,6 +58,7 @@ balance_sheet_annual[0]['totalShareholderEquity'] = balance_sheet_annual[0]['tot
 # Format the cash flow statement numbers as integers
 cash_flow_annual[0]['fiscalDateEnding'] = pd.to_datetime(cash_flow_annual[0]['fiscalDateEnding'])
 cash_flow_annual[0]['operatingCashflow'] = cash_flow_annual[0]['operatingCashflow'].astype(int)
+cash_flow_annual[0]['dividendPayoutCommonStock'] = cash_flow_annual[0]['dividendPayoutCommonStock'].astype(int)
 
 # Sort the formatted financial statements in descending order of their date to get the most recent first
 income_statement_annual = income_statement_annual[0].sort_values(by='fiscalDateEnding', ascending=False)
@@ -98,7 +100,7 @@ params = {
     'function': 'TIME_SERIES_DAILY',
     'symbol': ticker,
     'outputsize': 'full',  # Retrieves full-length time series
-    'apikey': alphaVantageApiKey
+    'apikey': alpha_vantage_api_key
 }
 
 # Make the API request
@@ -115,7 +117,7 @@ prevRevenue = prevNetIncome = prevWorkingCapital = prevAssetsLessIntangibleAsset
 prevLiabilities = prevLongTermDebt = prevCurrentAssets = prevCurrentRatio = prevWorkingCapital = None
 debtToEquity = prevNetProfitMargin = prevGrossProfitMargin = prevOperatingProfit = prevSharesOutstanding = None
 returnOnCapital = prevAssetsLessLiabilities = prevOperatingCashFlow = prevFreeCashFlow = prevGrossProfit = prevTreasuryStock = None
-prevCapitalExpenditures = None
+prevCapitalExpenditures = prevDividend = None
 
 # Get only the first "num_rows" rows of the financial statements, so that we only loop through what's necessary.
 income_statement_head = income_statement_annual.head(num_rows)
@@ -125,6 +127,8 @@ cash_flow_annual_head = cash_flow_annual.head(num_rows)
 list_of_fcf = []
 list_of_fcf_growth_rate = []
 list_of_pfcf_ratios = []
+list_of_dividends = []
+list_of_dividend_growth_rates = []
 
 # Loop through all the financial statements simultaneously
 for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income_statement_head.iterrows())), reversed(list(balance_sheet_annual_head.iterrows())), reversed(list(cash_flow_annual_head.iterrows()))):
@@ -229,6 +233,11 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
         if close_price is not None:
             list_of_pfcf_ratios.append(float(close_price)/freeCashFlowPerShare)
 
+        dividend = float(cash_row['dividendPayoutCommonStock'])/balance_row['commonStockSharesOutstanding']
+        list_of_dividends.append(dividend)
+        if prevDividend is not None: 
+            list_of_dividend_growth_rates.append(calculate_growth_percentage(prevDividend, dividend))
+
         prevRevenue = income_row['totalRevenue']
         prevNetIncome = income_row['netIncome']
         prevLiabilities = totalLiabilities
@@ -244,6 +253,7 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
         prevFreeCashFlow = freeCashFlow
         prevCashAndCashEquivalents = int(balance_row['cashAndCashEquivalentsAtCarryingValue']) if balance_row['cashAndCashEquivalentsAtCarryingValue'] != "None" else 0
         prevCapitalExpenditures = capitalExpenditures
+        prevDividend = dividend
 
 # Get the average growth rate of free cash flows
 average_fcf_growth_rate = (sum(list_of_fcf_growth_rate) / len(list_of_fcf_growth_rate))*0.7
@@ -335,14 +345,14 @@ print("Graham Value per share after margin")
 print(graham_valuation.value_per_share_after_margin(0.3))
 
 print("")
-print("Reviser Graham Value per share")
+print("Revised Graham Value per share")
 print(graham_valuation.revised_value_per_share())
 
 print("")
-print("Reviser Graham Value per share after margin")
+print("Revised Graham Value per share after margin")
 print(graham_valuation.revised_value_per_share_after_margin(0.3))
 
-url = f'https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol={ticker}&apikey={alphaVantageApiKey}'
+url = f'https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol={ticker}&apikey={alpha_vantage_api_key}'
 response = requests.get(url)
 data = response.json()
 
@@ -351,3 +361,29 @@ current_price = data['Global Quote']['05. price']
 print(f"The current price of {ticker} is: ${current_price}")
 
 income_balance_sheet.to_csv(f"{ticker}_annual.csv", index=False)
+
+useDividendDiscountModel = input("Would you like to apply the DDM? (y/n)")
+
+if useDividendDiscountModel.lower() == "y":
+
+    last_5_year_dividend_growth_rates = list_of_dividend_growth_rates[-5:]
+    average_dividend_growth_rate = sum(last_5_year_dividend_growth_rates)/len(last_5_year_dividend_growth_rates)
+
+    dividend_discount_model = DividendDiscountModel(
+        ticker,
+        average_dividend_growth_rate/100,
+        7.5/100,
+        list_of_dividends[-1]
+    )
+
+    # Chubb WACC = 4.1
+    # CVX   WACC = 7.5
+    # OXY   WACC = 5.84
+    # AXP   WACC = 10.43
+
+    # Output the results
+    print("Dividends for the last 5 years:", list_of_dividends[-5:])
+    print("Dividend Growth for the last 5 years:", last_5_year_dividend_growth_rates)
+    print(f"Average Dividend Growth Rates: {average_dividend_growth_rate:.2f}")
+    print("The intrinsic value is")
+    print(dividend_discount_model.value())
