@@ -28,7 +28,7 @@ companyOverviewUrl = f'https://www.alphavantage.co/query?function=OVERVIEW&symbo
 companyOverviewResponse = requests.get(companyOverviewUrl).json()
 
 # Number of years we are looking back
-num_rows = 10
+num_rows = 9
 
 print(f"The P/E Ratio for {ticker} is: {companyOverviewResponse['PERatio']}")
 fd = FundamentalData(key=alpha_vantage_api_key, output_format='pandas')
@@ -38,27 +38,25 @@ income_statement_annual = fd.get_income_statement_annual(ticker)
 balance_sheet_annual = fd.get_balance_sheet_annual(ticker)
 cash_flow_annual = fd.get_cash_flow_annual(ticker)
 
+exchange_rate = 1
+if income_statement_annual[0]['reportedCurrency'].ne("USA").all():
+    exchangeFromCurrency = income_statement_annual[0]['reportedCurrency'].iloc[0]
+    exchangeRateUrl = f'https://www.alphavantage.co/query?function=CURRENCY_EXCHANGE_RATE&from_currency={exchangeFromCurrency}&to_currency=USD&apikey={alpha_vantage_api_key}'
+    exchangeRateResponse = requests.get(exchangeRateUrl)
+    exchangeRateData = exchangeRateResponse.json()
+    exchange_rate = float(exchangeRateData['Realtime Currency Exchange Rate']['5. Exchange Rate'])
+
 # Convert fiscalDateEnding to datetime format in the income statement
 income_statement_annual[0]['fiscalDateEnding'] = pd.to_datetime(income_statement_annual[0]['fiscalDateEnding'])
-
-# Format the income statements numbers as integers
-income_statement_annual[0]['totalRevenue'] = income_statement_annual[0]['totalRevenue'].astype(int)
-income_statement_annual[0]['netIncome'] = income_statement_annual[0]['netIncome'].astype(int)
-income_statement_annual[0]['operatingIncome'] = income_statement_annual[0]['operatingIncome'].astype(int)
-income_statement_annual[0]['grossProfit'] = income_statement_annual[0]['grossProfit'].astype(int)
 
 # Convert fiscalDateEnding to datetime format
 balance_sheet_annual[0]['fiscalDateEnding'] = pd.to_datetime(balance_sheet_annual[0]['fiscalDateEnding'])
 
-# Format the balance sheet numbers as integers
-balance_sheet_annual[0]['totalAssets'] = balance_sheet_annual[0]['totalAssets'].astype(int)
-balance_sheet_annual[0]['commonStockSharesOutstanding'] = balance_sheet_annual[0]['commonStockSharesOutstanding'].astype(int)
-balance_sheet_annual[0]['totalShareholderEquity'] = balance_sheet_annual[0]['totalShareholderEquity'].astype(int)
 
 # Format the cash flow statement numbers as integers
 cash_flow_annual[0]['fiscalDateEnding'] = pd.to_datetime(cash_flow_annual[0]['fiscalDateEnding'])
-cash_flow_annual[0]['operatingCashflow'] = cash_flow_annual[0]['operatingCashflow'].astype(int)
-cash_flow_annual[0]['dividendPayoutCommonStock'] = cash_flow_annual[0]['dividendPayoutCommonStock'].astype(int)
+cash_flow_annual[0]['operatingCashflow'] = cash_flow_annual[0]['operatingCashflow'].astype(float)
+
 
 # Sort the formatted financial statements in descending order of their date to get the most recent first
 income_statement_annual = income_statement_annual[0].sort_values(by='fiscalDateEnding', ascending=False)
@@ -117,7 +115,7 @@ prevRevenue = prevNetIncome = prevWorkingCapital = prevAssetsLessIntangibleAsset
 prevLiabilities = prevLongTermDebt = prevCurrentAssets = prevCurrentRatio = prevWorkingCapital = None
 debtToEquity = prevNetProfitMargin = prevGrossProfitMargin = prevOperatingProfit = prevSharesOutstanding = None
 returnOnCapital = prevAssetsLessLiabilities = prevOperatingCashFlow = prevFreeCashFlow = prevGrossProfit = prevTreasuryStock = None
-prevCapitalExpenditures = prevDividend = None
+prevCapitalExpenditures = prevDividend = prevCashAndCashEquivalents = None
 
 # Get only the first "num_rows" rows of the financial statements, so that we only loop through what's necessary.
 income_statement_head = income_statement_annual.head(num_rows)
@@ -140,6 +138,7 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
         dateForPrice = balance_row['fiscalDateEnding']
         dateBeforePrice = balance_row['fiscalDateEnding'] - timedelta(days=5)
         dateAfterPrice =  balance_row['fiscalDateEnding'] + timedelta(days=10)
+        specific_day_data = None
         if dateForPrice.strftime("%Y-%m-%d") in time_series:
             specific_day_data = time_series[dateForPrice.strftime("%Y-%m-%d")]
         elif dateBeforePrice.strftime("%Y-%m-%d") in time_series:
@@ -151,45 +150,55 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
             close_price = specific_day_data['4. close']
 
         # Calculate Free Cash Flow (FCF)
-        capitalExpenditures = int(cash_row['capitalExpenditures']) if cash_row['capitalExpenditures'] != "None" else 0
-        freeCashFlow = cash_row['operatingCashflow'] - capitalExpenditures
-        freeCashFlowPerShare = freeCashFlow/balance_row['commonStockSharesOutstanding']
-        totalLiabilities = int(balance_row['totalLiabilities']) if balance_row['totalLiabilities'] != "None" else 1
-        totalCurrentAssets = int(balance_row['totalCurrentAssets']) if balance_row['totalCurrentAssets'] != "None" else 0
-        totalCurrentLiabilities = int(balance_row['totalCurrentLiabilities']) if balance_row['totalCurrentLiabilities'] != "None" else 1
+        netIncome = float(income_row['netIncome']) if income_row['netIncome'] != "None" else 0
+        operatingIncome = float(income_row['operatingIncome']) if income_row['operatingIncome'] != "None" else 0
+        grossProfit = float(income_row['grossProfit']) if income_row['grossProfit'] != "None" else 0
+        totalAssets = float(balance_row['totalAssets']) if balance_row['totalAssets'] != "None" else 0
+        commonStockSharesOutstanding = int(balance_row['commonStockSharesOutstanding']) if balance_row['commonStockSharesOutstanding'] != "None" else 1
+        capitalExpenditures = float(cash_row['capitalExpenditures'])*exchange_rate if cash_row['capitalExpenditures'] != "None" else 0
+        dividendPayoutCommonStock = int(cash_row['dividendPayoutCommonStock']) if cash_row['dividendPayoutCommonStock'] != "None" else 0
+        freeCashFlow = (cash_row['operatingCashflow']*exchange_rate) - capitalExpenditures
+        freeCashFlowPerShare = freeCashFlow/commonStockSharesOutstanding
+        totalLiabilities = float(balance_row['totalLiabilities'])*exchange_rate if balance_row['totalLiabilities'] != "None" else 1
+        totalCurrentAssets = float(balance_row['totalCurrentAssets'])*exchange_rate if balance_row['totalCurrentAssets'] != "None" else 0
+        totalCurrentLiabilities = float(balance_row['totalCurrentLiabilities'])*exchange_rate if balance_row['totalCurrentLiabilities'] != "None" else 1
+        totalCurrentLiabilities = float(balance_row['totalCurrentLiabilities'])*exchange_rate if balance_row['totalCurrentLiabilities'] != "None" else 1
         workingCapital = totalCurrentAssets - totalCurrentLiabilities
         treasuryStock = float(balance_row['treasuryStock']) if balance_row['treasuryStock'] != "None" else 0
-        assetsLessIntangibleAssets = balance_row['totalAssets'] - int(balance_row['intangibleAssets']) if balance_row['intangibleAssets'] != "None" else balance_row['totalAssets']
+        assetsLessIntangibleAssets = (totalAssets*exchange_rate) - (float(balance_row['intangibleAssets'])*exchange_rate) if balance_row['intangibleAssets'] != "None" else totalAssets
         totalAssetsToTotalLiabilities = float(assetsLessIntangibleAssets/totalLiabilities)
         currentRatio = float(totalCurrentAssets/totalCurrentLiabilities)
-        bookValuePerShare = balance_row['totalShareholderEquity']/balance_row['commonStockSharesOutstanding']
+        totalShareholderEquity = int(balance_row['totalShareholderEquity'])*exchange_rate if balance_row['totalShareholderEquity'] != "None" else 0
+        bookValuePerShare = totalShareholderEquity/commonStockSharesOutstanding
         assetsLessLiabilities = assetsLessIntangibleAssets - totalLiabilities
-        grossProfitMargin = income_row['grossProfit']/income_row['totalRevenue']
-        netProfitMargin = income_row['netIncome']/income_row['totalRevenue']
-        earningsPerShare = income_row['netIncome']/balance_row['commonStockSharesOutstanding']
+        totalRevenue = float(income_row['totalRevenue'])*exchange_rate if income_row['totalRevenue'] != "None" else 0
+        grossProfitMargin = (grossProfit*exchange_rate)/totalRevenue
+        netProfitMargin = (netIncome*exchange_rate)/totalRevenue
+        earningsPerShare = (netIncome*exchange_rate)/commonStockSharesOutstanding
+        
         
         # Calculate Invested Capital
-        investedCapital = totalLiabilities + balance_row['totalShareholderEquity']
+        investedCapital = totalLiabilities + totalShareholderEquity
 
         # Calculate the Return on Capital (ROC)
-        returnOnCapital = float(income_row['netIncome'] / investedCapital)
+        returnOnCapital = float((netIncome*exchange_rate) / investedCapital)
 
         # Must be less than one
-        debtToEquity = totalLiabilities/balance_row['totalShareholderEquity']
+        debtToEquity = totalLiabilities/totalShareholderEquity
 
         newRow = {
             'Fiscal Date': income_row['fiscalDateEnding'],
-            'Revenue': format_big_number(income_row['totalRevenue']),
-            'Revenue Growth %': formatted_growth_percentage(prevRevenue, income_row['totalRevenue']) if prevRevenue is not None else "N/A",
-            'Gross Profit': format_big_number(income_row['grossProfit']),
-            'Gross Profit Growth %': formatted_growth_percentage(prevGrossProfit, income_row['grossProfit']) if prevGrossProfit is not None else "N/A",
+            'Revenue': format_big_number(totalRevenue*exchange_rate),
+            'Revenue Growth %': formatted_growth_percentage(prevRevenue, totalRevenue*exchange_rate) if prevRevenue is not None else "N/A",
+            'Gross Profit': format_big_number(grossProfit*exchange_rate),
+            'Gross Profit Growth %': formatted_growth_percentage(prevGrossProfit, grossProfit*exchange_rate) if prevGrossProfit is not None else "N/A",
             'Gross Profit Margin': f"{grossProfitMargin:.2f}",
-            'Net Income': format_big_number(income_row['netIncome']),
-            'Net Income Growth %': formatted_growth_percentage(prevNetIncome, income_row['netIncome']) if prevNetIncome is not None else "N/A",
+            'Net Income': format_big_number(netIncome*exchange_rate),
+            'Net Income Growth %': formatted_growth_percentage(prevNetIncome, netIncome*exchange_rate) if prevNetIncome is not None else "N/A",
             'Net Profit Margin': f"{netProfitMargin:.2f}",
-            'Operating Income': format_big_number(income_row['operatingIncome']),
-            'Operating Cash Flow': format_big_number(cash_row['operatingCashflow']),
-            'Operating Cash Flow Growth %': formatted_growth_percentage(prevOperatingCashFlow, cash_row['operatingCashflow']) if prevOperatingCashFlow is not None else "N/A",
+            'Operating Income': format_big_number(operatingIncome*exchange_rate),
+            'Operating Cash Flow': format_big_number(cash_row['operatingCashflow']*exchange_rate),
+            'Operating Cash Flow Growth %': formatted_growth_percentage(prevOperatingCashFlow, cash_row['operatingCashflow']*exchange_rate) if prevOperatingCashFlow is not None else "N/A",
             'Capital Expenditures': format_big_number(capitalExpenditures),
             'Capital Expenditures Growth %': formatted_growth_percentage(prevCapitalExpenditures, capitalExpenditures) if prevCapitalExpenditures is not None else "N/A",
             'Free Cash Flow': format_big_number(freeCashFlow),
@@ -203,13 +212,13 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
             'Current Liabilities Growth': format_big_number(totalCurrentLiabilities - prevCurrentLiabilities) if prevCurrentLiabilities is not None else "N/A",
             'Current Ratio': f"{currentRatio:.2f}",
             'Long Term Assets': format_big_number(assetsLessIntangibleAssets),
-            'Long Term Debt': format_big_number(balance_row['longTermDebt']) if balance_row['longTermDebt']!="None" else "N/A",
+            'Long Term Debt': format_big_number(float(balance_row['longTermDebt'])*exchange_rate) if balance_row['longTermDebt']!="None" else "N/A",
             'Assets Less Liabilities': format_big_number(assetsLessLiabilities),
             'Assets Less Liabilities Growth': format_big_number(assetsLessLiabilities - prevAssetsLessLiabilities) if prevAssetsLessLiabilities is not None else "N/A",
             'Working Capital': format_big_number(workingCapital),
             'Working Capital Growth %': formatted_growth_percentage(prevWorkingCapital, workingCapital) if prevWorkingCapital is not None else "N/A",
-            'Shares Outstanding': format_big_number(balance_row['commonStockSharesOutstanding']),
-            'Shares Outstanding Growth': format_big_number(balance_row['commonStockSharesOutstanding'] - prevSharesOutstanding) if prevSharesOutstanding is not None else "N/A",
+            'Shares Outstanding': format_big_number(commonStockSharesOutstanding),
+            'Shares Outstanding Growth': format_big_number(commonStockSharesOutstanding - prevSharesOutstanding) if prevSharesOutstanding is not None else "N/A",
             'Treasury Stock': format_big_number(treasuryStock),
             'Price': f"{float(close_price):.2f}" if close_price is not None else "N/A",
             'Price To BookPerShare': f"{float(close_price)/bookValuePerShare:.2f}" if close_price is not None else "N/A",
@@ -233,38 +242,38 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
         if close_price is not None:
             list_of_pfcf_ratios.append(float(close_price)/freeCashFlowPerShare)
 
-        dividend = float(cash_row['dividendPayoutCommonStock'])/balance_row['commonStockSharesOutstanding']
+        dividend = float(dividendPayoutCommonStock)/commonStockSharesOutstanding
         list_of_dividends.append(dividend)
         if prevDividend is not None: 
             list_of_dividend_growth_rates.append(calculate_growth_percentage(prevDividend, dividend))
 
-        prevRevenue = income_row['totalRevenue']
-        prevNetIncome = income_row['netIncome']
+        prevRevenue = totalRevenue*exchange_rate
+        prevNetIncome = netIncome*exchange_rate
         prevLiabilities = totalLiabilities
         prevCurrentAssets = totalCurrentAssets
         prevCurrentLiabilities = totalCurrentLiabilities
         prevWorkingCapital = workingCapital
-        prevSharesOutstanding = balance_row['commonStockSharesOutstanding']
+        prevSharesOutstanding = commonStockSharesOutstanding
         prevTreasuryStock = balance_row['treasuryStock']
-        prevGrossProfit = income_row['grossProfit']
+        prevGrossProfit = grossProfit*exchange_rate
         prevGrossProfitMargin = grossProfitMargin
         prevAssetsLessLiabilities = assetsLessLiabilities
-        prevOperatingCashFlow = cash_row['operatingCashflow']
+        prevOperatingCashFlow = cash_row['operatingCashflow']*exchange_rate
         prevFreeCashFlow = freeCashFlow
-        prevCashAndCashEquivalents = int(balance_row['cashAndCashEquivalentsAtCarryingValue']) if balance_row['cashAndCashEquivalentsAtCarryingValue'] != "None" else 0
+        prevCashAndCashEquivalents = float(balance_row['cashAndCashEquivalentsAtCarryingValue'])*exchange_rate if balance_row['cashAndCashEquivalentsAtCarryingValue'] != "None" else 0
         prevCapitalExpenditures = capitalExpenditures
         prevDividend = dividend
 
 # Get the average growth rate of free cash flows
-average_fcf_growth_rate = (sum(list_of_fcf_growth_rate) / len(list_of_fcf_growth_rate))*0.7
+average_fcf_growth_rate = (sum(list_of_fcf_growth_rate) / len(list_of_fcf_growth_rate))*0.7 if len(list_of_fcf_growth_rate) > 0 else 5.0
 useAverageGrowthRate = input(f"Would you rather use the average growth rate of {average_fcf_growth_rate} or a custom one?")
 
 # If the user entered a positive integer, use that, otherwise, prompt the user for an integer
-if useAverageGrowthRate != "Y":
+if useAverageGrowthRate.lower() != "y":
     average_fcf_growth_rate = float(input("Enter the average growth rate to use:\n")) if re.match(r'^-?\d+(?:\.\d+)$', useAverageGrowthRate) is None else float(useAverageGrowthRate)
 
 print("Average Growth Rate")
-print(average_fcf_growth_rate)
+print(f"{average_fcf_growth_rate:.2f}")
 
 # Get the total discounted cash flow value over the next 10 years
 years = 9
@@ -284,18 +293,16 @@ perpetuity_discounted_cash_flow = PerpetuityDiscountedCashFlow(
 # Calculated the perpetuity discounted cash flow value per share
 perpetuity_discounted_cash_flow_value_per_share = perpetuity_discounted_cash_flow.discounted_cash_flow_value_per_share()
 print("Perpetuity Discounted Cash Flow Per Share")
-print(perpetuity_discounted_cash_flow_value_per_share)
+print(f"{perpetuity_discounted_cash_flow_value_per_share:.2f}")
 
 # Calculate the perpetuity discounted cash flow value per share after a margin of safety has been applied
 safety_margin = 0.3
 safety_discounted_cash_flow_value_per_share = perpetuity_discounted_cash_flow_value_per_share * (1 - safety_margin)
-print("Perpetuity Discounted Cash Flow Per Share after Margin")
-print(safety_discounted_cash_flow_value_per_share)
+print(f"Perpetuity Discounted Cash Flow Per Share after {safety_margin*100}% Margin")
+print(f"{safety_discounted_cash_flow_value_per_share:.2f}")
 
 # Get the average price to free cash 
 average_pfcf_ratio = (sum(list_of_pfcf_ratios) / len(list_of_pfcf_ratios))
-print("Average Price to Free cash flow ratio")
-print(average_pfcf_ratio)
 
 exit_multiple_discounted_cash_flow = ExitMultipleDiscountedCashFlow(
     ticker, 
@@ -313,44 +320,40 @@ exit_multiple_discounted_cash_flow_value_per_share = exit_multiple_discounted_ca
 safety_exit_mutliple_discounted_cash_flow_value_per_share = exit_multiple_discounted_cash_flow_value_per_share * (1 - safety_margin)
 
 print("")
-print("Total NM Value per share")
-print(exit_multiple_discounted_cash_flow_value_per_share)
+print("NM Value per share")
+print(f"{exit_multiple_discounted_cash_flow_value_per_share:.2f}")
 
 print("")
-print("Total NM Value per share after margin")
-print(safety_exit_mutliple_discounted_cash_flow_value_per_share)
-
-print("")
-print("EPS")
-print(earningsPerShare)
+print(f"NM Value per share {safety_margin*100}% margin")
+print(f"{safety_exit_mutliple_discounted_cash_flow_value_per_share:.2f}")
 
 # CB = 2.4
 # CVX = 3.6
+# ACN = 7.16
+growth_rate_estimate = input(f"What is the growth rate estimate of {ticker}?")
 graham_valuation = GrahamValuation(
     ticker,
     earningsPerShare,
-    3.6,
+    float(growth_rate_estimate),
     4.44,
     prevSharesOutstanding
 )
 
-# return (11.473879995962209 * (8.5 + (2 * 3.6)) * 4.4) / 4.44 
-
 print("")
 print("Graham Value per share")
-print(graham_valuation.value_per_share())
+print(f"{graham_valuation.value_per_share():.2f}")
 
 print("")
-print("Graham Value per share after margin")
-print(graham_valuation.value_per_share_after_margin(0.3))
+print(f"Graham Value per share {safety_margin*100} margin")
+print(f"{graham_valuation.value_per_share_after_margin(safety_margin):.2f}")
 
 print("")
 print("Revised Graham Value per share")
-print(graham_valuation.revised_value_per_share())
+print(f"{graham_valuation.revised_value_per_share():.2f}")
 
 print("")
-print("Revised Graham Value per share after margin")
-print(graham_valuation.revised_value_per_share_after_margin(0.3))
+print(f"Revised Graham Value per share {safety_margin*100}% margin")
+print(f"{graham_valuation.revised_value_per_share_after_margin(safety_margin):.2f}")
 
 url = f'https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol={ticker}&apikey={alpha_vantage_api_key}'
 response = requests.get(url)
@@ -360,6 +363,16 @@ data = response.json()
 current_price = data['Global Quote']['05. price']
 print(f"The current price of {ticker} is: ${current_price}")
 
+newRow = {
+    "Fiscal Date": f"Current Price: ${current_price}",
+    "Revenue": f"PDCF {safety_margin*100}%: {safety_discounted_cash_flow_value_per_share:.2f}",
+    "Revenue Growth %": f"NM {safety_margin*100}%: {safety_exit_mutliple_discounted_cash_flow_value_per_share:.2f}",
+    "Gross Profit": f"GV {safety_margin*100}%: {graham_valuation.value_per_share_after_margin(safety_margin):.2f}",
+    "Gross Profit Growth %": f"RGV {safety_margin*100}%: {graham_valuation.revised_value_per_share_after_margin(safety_margin):.2f}",
+    "Gross Profit Margin": f"Average Growth Rate: {average_fcf_growth_rate:.2f}"
+}
+income_balance_sheet = pd.concat([income_balance_sheet, pd.DataFrame([newRow])], ignore_index=True)
+
 income_balance_sheet.to_csv(f"{ticker}_annual.csv", index=False)
 
 useDividendDiscountModel = input("Would you like to apply the DDM? (y/n)")
@@ -368,11 +381,14 @@ if useDividendDiscountModel.lower() == "y":
 
     last_5_year_dividend_growth_rates = list_of_dividend_growth_rates[-5:]
     average_dividend_growth_rate = sum(last_5_year_dividend_growth_rates)/len(last_5_year_dividend_growth_rates)
+    print(list_of_dividends[-5:])
+
+    wacc = input(f"What is the WACC of ${ticker}?")
 
     dividend_discount_model = DividendDiscountModel(
         ticker,
         average_dividend_growth_rate/100,
-        7.5/100,
+        float(wacc)/100,
         list_of_dividends[-1]
     )
 
@@ -380,10 +396,15 @@ if useDividendDiscountModel.lower() == "y":
     # CVX   WACC = 7.5
     # OXY   WACC = 5.84
     # AXP   WACC = 10.43
+    # ACN   WACC = 10.4
+    # X     WACC = 9.7
 
     # Output the results
-    print("Dividends for the last 5 years:", list_of_dividends[-5:])
-    print("Dividend Growth for the last 5 years:", last_5_year_dividend_growth_rates)
     print(f"Average Dividend Growth Rates: {average_dividend_growth_rate:.2f}")
     print("The intrinsic value is")
-    print(dividend_discount_model.value())
+    print(f"{dividend_discount_model.value():.2f}")
+
+# Todo: Programmatically determine the projected growth rate of a company
+# Todo: Programmatically determine the WACC of a company
+# Todo: Programmatically find the AAA bond yield
+# Todo: Create your own stock screener

@@ -12,11 +12,19 @@ class GrahamValuation():
                  current_yield_aaa_bond,
                  shares_outstanding
                 ):
-        
+        # The stock ticker, example TSLA for Tesla.
         self.ticker = ticker
+
+        # The net income per share.
         self.earnings_per_share = earnings_per_share
+
+        # The forecasted growth rate of the company.
         self.growth_rate = growth_rate
+
+        # The current yield of a triple A bond.
         self.current_yield_aaa_bond = current_yield_aaa_bond
+
+        # The number of outstanding common stock shares.
         self.shares_outstanding = shares_outstanding
 
     # 
