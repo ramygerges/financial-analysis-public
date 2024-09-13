@@ -15,6 +15,7 @@ from perpetuity_discounted_cash_flow import PerpetuityDiscountedCashFlow
 from exit_multiple_discounted_cash_flow import ExitMultipleDiscountedCashFlow
 from graham_valuation import GrahamValuation
 from dividend_discount_model import DividendDiscountModel
+from financial_helper import FinancialHelper
 
 # Load the .env variables
 load_dotenv()
@@ -52,7 +53,6 @@ income_statement_annual[0]['fiscalDateEnding'] = pd.to_datetime(income_statement
 # Convert fiscalDateEnding to datetime format
 balance_sheet_annual[0]['fiscalDateEnding'] = pd.to_datetime(balance_sheet_annual[0]['fiscalDateEnding'])
 
-
 # Format the cash flow statement numbers as integers
 cash_flow_annual[0]['fiscalDateEnding'] = pd.to_datetime(cash_flow_annual[0]['fiscalDateEnding'])
 cash_flow_annual[0]['operatingCashflow'] = cash_flow_annual[0]['operatingCashflow'].astype(float)
@@ -65,30 +65,6 @@ cash_flow_annual = cash_flow_annual[0].sort_values(by='fiscalDateEnding', ascend
 
 # Initiate the complete financial statement
 income_balance_sheet = pd.DataFrame()
-
-def format_big_number(numeric_str):
-    num = float(numeric_str)
-    
-    # Check if the number is in billions
-    if abs(num) >= 1_000_000_000:
-        formatted = f"{num / 1_000_000_000:.2f}B"
-    # Check if the number is in millions
-    elif abs(num) >= 1_000_000:
-        formatted = f"{num / 1_000_000:.2f}M"
-    # Handle smaller numbers
-    else:
-        formatted = f"{num:.2f}"
-
-    return formatted
-
-def calculate_growth_percentage(old_value, new_value):
-    if old_value == 0:
-        return 0
-    growth_percentage = ((new_value - old_value) / old_value) * 100
-    return growth_percentage
-
-def formatted_growth_percentage(old_value, new_value):
-    return f"{calculate_growth_percentage(old_value, new_value):.2f}%"
 
 # URL for the API endpoint
 url = f'https://www.alphavantage.co/query'
@@ -122,7 +98,6 @@ income_statement_head = income_statement_annual.head(num_rows)
 balance_sheet_annual_head = balance_sheet_annual.head(num_rows)
 cash_flow_annual_head = cash_flow_annual.head(num_rows)
 
-list_of_fcf = []
 list_of_fcf_growth_rate = []
 list_of_pfcf_ratios = []
 list_of_dividends = []
@@ -188,38 +163,38 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
 
         newRow = {
             'Fiscal Date': income_row['fiscalDateEnding'],
-            'Revenue': format_big_number(totalRevenue*exchange_rate),
-            'Revenue Growth %': formatted_growth_percentage(prevRevenue, totalRevenue*exchange_rate) if prevRevenue is not None else "N/A",
-            'Gross Profit': format_big_number(grossProfit*exchange_rate),
-            'Gross Profit Growth %': formatted_growth_percentage(prevGrossProfit, grossProfit*exchange_rate) if prevGrossProfit is not None else "N/A",
+            'Revenue': FinancialHelper.format_big_number(totalRevenue*exchange_rate),
+            'Revenue Growth %': FinancialHelper.formatted_growth_percentage(prevRevenue, totalRevenue*exchange_rate) if prevRevenue is not None else "N/A",
+            'Gross Profit': FinancialHelper.format_big_number(grossProfit*exchange_rate),
+            'Gross Profit Growth %': FinancialHelper.formatted_growth_percentage(prevGrossProfit, grossProfit*exchange_rate) if prevGrossProfit is not None else "N/A",
             'Gross Profit Margin': f"{grossProfitMargin:.2f}",
-            'Net Income': format_big_number(netIncome*exchange_rate),
-            'Net Income Growth %': formatted_growth_percentage(prevNetIncome, netIncome*exchange_rate) if prevNetIncome is not None else "N/A",
+            'Net Income': FinancialHelper.format_big_number(netIncome*exchange_rate),
+            'Net Income Growth %': FinancialHelper.formatted_growth_percentage(prevNetIncome, netIncome*exchange_rate) if prevNetIncome is not None else "N/A",
             'Net Profit Margin': f"{netProfitMargin:.2f}",
-            'Operating Income': format_big_number(operatingIncome*exchange_rate),
-            'Operating Cash Flow': format_big_number(cash_row['operatingCashflow']*exchange_rate),
-            'Operating Cash Flow Growth %': formatted_growth_percentage(prevOperatingCashFlow, cash_row['operatingCashflow']*exchange_rate) if prevOperatingCashFlow is not None else "N/A",
-            'Capital Expenditures': format_big_number(capitalExpenditures),
-            'Capital Expenditures Growth %': formatted_growth_percentage(prevCapitalExpenditures, capitalExpenditures) if prevCapitalExpenditures is not None else "N/A",
-            'Free Cash Flow': format_big_number(freeCashFlow),
-            'Free Cash Flow Growth %': formatted_growth_percentage(prevFreeCashFlow, freeCashFlow) if prevFreeCashFlow is not None else "N/A",
+            'Operating Income': FinancialHelper.format_big_number(operatingIncome*exchange_rate),
+            'Operating Cash Flow': FinancialHelper.format_big_number(cash_row['operatingCashflow']*exchange_rate),
+            'Operating Cash Flow Growth %': FinancialHelper.formatted_growth_percentage(prevOperatingCashFlow, cash_row['operatingCashflow']*exchange_rate) if prevOperatingCashFlow is not None else "N/A",
+            'Capital Expenditures': FinancialHelper.format_big_number(capitalExpenditures),
+            'Capital Expenditures Growth %': FinancialHelper.formatted_growth_percentage(prevCapitalExpenditures, capitalExpenditures) if prevCapitalExpenditures is not None else "N/A",
+            'Free Cash Flow': FinancialHelper.format_big_number(freeCashFlow),
+            'Free Cash Flow Growth %': FinancialHelper.formatted_growth_percentage(prevFreeCashFlow, freeCashFlow) if prevFreeCashFlow is not None else "N/A",
             'Assets to Liabilities': f"{totalAssetsToTotalLiabilities:.2f}",
-            'Liabilities': format_big_number(totalLiabilities),
-            'Liabilities Growth %': formatted_growth_percentage(prevLiabilities, totalLiabilities) if prevLiabilities is not None else "N/A",
-            'Current Assets': format_big_number(totalCurrentAssets),
-            'Current Assets Growth %': formatted_growth_percentage(prevCurrentAssets, totalCurrentAssets) if prevCurrentAssets is not None else "N/A",
-            'Current Liabilities': format_big_number(totalCurrentLiabilities),
-            'Current Liabilities Growth': format_big_number(totalCurrentLiabilities - prevCurrentLiabilities) if prevCurrentLiabilities is not None else "N/A",
+            'Liabilities': FinancialHelper.format_big_number(totalLiabilities),
+            'Liabilities Growth %': FinancialHelper.formatted_growth_percentage(prevLiabilities, totalLiabilities) if prevLiabilities is not None else "N/A",
+            'Current Assets': FinancialHelper.format_big_number(totalCurrentAssets),
+            'Current Assets Growth %': FinancialHelper.formatted_growth_percentage(prevCurrentAssets, totalCurrentAssets) if prevCurrentAssets is not None else "N/A",
+            'Current Liabilities': FinancialHelper.format_big_number(totalCurrentLiabilities),
+            'Current Liabilities Growth': FinancialHelper.format_big_number(totalCurrentLiabilities - prevCurrentLiabilities) if prevCurrentLiabilities is not None else "N/A",
             'Current Ratio': f"{currentRatio:.2f}",
-            'Long Term Assets': format_big_number(assetsLessIntangibleAssets),
-            'Long Term Debt': format_big_number(float(balance_row['longTermDebt'])*exchange_rate) if balance_row['longTermDebt']!="None" else "N/A",
-            'Assets Less Liabilities': format_big_number(assetsLessLiabilities),
-            'Assets Less Liabilities Growth': format_big_number(assetsLessLiabilities - prevAssetsLessLiabilities) if prevAssetsLessLiabilities is not None else "N/A",
-            'Working Capital': format_big_number(workingCapital),
-            'Working Capital Growth %': formatted_growth_percentage(prevWorkingCapital, workingCapital) if prevWorkingCapital is not None else "N/A",
-            'Shares Outstanding': format_big_number(commonStockSharesOutstanding),
-            'Shares Outstanding Growth': format_big_number(commonStockSharesOutstanding - prevSharesOutstanding) if prevSharesOutstanding is not None else "N/A",
-            'Treasury Stock': format_big_number(treasuryStock),
+            'Long Term Assets': FinancialHelper.format_big_number(assetsLessIntangibleAssets),
+            'Long Term Debt': FinancialHelper.format_big_number(float(balance_row['longTermDebt'])*exchange_rate) if balance_row['longTermDebt']!="None" else "N/A",
+            'Assets Less Liabilities': FinancialHelper.format_big_number(assetsLessLiabilities),
+            'Assets Less Liabilities Growth': FinancialHelper.format_big_number(assetsLessLiabilities - prevAssetsLessLiabilities) if prevAssetsLessLiabilities is not None else "N/A",
+            'Working Capital': FinancialHelper.format_big_number(workingCapital),
+            'Working Capital Growth %': FinancialHelper.formatted_growth_percentage(prevWorkingCapital, workingCapital) if prevWorkingCapital is not None else "N/A",
+            'Shares Outstanding': FinancialHelper.format_big_number(commonStockSharesOutstanding),
+            'Shares Outstanding Growth': FinancialHelper.format_big_number(commonStockSharesOutstanding - prevSharesOutstanding) if prevSharesOutstanding is not None else "N/A",
+            'Treasury Stock': FinancialHelper.format_big_number(treasuryStock),
             'Price': f"{float(close_price):.2f}" if close_price is not None else "N/A",
             'Price To BookPerShare': f"{float(close_price)/bookValuePerShare:.2f}" if close_price is not None else "N/A",
             'Book Per Share': f"{bookValuePerShare:.2f}",
@@ -235,7 +210,7 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
         if prevFreeCashFlow is not None:
 
             # Calculate the growth percent and add it to the list
-            growth_percentage = calculate_growth_percentage(prevFreeCashFlow, freeCashFlow)
+            growth_percentage = FinancialHelper.calculate_growth_percentage(prevFreeCashFlow, freeCashFlow)
             list_of_fcf_growth_rate.append(growth_percentage)
 
         # Add the pe ratio to the list of pe ratios
@@ -245,7 +220,7 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
         dividend = float(dividendPayoutCommonStock)/commonStockSharesOutstanding
         list_of_dividends.append(dividend)
         if prevDividend is not None: 
-            list_of_dividend_growth_rates.append(calculate_growth_percentage(prevDividend, dividend))
+            list_of_dividend_growth_rates.append(FinancialHelper.calculate_growth_percentage(prevDividend, dividend))
 
         prevRevenue = totalRevenue*exchange_rate
         prevNetIncome = netIncome*exchange_rate
