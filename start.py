@@ -151,7 +151,6 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
         netProfitMargin = (netIncome*exchange_rate)/totalRevenue
         earningsPerShare = (netIncome*exchange_rate)/commonStockSharesOutstanding
         
-        
         # Calculate Invested Capital
         investedCapital = totalLiabilities + totalShareholderEquity
 
@@ -163,8 +162,8 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
 
         newRow = {
             'Fiscal Date': income_row['fiscalDateEnding'],
-            'Revenue': FinancialHelper.format_big_number(totalRevenue*exchange_rate),
-            'Revenue Growth %': FinancialHelper.formatted_growth_percentage(prevRevenue, totalRevenue*exchange_rate) if prevRevenue is not None else "N/A",
+            'Revenue': FinancialHelper.format_big_number(totalRevenue),
+            'Revenue Growth %': FinancialHelper.formatted_growth_percentage(prevRevenue, totalRevenue) if prevRevenue is not None else "N/A",
             'Gross Profit': FinancialHelper.format_big_number(grossProfit*exchange_rate),
             'Gross Profit Growth %': FinancialHelper.formatted_growth_percentage(prevGrossProfit, grossProfit*exchange_rate) if prevGrossProfit is not None else "N/A",
             'Gross Profit Margin': f"{grossProfitMargin:.2f}",
@@ -222,7 +221,7 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
         if prevDividend is not None: 
             list_of_dividend_growth_rates.append(FinancialHelper.calculate_growth_percentage(prevDividend, dividend))
 
-        prevRevenue = totalRevenue*exchange_rate
+        prevRevenue = totalRevenue
         prevNetIncome = netIncome*exchange_rate
         prevLiabilities = totalLiabilities
         prevCurrentAssets = totalCurrentAssets
@@ -348,7 +347,8 @@ newRow = {
 }
 income_balance_sheet = pd.concat([income_balance_sheet, pd.DataFrame([newRow])], ignore_index=True)
 
-income_balance_sheet.to_csv(f"{ticker}_annual.csv", index=False)
+path_to_annual_report = os.path.join(f"annual_reports/{ticker}_annual.csv")
+income_balance_sheet.to_csv(path_to_annual_report, index=False)
 
 useDividendDiscountModel = input("Would you like to apply the DDM? (y/n)")
 

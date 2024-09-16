@@ -23,6 +23,15 @@ class PerpetuityDiscountedCashFlow(DiscountedCashFlow):
         # Get the present value of the future terminal value
         pv_terminal_value = self.get_future_value_as_present_value(future_terminal_value, self.years_projected+1)
 
+        # print(sum(list_of_pv_ffcf))
+        # print(pv_terminal_value)
+        # print(self.cash_and_cash_equivalents)
+        # print(self.liabilities)
+
+        # print("TOTAL")
+        # print (sum(list_of_pv_ffcf) + pv_terminal_value + self.cash_and_cash_equivalents - self.liabilities)
+        # print("")
+
         return sum(list_of_pv_ffcf) + pv_terminal_value + self.cash_and_cash_equivalents - self.liabilities
 
     # Get the terminal 
