@@ -29,7 +29,7 @@ companyOverviewUrl = f'https://www.alphavantage.co/query?function=OVERVIEW&symbo
 companyOverviewResponse = requests.get(companyOverviewUrl).json()
 
 # Number of years we are looking back
-num_rows = 9
+num_rows = 7
 
 print(f"The P/E Ratio for {ticker} is: {companyOverviewResponse['PERatio']}")
 fd = FundamentalData(key=alpha_vantage_api_key, output_format='pandas')
@@ -278,6 +278,8 @@ print(f"{safety_discounted_cash_flow_value_per_share:.2f}")
 # Get the average price to free cash 
 average_pfcf_ratio = (sum(list_of_pfcf_ratios) / len(list_of_pfcf_ratios))
 
+print(f"Average Price to Free Cash Flow: {average_pfcf_ratio}")
+
 exit_multiple_discounted_cash_flow = ExitMultipleDiscountedCashFlow(
     ticker, 
     average_fcf_growth_rate, 
@@ -357,6 +359,7 @@ if useDividendDiscountModel.lower() == "y":
     last_5_year_dividend_growth_rates = list_of_dividend_growth_rates[-5:]
     average_dividend_growth_rate = sum(last_5_year_dividend_growth_rates)/len(last_5_year_dividend_growth_rates)
     print(list_of_dividends[-5:])
+    print(f"Dividend Average Growth: {average_dividend_growth_rate}")
 
     wacc = input(f"What is the WACC of ${ticker}?")
 
