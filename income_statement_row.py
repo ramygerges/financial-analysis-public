@@ -5,7 +5,6 @@ class IncomeStatementRow():
     def __init__(
         self,
         fiscal_date_ending: datetime,
-        exchange_rate: float,
         net_income: float,
         operating_income: float,
         gross_profit: float,
@@ -47,18 +46,19 @@ class IncomeStatementRow():
         operating_income: str,
         gross_profit: str,
         total_revenue: str
-    ) -> IncomeStatementRow:
+    ) -> 'IncomeStatementRow':
 
-        net_income = float(net_income) * exchange_rate if net_income != "None" else 0
-        operating_income = float(operating_income) * exchange_rate if operating_income != "None" else 0
-        gross_profit = float(gross_profit) * exchange_rate if gross_profit != "None" else 0
-        total_revenue = float(total_revenue) * exchange_rate if total_revenue != "None" else 0
+        # Convert all the numeric strings to floats, otherwise set them to 0.
+        net_income = float(net_income) * exchange_rate if net_income != "None" else 0.0
+        operating_income = float(operating_income) * exchange_rate if operating_income != "None" else 0.0
+        gross_profit = float(gross_profit) * exchange_rate if gross_profit != "None" else 0.0
+        total_revenue = float(total_revenue) * exchange_rate if total_revenue != "None" else 0.0
 
+        # Return an income statement row.
         return IncomeStatementRow(
-            fiscal_date_ending
-            exchange_rate
-            net_income
-            operating_income
-            gross_profit
+            fiscal_date_ending,
+            net_income,
+            operating_income,
+            gross_profit,
             total_revenue
         )

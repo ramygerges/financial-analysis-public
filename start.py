@@ -8,14 +8,21 @@ import re
 
 # Installed packages
 from alpha_vantage.fundamentaldata import FundamentalData
+from alpha_vantage.foreignexchange import ForeignExchange
 from dotenv import load_dotenv
 
-# Local packages
-from perpetuity_discounted_cash_flow import PerpetuityDiscountedCashFlow
+# Import the valuation models
+from alpha_vantage_api import AlphaVantageAPI
+from dividend_discount_model import DividendDiscountModel
 from exit_multiple_discounted_cash_flow import ExitMultipleDiscountedCashFlow
 from graham_valuation import GrahamValuation
-from dividend_discount_model import DividendDiscountModel
+from perpetuity_discounted_cash_flow import PerpetuityDiscountedCashFlow
 from financial_helper import FinancialHelper
+
+# Import the financial statement packages
+from income_statement import IncomeStatement
+from balance_sheet import BalanceSheet
+from cash_flow_statement import CashFlowStatement
 
 # Load the .env variables
 load_dotenv()
@@ -25,43 +32,57 @@ alpha_vantage_api_key = os.environ.get("ALPHA_VANTAGE_API_KEY")
 
 # Get the stock ticker to lookup
 ticker = input("Enter ticker: ")
-companyOverviewUrl = f'https://www.alphavantage.co/query?function=OVERVIEW&symbol={ticker}&apikey={alpha_vantage_api_key}'
-companyOverviewResponse = requests.get(companyOverviewUrl).json()
 
-# Number of years we are looking back
-num_rows = 7
+# Instantiate an alpha vantage API object.
+AlphaVantageAPI = AlphaVantageAPI(ticker, alpha_vantage_api_key)
 
-print(f"The P/E Ratio for {ticker} is: {companyOverviewResponse['PERatio']}")
-fd = FundamentalData(key=alpha_vantage_api_key, output_format='pandas')
+# Get the company overview.
+companyOverview = AlphaVantageAPI.getCompanyOverview()
+
+# Display the PE ratio.
+print(f"The P/E Ratio for {ticker} is: {companyOverview['PERatio'][None]}")
 
 # Retrieve the annual financial statements
-income_statement_annual = fd.get_income_statement_annual(ticker)
-balance_sheet_annual = fd.get_balance_sheet_annual(ticker)
-cash_flow_annual = fd.get_cash_flow_annual(ticker)
+fd = FundamentalData(key=alpha_vantage_api_key, output_format='pandas')
 
+# Get the financial statements.
+income_statement_annual = AlphaVantageAPI.getIncomeStatementAnnual()
+balance_sheet_annual = AlphaVantageAPI.getBalanceSheetAnnual()
+cash_flow_annual = AlphaVantageAPI.getCashFlowStatementAnnual()
+
+# Get the exchange rate.
 exchange_rate = 1
-if income_statement_annual[0]['reportedCurrency'].ne("USA").all():
-    exchangeFromCurrency = income_statement_annual[0]['reportedCurrency'].iloc[0]
-    exchangeRateUrl = f'https://www.alphavantage.co/query?function=CURRENCY_EXCHANGE_RATE&from_currency={exchangeFromCurrency}&to_currency=USD&apikey={alpha_vantage_api_key}'
-    exchangeRateResponse = requests.get(exchangeRateUrl)
-    exchangeRateData = exchangeRateResponse.json()
-    exchange_rate = float(exchangeRateData['Realtime Currency Exchange Rate']['5. Exchange Rate'])
+if income_statement_annual['reportedCurrency'].ne("USA").all():
+    from_currency = income_statement_annual['reportedCurrency'].iloc[0]
+    exchange_rate = AlphaVantageAPI.getExchangeRate(from_currency, "USD")
+
+print(f"The exchange rate is: {exchange_rate}")
+
+# Create the annual income statement
+IncomeStatement = IncomeStatement.createFromAlphaVantage(ticker, exchange_rate, income_statement_annual)
+
+# Create the annual balance sheet
+BalanceSheet = BalanceSheet.createFromAlphaVantage(ticker, exchange_rate, balance_sheet_annual)
+
+# Create the annual cash flow statement
+CashFlowStatement = CashFlowStatement.createFromAlphaVantage(ticker, exchange_rate, cash_flow_annual)
+
+# Loop through the list of objects, by their dates.
 
 # Convert fiscalDateEnding to datetime format in the income statement
-income_statement_annual[0]['fiscalDateEnding'] = pd.to_datetime(income_statement_annual[0]['fiscalDateEnding'])
+income_statement_annual['fiscalDateEnding'] = pd.to_datetime(income_statement_annual['fiscalDateEnding'])
 
 # Convert fiscalDateEnding to datetime format
-balance_sheet_annual[0]['fiscalDateEnding'] = pd.to_datetime(balance_sheet_annual[0]['fiscalDateEnding'])
+balance_sheet_annual['fiscalDateEnding'] = pd.to_datetime(balance_sheet_annual['fiscalDateEnding'])
 
 # Format the cash flow statement numbers as integers
-cash_flow_annual[0]['fiscalDateEnding'] = pd.to_datetime(cash_flow_annual[0]['fiscalDateEnding'])
-cash_flow_annual[0]['operatingCashflow'] = cash_flow_annual[0]['operatingCashflow'].astype(float)
-
+cash_flow_annual['fiscalDateEnding'] = pd.to_datetime(cash_flow_annual['fiscalDateEnding'])
+cash_flow_annual['operatingCashflow'] = cash_flow_annual['operatingCashflow'].astype(float)
 
 # Sort the formatted financial statements in descending order of their date to get the most recent first
-income_statement_annual = income_statement_annual[0].sort_values(by='fiscalDateEnding', ascending=False)
-balance_sheet_annual = balance_sheet_annual[0].sort_values(by='fiscalDateEnding', ascending=False)
-cash_flow_annual = cash_flow_annual[0].sort_values(by='fiscalDateEnding', ascending=False)
+income_statement_annual = income_statement_annual.sort_values(by='fiscalDateEnding', ascending=False)
+balance_sheet_annual = balance_sheet_annual.sort_values(by='fiscalDateEnding', ascending=False)
+cash_flow_annual = cash_flow_annual.sort_values(by='fiscalDateEnding', ascending=False)
 
 # Initiate the complete financial statement
 income_balance_sheet = pd.DataFrame()
@@ -92,6 +113,9 @@ prevLiabilities = prevLongTermDebt = prevCurrentAssets = prevCurrentRatio = prev
 debtToEquity = prevNetProfitMargin = prevGrossProfitMargin = prevOperatingProfit = prevSharesOutstanding = None
 returnOnCapital = prevAssetsLessLiabilities = prevOperatingCashFlow = prevFreeCashFlow = prevGrossProfit = prevTreasuryStock = None
 prevCapitalExpenditures = prevDividend = prevCashAndCashEquivalents = None
+
+# Number of years we are looking back
+num_rows = 8
 
 # Get only the first "num_rows" rows of the financial statements, so that we only loop through what's necessary.
 income_statement_head = income_statement_annual.head(num_rows)
@@ -136,7 +160,6 @@ for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income
         freeCashFlowPerShare = freeCashFlow/commonStockSharesOutstanding
         totalLiabilities = float(balance_row['totalLiabilities'])*exchange_rate if balance_row['totalLiabilities'] != "None" else 1
         totalCurrentAssets = float(balance_row['totalCurrentAssets'])*exchange_rate if balance_row['totalCurrentAssets'] != "None" else 0
-        totalCurrentLiabilities = float(balance_row['totalCurrentLiabilities'])*exchange_rate if balance_row['totalCurrentLiabilities'] != "None" else 1
         totalCurrentLiabilities = float(balance_row['totalCurrentLiabilities'])*exchange_rate if balance_row['totalCurrentLiabilities'] != "None" else 1
         workingCapital = totalCurrentAssets - totalCurrentLiabilities
         treasuryStock = float(balance_row['treasuryStock']) if balance_row['treasuryStock'] != "None" else 0

@@ -12,10 +12,10 @@ class IncomeStatement():
         self.income_statement_rows = income_statement_rows
 
     @staticmethod
-    def createFromAlphaVantage(ticker: str, exchange_rate: float, income_statement: pd.DataFrame) -> IncomeStatement:
+    def createFromAlphaVantage(ticker: str, exchange_rate: float, income_statement: pd.DataFrame)->'IncomeStatement':
 
         # Format the fiscal ending dates as datetime objects.
-        income_statement[0]['fiscalDateEnding'] = pd.to_datetime(income_statement[0]['fiscalDateEnding'])
+        income_statement['fiscalDateEnding'] = pd.to_datetime(income_statement['fiscalDateEnding'])
 
         # Initialize the list of fiscal date ending, to be used to index the income statement rows.
         fiscal_date_ending_indexes = []
@@ -30,8 +30,8 @@ class IncomeStatement():
             fiscal_date_ending_indexes.append(current_income_statement_row['fiscalDateEnding'])
 
             # Create the income statement row record, indexed by the fiscal ending date.
-            income_statement_row = IncomeStatementRow.create(
-                fiscal_date_ending,
+            income_statement_row = IncomeStatementRow.createFromAlphaVantage(
+                current_income_statement_row['fiscalDateEnding'],
                 exchange_rate,
                 current_income_statement_row['netIncome'],
                 current_income_statement_row['operatingIncome'],
@@ -48,5 +48,5 @@ class IncomeStatement():
         # Return the income statement object.
         return IncomeStatement(ticker, income_statement_series)
         
-    def getInOrder():
-        
+# Todo: Create a method to return the income statement rows ordered by the date in ascending or descending order, up until a certain date.
+# Todo: Calculate
