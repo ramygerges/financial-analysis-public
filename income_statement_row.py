@@ -1,64 +1,101 @@
+from dataclasses import dataclass
 from datetime import datetime, timedelta
+from financial_helper import FinancialHelper
+from financial_statement_row import FinancialStatementRow
 
-class IncomeStatementRow():
+@dataclass
+class IncomeStatementRow(FinancialStatementRow):
+    fiscal_date_ending: datetime
+    revenue: float
+    gross_profit: float
+    operating_income: float
+    net_income: float
+    revenue_growth: float | None
+    gross_profit_growth: float | None
+    net_income_growth: float | None
 
-    def __init__(
-        self,
-        fiscal_date_ending: datetime,
-        net_income: float,
-        operating_income: float,
-        gross_profit: float,
-        total_revenue: float
-    ):
+    def get_revenue_formatted(self)->str:
+        return self.formatBigNumber(self.revenue)
 
-        # Whether it is quarterly or annually
-        self.fiscal_date_ending = fiscal_date_ending
-        self.net_income = net_income
-        self.operating_income = operating_income
-        self.gross_profit = gross_profit
-        self.total_revenue = total_revenue
+    def get_revenue_yoy_growth(self) -> str:
+        return self.format_growth_as_percentage(self.revenue_growth)
 
-    @property
-    def getFiscalDateEnding(self) -> datetime:
-        return self.fiscal_date_ending
+    def get_gross_profit_margin(self) -> float:
+        return self.gross_profit/self.revenue
 
-    @property
-    def getNetIncome(self) -> float:
-        return self.net_income
-        
-    @property
-    def getOperatingIncome(self) -> float:
-        return self.operating_income
-        
-    @property
-    def getGrossProfit(self) -> float:
-        return self.gross_profit
-        
-    @property
-    def getTotalRevenue(self) -> float:
-        return self.total_revenue
-        
+    def get_gross_profit_margin_formatted(self) -> str:
+        return f"{self.get_gross_profit_margin():.2f}"
+
+    def get_gross_profit_formatted(self) -> str:
+        return self.formatBigNumber(self.gross_profit)
+
+    def get_gross_profit_yoy_growth(self) -> str:
+        return self.format_growth_as_percentage(self.gross_profit_growth)
+    
+    def get_operating_income_formatted(self)->str:
+        return self.formatBigNumber(self.operating_income)
+
+    def get_net_income_margin(self) -> float:
+        return f"{self.net_income/self.revenue:.2f}"
+
+    def get_net_income_formatted(self) -> str:
+        return self.formatBigNumber(self.net_income)
+
+    def get_net_income_yoy_growth(self) -> str:
+        return self.format_growth_as_percentage(self.net_income_growth)
+
+    def get_return_on_capital(self, invested_capital: float) -> float:
+        return self.net_income/invested_capital
+
+    def get_return_on_capital_formatted(self, invested_capital: float) -> str:
+        return f"{self.get_return_on_capital(invested_capital):.2f}"
+
+    def get_earnings_per_share(self, shares_outstanding: int) -> float:
+        return self.net_income/shares_outstanding
+
+    def get_earnings_per_share_formatted(self, shares_outstanding: int) -> str:
+        return f"{self.get_earnings_per_share(shares_outstanding):.2f}"
+
+    def get_price_to_earnings(self, price: float, shares_outstanding: int) -> float:
+        return price/self.get_earnings_per_share(shares_outstanding)
+
+    def get_price_to_earnings_formatted(self, price: float, shares_outstanding: int) -> str:
+        return f"{self.get_price_to_earnings(price, shares_outstanding):.2f}"
+
     @staticmethod
     def createFromAlphaVantage(
         fiscal_date_ending: datetime,
         exchange_rate: float,
-        net_income: str,
-        operating_income: str,
+        revenue: str,
         gross_profit: str,
-        total_revenue: str
+        operating_income: str,
+        net_income: str,
+        prev_revenue: float | None,
+        prev_gross_profit: float | None,
+        prev_net_income: float | None
     ) -> 'IncomeStatementRow':
 
         # Convert all the numeric strings to floats, otherwise set them to 0.
         net_income = float(net_income) * exchange_rate if net_income != "None" else 0.0
         operating_income = float(operating_income) * exchange_rate if operating_income != "None" else 0.0
         gross_profit = float(gross_profit) * exchange_rate if gross_profit != "None" else 0.0
-        total_revenue = float(total_revenue) * exchange_rate if total_revenue != "None" else 0.0
+
+        # Default revenue to 1 since it is often the denominator when making calculations such as net income margin.
+        revenue = float(revenue) * exchange_rate if revenue != "None" else 1
+
+        # If the previous values for the financial metrics were provided, set the growth of each of them compared to the previous year.
+        net_income_growth = FinancialStatementRow.calculate_growth_percentage(prev_net_income, net_income) if prev_net_income is not None else None
+        gross_profit_growth = FinancialStatementRow.calculate_growth_percentage(prev_gross_profit, gross_profit) if prev_gross_profit is not None else None
+        revenue_growth = FinancialStatementRow.calculate_growth_percentage(prev_revenue, revenue) if prev_revenue is not None else None
 
         # Return an income statement row.
         return IncomeStatementRow(
-            fiscal_date_ending,
-            net_income,
-            operating_income,
-            gross_profit,
-            total_revenue
+            fiscal_date_ending = fiscal_date_ending,
+            revenue = revenue,
+            gross_profit = gross_profit,
+            operating_income = operating_income,
+            net_income = net_income,
+            revenue_growth = revenue_growth,
+            gross_profit_growth = gross_profit_growth,
+            net_income_growth = net_income_growth
         )

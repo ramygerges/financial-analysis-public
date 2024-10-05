@@ -1,18 +1,13 @@
 from alpha_vantage.fundamentaldata import FundamentalData
 from alpha_vantage.foreignexchange import ForeignExchange
+from alpha_vantage.timeseries import TimeSeries
+from datetime import datetime
+import requests
 import os
 import pandas as pd
 
 class AlphaVantageAPI():
 
-    # Will be used to make requests to the Alpha Vantage API
-        # Will need the API Key.
-        # Should make requests to the company overview information for PE ratio.
-        # Should make request to the time series.
-        # Should be used to request things like the income, balance and cash flow statements.
-    
-    # Should make requests to the API -> income statement, balance sheet, etc
-    # 
     def __init__(self, 
                  ticker, 
                  alpha_vantage_api_key
@@ -47,4 +42,27 @@ class AlphaVantageAPI():
     def getCashFlowStatementAnnual(self):
         return self.FundamentalData.get_cash_flow_annual(self.ticker)[0]
 
+    # Get the price for the ticket for the given datetime's month.
+    # Todo: Should store the values of time_series_monthly in instance of itself to be used repeatedly
+    def getPriceForMonth(self, for_date: datetime):
+
+        # Get the month we are trying to find the price for.
+        target_month = for_date.strftime("%Y-%m")
+
+        # Set the default price for the month to None
+        price_for_month = None
+
+        # Get the monthly time series for the ticker.
+        time_series = TimeSeries(key=self.alpha_vantage_api_key, output_format='pandas')
+        monthly_time_series = time_series.get_monthly(self.ticker)
+        
+        # Loop through the list of months until we find one with a matching 
+        for month_date, month_values in monthly_time_series[0].iterrows():
+
+            if target_month == month_date.strftime("%Y-%m"):
+                price_for_month = month_values['4. close']
+                break
+
+        # Todo: Throw exception if price was not found.
+        return float(price_for_month)
         

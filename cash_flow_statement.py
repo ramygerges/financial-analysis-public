@@ -1,15 +1,12 @@
-import pandas as pd
 from cash_flow_statement_row import CashFlowStatementRow
+from dataclasses import dataclass
+import pandas as pd
 
+@dataclass
 class CashFlowStatement():
-
-    def __init__(self, 
-                 ticker, 
-                 cash_flow_statement_rows
-                ):
-
-        self.ticker = ticker
-        self.cash_flow_statement_rows = cash_flow_statement_rows
+    ticker: str
+    cash_flow_statement_rows: CashFlowStatementRow
+    list_of_free_cash_flow_growth_rates: list
 
     @staticmethod
     def createFromAlphaVantage(ticker: str, exchange_rate: float, cash_flow_statement: pd.DataFrame)->'CashFlowStatement':
@@ -23,6 +20,12 @@ class CashFlowStatement():
         # Initialize the list of cash flow statement rows.
         list_of_cash_flow_statement_rows = []
 
+        # Initialize the list of free cash flow growth rates.
+        list_of_free_cash_flow_growth_rates = []
+
+        # Initialize the list of "previous" values for the columns, used to calculate the growth percentage.
+        prev_operating_cash_flow = prev_capital_expenditures = prev_free_cash_flow = None
+
         # Loop through each dataframe row
         for i, current_cash_flow_statement_row in cash_flow_statement.iterrows():
 
@@ -31,12 +34,23 @@ class CashFlowStatement():
 
             # Create the cash flow statement row record, indexed by the fiscal ending date.
             cash_flow_statement_row = CashFlowStatementRow.createFromAlphaVantage(
-                current_cash_flow_statement_row['fiscalDateEnding'],
-                exchange_rate,
-                current_cash_flow_statement_row['capitalExpenditures'],
-                current_cash_flow_statement_row['dividendPayoutCommonStock'],
-                current_cash_flow_statement_row['operatingCashflow']
+                fiscal_date_ending = current_cash_flow_statement_row['fiscalDateEnding'],
+                exchange_rate = exchange_rate,
+                operating_cash_flow = current_cash_flow_statement_row['operatingCashflow'],
+                capital_expenditures = current_cash_flow_statement_row['capitalExpenditures'],
+                dividend_payout_common_stock = current_cash_flow_statement_row['dividendPayoutCommonStock'],
+                prev_operating_cash_flow = prev_operating_cash_flow,
+                prev_capital_expenditures = prev_capital_expenditures,
+                prev_free_cash_flow = prev_free_cash_flow
             )
+
+            if prev_free_cash_flow is not None:
+                list_of_free_cash_flow_growth_rates.append(cash_flow_statement_row.free_cash_flow_growth)
+
+            # Set the "previous" values to be used in the next iteration.
+            prev_operating_cash_flow = cash_flow_statement_row.operating_cash_flow
+            prev_capital_expenditures = cash_flow_statement_row.capital_expenditures
+            prev_free_cash_flow = cash_flow_statement_row.free_cash_flow
 
             # Add the newly created cash flow statement row to the list 
             list_of_cash_flow_statement_rows.append(cash_flow_statement_row)
@@ -45,7 +59,7 @@ class CashFlowStatement():
         cash_flow_statement_series = pd.Series(list_of_cash_flow_statement_rows, index=fiscal_date_ending_indexes)
 
         # Return the cash flow statement object.
-        return CashFlowStatement(ticker, cash_flow_statement_series)
+        return CashFlowStatement(ticker, cash_flow_statement_series, list_of_free_cash_flow_growth_rates)
         
 # Todo: Create a method to return the cash flow statement rows ordered by the date in ascending or descending order, up until a certain date.
 # Todo: Calculate

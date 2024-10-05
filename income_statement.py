@@ -1,15 +1,11 @@
-import pandas as pd
+from dataclasses import dataclass
 from income_statement_row import IncomeStatementRow
+import pandas as pd
 
+@dataclass
 class IncomeStatement():
-
-    def __init__(self, 
-                 ticker, 
-                 income_statement_rows
-                ):
-
-        self.ticker = ticker
-        self.income_statement_rows = income_statement_rows
+    ticker: str
+    income_statement_rows: list
 
     @staticmethod
     def createFromAlphaVantage(ticker: str, exchange_rate: float, income_statement: pd.DataFrame)->'IncomeStatement':
@@ -23,6 +19,9 @@ class IncomeStatement():
         # Initialize the list of income statement rows.
         list_of_income_statement_rows = []
 
+        # Initialize the list of "previous" values for the columns, used to calculate the growth percentage.
+        prev_revenue = prev_net_income = prev_gross_profit = None
+
         # Loop through each dataframe row
         for i, current_income_statement_row in income_statement.iterrows():
 
@@ -31,13 +30,21 @@ class IncomeStatement():
 
             # Create the income statement row record, indexed by the fiscal ending date.
             income_statement_row = IncomeStatementRow.createFromAlphaVantage(
-                current_income_statement_row['fiscalDateEnding'],
-                exchange_rate,
-                current_income_statement_row['netIncome'],
-                current_income_statement_row['operatingIncome'],
-                current_income_statement_row['grossProfit'],
-                current_income_statement_row['totalRevenue']
+                fiscal_date_ending = current_income_statement_row['fiscalDateEnding'],
+                exchange_rate = exchange_rate,
+                revenue = current_income_statement_row['totalRevenue'],
+                gross_profit = current_income_statement_row['grossProfit'],
+                operating_income = current_income_statement_row['operatingIncome'],
+                net_income = current_income_statement_row['netIncome'],
+                prev_revenue = prev_revenue,
+                prev_gross_profit = prev_gross_profit,
+                prev_net_income = prev_net_income
             )
+
+            # Set the "previous" values to be used in the next iteration.
+            prev_revenue = income_statement_row.revenue
+            prev_gross_profit = income_statement_row.gross_profit
+            prev_net_income = income_statement_row.net_income
 
             # Add the newly created income statement row to the list 
             list_of_income_statement_rows.append(income_statement_row)

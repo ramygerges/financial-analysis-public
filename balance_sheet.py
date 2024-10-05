@@ -23,6 +23,10 @@ class BalanceSheet():
         # Initialize the list of balance sheet rows.
         list_of_balance_sheet_rows = []
 
+        # Initialize the list of "previous" values for the columns, used to calculate the growth percentage.
+        prev_common_stock_shares_outstanding = prev_assets = prev_liabilities = prev_current_assets = None
+        prev_current_liabilities = prev_long_term_debt = prev_cash_and_cash_equivalents_at_carrying_value = None
+
         # Loop through each dataframe row
         for i, current_balance_sheet_row in balance_sheet.iterrows():
 
@@ -31,19 +35,35 @@ class BalanceSheet():
 
             # Create the balance sheet row record, indexed by the fiscal ending date.
             balance_sheet_row = BalanceSheetRow.createFromAlphaVantage(
-                current_balance_sheet_row['fiscalDateEnding'],
-                exchange_rate,
-                current_balance_sheet_row['commonStockSharesOutstanding'],
-                current_balance_sheet_row['totalAssets'],
-                current_balance_sheet_row['totalLiabilities'],
-                current_balance_sheet_row['totalCurrentAssets'],
-                current_balance_sheet_row['totalCurrentLiabilities'],
-                current_balance_sheet_row['treasuryStock'],
-                current_balance_sheet_row['intangibleAssets'],
-                current_balance_sheet_row['totalShareholderEquity'],
-                current_balance_sheet_row['longTermDebt'],
-                current_balance_sheet_row['cashAndCashEquivalentsAtCarryingValue']
+                fiscal_date_ending = current_balance_sheet_row['fiscalDateEnding'],
+                exchange_rate = exchange_rate,
+                common_stock_shares_outstanding = current_balance_sheet_row['commonStockSharesOutstanding'],
+                assets = current_balance_sheet_row['totalAssets'],
+                liabilities = current_balance_sheet_row['totalLiabilities'],
+                current_assets = current_balance_sheet_row['totalCurrentAssets'],
+                current_liabilities = current_balance_sheet_row['totalCurrentLiabilities'],
+                treasury_stock = current_balance_sheet_row['treasuryStock'],
+                intangible_assets = current_balance_sheet_row['intangibleAssets'],
+                shareholder_equity = current_balance_sheet_row['totalShareholderEquity'],
+                long_term_debt = current_balance_sheet_row['longTermDebt'],
+                cash_and_cash_equivalents_at_carrying_value = current_balance_sheet_row['cashAndCashEquivalentsAtCarryingValue'],
+                prev_common_stock_shares_outstanding = prev_common_stock_shares_outstanding,
+                prev_assets = prev_assets,
+                prev_liabilities = prev_liabilities,
+                prev_current_assets = prev_current_assets,
+                prev_current_liabilities = prev_current_liabilities,
+                prev_long_term_debt = prev_long_term_debt,
+                prev_cash_and_cash_equivalents_at_carrying_value = prev_cash_and_cash_equivalents_at_carrying_value
             )
+
+            # Set the "previous" values to be used in the next iteration.
+            prev_common_stock_shares_outstanding = balance_sheet_row.common_stock_shares_outstanding
+            prev_assets = balance_sheet_row.assets
+            prev_liabilities = balance_sheet_row.liabilities
+            prev_current_assets = balance_sheet_row.current_assets
+            prev_current_liabilities = balance_sheet_row.current_liabilities
+            prev_long_term_debt = balance_sheet_row.long_term_debt
+            prev_cash_and_cash_equivalents_at_carrying_value = balance_sheet_row.cash_and_cash_equivalents_at_carrying_value
 
             # Add the newly created balance sheet row to the list 
             list_of_balance_sheet_rows.append(balance_sheet_row)

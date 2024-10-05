@@ -1,56 +1,66 @@
+from dataclasses import dataclass
 from datetime import datetime, timedelta
+from financial_statement_row import FinancialStatementRow
 
-class CashFlowStatementRow():
+@dataclass
+class CashFlowStatementRow(FinancialStatementRow):
+    fiscal_date_ending: datetime
+    operating_cash_flow: float
+    capital_expenditures: float
+    dividend_payout_common_stock: float
+    free_cash_flow: float
+    operating_cash_flow_growth: float | None
+    capital_expenditures_growth: float | None
+    free_cash_flow_growth: float | None
 
-    def __init__(
-        self,
-        fiscal_date_ending: datetime,
-        capital_expenditures: float,
-        dividend_payout_common_stock: float,
-        operating_cashflow: float
-    ):
+    def get_operating_cash_flow_formatted(self) -> str:
+        return self.formatBigNumber(self.operating_cash_flow)
 
-        self.capital_expenditures = capital_expenditures
-        self.dividend_payout_common_stock = dividend_payout_common_stock
-        self.operating_cashflow = operating_cashflow
+    def get_capital_expenditures_formatted(self) -> str:
+        return self.formatBigNumber(self.capital_expenditures)
 
-    @property
-    def getFiscalDateEnding(self) -> datetime:
-        return self.fiscal_date_ending
+    def get_free_cash_flow_formatted(self) -> str:
+        return self.formatBigNumber(self.free_cash_flow)
 
-    @property
-    def getNetIncome(self) -> float:
-        return self.net_income
-        
-    @property
-    def getOperatingIncome(self) -> float:
-        return self.operating_income
-        
-    @property
-    def getGrossProfit(self) -> float:
-        return self.gross_profit
-        
-    @property
-    def getTotalRevenue(self) -> float:
-        return self.total_revenue
+    def get_operating_cash_flow_yoy_growth(self) -> str:
+        return self.format_growth_as_percentage(self.operating_cash_flow_growth)
+
+    def get_capital_expenditures_yoy_growth(self) -> str:
+        return self.format_growth_as_percentage(self.capital_expenditures_growth)
+
+    def get_free_cash_flow_yoy_growth(self) -> str:
+        return self.format_growth_as_percentage(self.free_cash_flow_growth)
         
     @staticmethod
     def createFromAlphaVantage(
         fiscal_date_ending: datetime,
         exchange_rate: float,
+        operating_cash_flow: str,
         capital_expenditures: str,
         dividend_payout_common_stock: str,
-        operating_cashflow: str
+        prev_operating_cash_flow: float | None,
+        prev_capital_expenditures: float | None,
+        prev_free_cash_flow: float | None
     )->'CashFlowStatementRow':
 
         # Convert all the numeric strings to floats, otherwise set them to 0.
-        capital_expenditures = int(capital_expenditures) * exchange_rate if capital_expenditures != "None" else 0
-        dividend_payout_common_stock = float(dividend_payout_common_stock) * exchange_rate if dividend_payout_common_stock != "None" else 0
-        operating_cashflow = float(operating_cashflow) * exchange_rate if operating_cashflow != "None" else 0
+        operating_cash_flow = float(operating_cash_flow) * exchange_rate if operating_cash_flow != "None" else 0.0
+        capital_expenditures = float(capital_expenditures) * exchange_rate if capital_expenditures != "None" else 0.0
+        dividend_payout_common_stock = float(dividend_payout_common_stock) * exchange_rate if dividend_payout_common_stock != "None" else 0.0
+        free_cash_flow = operating_cash_flow - capital_expenditures
+
+        # If the previous values for the financial metrics were provided, set the growth of each of them compared to the previous year.
+        operating_cash_flow_growth = FinancialStatementRow.calculate_growth_percentage(prev_operating_cash_flow, operating_cash_flow) if prev_operating_cash_flow is not None else None
+        capital_expenditures_growth = FinancialStatementRow.calculate_growth_percentage(prev_capital_expenditures, capital_expenditures) if prev_capital_expenditures is not None else None
+        free_cash_flow_growth = FinancialStatementRow.calculate_growth_percentage(prev_free_cash_flow, free_cash_flow) if prev_free_cash_flow is not None else None
 
         return CashFlowStatementRow(
-            fiscal_date_ending,
-            capital_expenditures,
-            dividend_payout_common_stock,
-            operating_cashflow
+            fiscal_date_ending = fiscal_date_ending,
+            operating_cash_flow = operating_cash_flow,
+            capital_expenditures = capital_expenditures,
+            dividend_payout_common_stock = dividend_payout_common_stock,
+            free_cash_flow = free_cash_flow,
+            operating_cash_flow_growth = operating_cash_flow_growth,
+            capital_expenditures_growth = capital_expenditures_growth,
+            free_cash_flow_growth = free_cash_flow_growth
         )
