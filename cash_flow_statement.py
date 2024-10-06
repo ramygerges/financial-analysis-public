@@ -25,7 +25,7 @@ class CashFlowStatement():
         list_of_free_cash_flow_growth_rates = []
 
         # Initialize the list of "previous" values for the columns, used to calculate the growth percentage.
-        prev_operating_cash_flow = prev_capital_expenditures = prev_free_cash_flow = None
+        prev_operating_cash_flow = prev_capital_expenditures = prev_free_cash_flow = prev_dividend_payout_common_stock = None
 
         # Loop through each dataframe row
         for i, current_cash_flow_statement_row in cash_flow_statement.iterrows():
@@ -47,6 +47,9 @@ class CashFlowStatement():
 
             if prev_free_cash_flow is not None:
                 list_of_free_cash_flow_growth_rates.append(cash_flow_statement_row.free_cash_flow_growth)
+
+            if prev_dividend_payout_common_stock is not None:
+                list_of_
 
             # Set the "previous" values to be used in the next iteration.
             prev_operating_cash_flow = cash_flow_statement_row.operating_cash_flow

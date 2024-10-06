@@ -30,6 +30,9 @@ class CashFlowStatementRow(FinancialStatementRow):
 
     def get_free_cash_flow_yoy_growth(self) -> str:
         return self.format_growth_as_percentage(self.free_cash_flow_growth)
+
+    def get_dividend_per_share(self, shares_outstanding: int) -> float:
+        return self.dividend_payout_common_stock/shares_outstanding
         
     @staticmethod
     def createFromAlphaVantage(

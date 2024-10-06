@@ -38,10 +38,10 @@ ticker = input("Enter ticker: ")
 AlphaVantageAPI = AlphaVantageAPI(ticker, alpha_vantage_api_key)
 
 # Get the company overview.
-companyOverview = AlphaVantageAPI.getCompanyOverview()
+# companyOverview = AlphaVantageAPI.getCompanyOverview()
 
 # Display the PE ratio.
-print(f"The P/E Ratio for {ticker} is: {companyOverview['PERatio'][None]}")
+# print(f"The P/E Ratio for {ticker} is: {companyOverview['PERatio'][None]}")
 
 # Retrieve the annual financial statements
 fd = FundamentalData(key=alpha_vantage_api_key, output_format='pandas')
@@ -68,15 +68,16 @@ BalanceSheet = BalanceSheet.createFromAlphaVantage(ticker, exchange_rate, balanc
 # Create the annual cash flow statement
 CashFlowStatement = CashFlowStatement.createFromAlphaVantage(ticker, exchange_rate, cash_flow_annual.sort_values(by='fiscalDateEnding', ascending=True))
 
-# Get the 
-free_cash_flow_growth_rates = CashFlowStatement.list_of_free_cash_flow_growth_rates
+# Initialize the variables that will be needed to perform some financial calculations during the financial statement objects's iteration
 price_to_free_cash_flow_ratios = []
+prev_dividend_per_share = None
 list_of_dividends = []
 list_of_dividend_growth_rates = []
 
 # Initiate the complete financial statement
 income_balance_sheet = pd.DataFrame()
 
+# Iterate over the list of financial statements.
 for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeStatement.income_statement_rows, BalanceSheet.balance_sheet_rows, CashFlowStatement.cash_flow_statement_rows):
 
     # Get the price for the month of the fiscal end of year date.
@@ -85,6 +86,17 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
         print(f"Price: {price_for_month}")
     except TypeError as e:
         continue
+
+    # Calculate the dividends per share and store it in the list of dividends.
+    dividend_per_share = CashFlowStatementRow.get_dividend_per_share(BalanceSheetRow.common_stock_shares_outstanding)
+    list_of_dividends.append(dividend_per_share)
+
+    # If there is a previous per share
+    if prev_dividend_per_share is not None:
+        list_of_dividend_growth_rates.append(FinancialHelper.calculate_growth_percentage(prev_dividend_per_share, dividend_per_share))
+
+    # Set the previous dividend per share to the current one.
+    prev_dividend_per_share = dividend_per_share
 
     newRow = {
         'Fiscal Date': IncomeStatementRow.fiscal_date_ending,
@@ -135,78 +147,16 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
     free_cash_flow_per_share = CashFlowStatementRow.free_cash_flow/BalanceSheetRow.common_stock_shares_outstanding
     price_to_free_cash_flow_ratios.append(price_for_month/free_cash_flow_per_share)
 
-# Loop through the list of objects, by their dates.
-
-# Convert fiscalDateEnding to datetime format in the income statement
-income_statement_annual['fiscalDateEnding'] = pd.to_datetime(income_statement_annual['fiscalDateEnding'])
-
-# Convert fiscalDateEnding to datetime format
-balance_sheet_annual['fiscalDateEnding'] = pd.to_datetime(balance_sheet_annual['fiscalDateEnding'])
-
-# Format the cash flow statement numbers as integers
-cash_flow_annual['fiscalDateEnding'] = pd.to_datetime(cash_flow_annual['fiscalDateEnding'])
-cash_flow_annual['operatingCashflow'] = cash_flow_annual['operatingCashflow'].astype(float)
-
-# Sort the formatted financial statements in descending order of their date to get the most recent first
-income_statement_annual = income_statement_annual.sort_values(by='fiscalDateEnding', ascending=False)
-balance_sheet_annual = balance_sheet_annual.sort_values(by='fiscalDateEnding', ascending=False)
-cash_flow_annual = cash_flow_annual.sort_values(by='fiscalDateEnding', ascending=False)
-
-# URL for the API endpoint
-url = f'https://www.alphavantage.co/query'
-
-# Parameters for the API request
-params = {
-    'function': 'TIME_SERIES_DAILY',
-    'symbol': ticker,
-    'outputsize': 'full',  # Retrieves full-length time series
-    'apikey': alpha_vantage_api_key
-}
-
-# Make the API request
-response = requests.get(url, params=params)
-
-# Convert the response to JSON
-data = response.json()
-
-# Extract the time series data
-time_series = data['Time Series (Daily)']
-
-# Initialize all the "previous" values that will be used in the loop below as None values.
-prevRevenue = prevNetIncome = prevWorkingCapital = prevAssetsLessIntangibleAssets = prevCurrentLiabilities = None
-prevLiabilities = prevLongTermDebt = prevCurrentAssets = prevCurrentRatio = prevWorkingCapital = None
-debtToEquity = prevSharesOutstanding = None
-returnOnCapital = prevAssetsLessLiabilities = prevOperatingCashFlow = prevFreeCashFlow = prevGrossProfit = prevTreasuryStock = None
-prevCapitalExpenditures = prevDividend = prevCashAndCashEquivalents = None
-
-# Number of years we are looking back
-num_rows = 7
-
-# Get only the first "num_rows" rows of the financial statements, so that we only loop through what's necessary.
-income_statement_head = income_statement_annual.head(num_rows)
-balance_sheet_annual_head = balance_sheet_annual.head(num_rows)
-cash_flow_annual_head = cash_flow_annual.head(num_rows)
-
-list_of_dividends = []
-list_of_dividend_growth_rates = []
-
-# Loop through all the financial statements simultaneously
-for (i, income_row), (j, balance_row), (k, cash_row) in zip(reversed(list(income_statement_head.iterrows())), reversed(list(balance_sheet_annual_head.iterrows())), reversed(list(cash_flow_annual_head.iterrows()))):
-
-    dividendPayoutCommonStock = int(cash_row['dividendPayoutCommonStock']) if cash_row['dividendPayoutCommonStock'] != "None" else 0
-    commonStockSharesOutstanding = int(balance_row['commonStockSharesOutstanding']) if balance_row['commonStockSharesOutstanding'] != "None" else 1
-    dividend = float(dividendPayoutCommonStock)/commonStockSharesOutstanding
-    list_of_dividends.append(dividend)
-    if prevDividend is not None: 
-        list_of_dividend_growth_rates.append(FinancialHelper.calculate_growth_percentage(prevDividend, dividend))
+# Get the list of free cash flow growth rates.
+free_cash_flow_growth_rates = CashFlowStatement.list_of_free_cash_flow_growth_rates
 
 # Get the average growth rate of free cash flows
 average_fcf_growth_rate = (sum(free_cash_flow_growth_rates) / len(free_cash_flow_growth_rates)) if len(free_cash_flow_growth_rates) > 0 else 5.0
-useAverageGrowthRate = input(f"Would you rather use the average growth rate of {average_fcf_growth_rate} or a custom one?")
+useAverageGrowthRate = input(f"Enter 'y' to use the average growth rate of {average_fcf_growth_rate}, otherwise enter a custom one.")
 
 # If the user entered a positive integer, use that, otherwise, prompt the user for an integer
 if useAverageGrowthRate.lower() != "y":
-    average_fcf_growth_rate = float(input("Enter the average growth rate to use:\n")) if re.match(r'^-?\d+(?:\.\d+)$', useAverageGrowthRate) is None else float(useAverageGrowthRate)
+    average_fcf_growth_rate = float(useAverageGrowthRate)
 
 print("Average Growth Rate")
 print(f"{average_fcf_growth_rate:.2f}")
@@ -215,11 +165,11 @@ print(f"{average_fcf_growth_rate:.2f}")
 years = 7
 
 latest_free_cash_flow = CashFlowStatement.cash_flow_statement_rows.iloc[-1].free_cash_flow
-print(f"Latest Free Cash Flow: {latest_free_cash_flow}")
 latest_shares_outstanding = BalanceSheet.balance_sheet_rows.iloc[-1].common_stock_shares_outstanding
 latest_cash_and_cash_equivalents_at_carrying_value = BalanceSheet.balance_sheet_rows.iloc[-1].cash_and_cash_equivalents_at_carrying_value
 latest_liabilities = BalanceSheet.balance_sheet_rows.iloc[-1].liabilities
 latest_earnings_per_share = IncomeStatement.income_statement_rows.iloc[-1].get_earnings_per_share(BalanceSheet.balance_sheet_rows.iloc[-1].common_stock_shares_outstanding)
+print(f"Latest Free Cash Flow: {latest_free_cash_flow}")
 
 # Create the perpetuity discounted cash flow class
 perpetuity_discounted_cash_flow = PerpetuityDiscountedCashFlow(
