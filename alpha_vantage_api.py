@@ -55,14 +55,18 @@ class AlphaVantageAPI():
         # Get the monthly time series for the ticker.
         time_series = TimeSeries(key=self.alpha_vantage_api_key, output_format='pandas')
         monthly_time_series = time_series.get_monthly(self.ticker)
-        
+
         # Loop through the list of months until we find one with a matching 
         for month_date, month_values in monthly_time_series[0].iterrows():
 
+            # If the price of the targeted month matches the current iterated month...
             if target_month == month_date.strftime("%Y-%m"):
+
+                # Set the price and break
                 price_for_month = month_values['4. close']
                 break
 
-        # Todo: Throw exception if price was not found.
+        if price_for_month is None:
+            raise TypeError("A price was not found.")
         return float(price_for_month)
         

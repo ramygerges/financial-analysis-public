@@ -1,11 +1,12 @@
 from cash_flow_statement_row import CashFlowStatementRow
 from dataclasses import dataclass
 import pandas as pd
+from pandas import Series
 
 @dataclass
 class CashFlowStatement():
     ticker: str
-    cash_flow_statement_rows: CashFlowStatementRow
+    cash_flow_statement_rows: Series
     list_of_free_cash_flow_growth_rates: list
 
     @staticmethod

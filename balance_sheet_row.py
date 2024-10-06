@@ -106,6 +106,9 @@ class BalanceSheetRow(FinancialStatementRow):
     def get_assets_less_intangibles_to_liabilities(self) -> float:
         return self.get_assets_less_intangibles()/self.liabilities
 
+    def get_assets_less_intangibles_to_liabilities_formatted(self) -> str:
+        return f"{self.get_assets_less_intangibles_to_liabilities():.2f}"
+
     def get_current_ratio(self) -> float:
         return self.current_assets/self.current_liabilities
 
@@ -148,7 +151,7 @@ class BalanceSheetRow(FinancialStatementRow):
     )->'BalanceSheetRow':
 
         # Convert all the numeric strings to floats, otherwise set them to 0.
-        common_stock_shares_outstanding = int(common_stock_shares_outstanding) * exchange_rate if common_stock_shares_outstanding != "None" else 0
+        common_stock_shares_outstanding = int(common_stock_shares_outstanding) if common_stock_shares_outstanding != "None" else 0
         assets = float(assets) * exchange_rate if assets != "None" else 0
         liabilities = float(liabilities) * exchange_rate if liabilities != "None" else 0
         current_assets = float(current_assets) * exchange_rate if current_assets != "None" else 0

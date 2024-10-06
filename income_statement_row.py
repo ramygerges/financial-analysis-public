@@ -36,7 +36,10 @@ class IncomeStatementRow(FinancialStatementRow):
         return self.formatBigNumber(self.operating_income)
 
     def get_net_income_margin(self) -> float:
-        return f"{self.net_income/self.revenue:.2f}"
+        return self.net_income/self.revenue
+
+    def get_net_income_margin_formatted(self) -> str:
+        return f"{self.get_net_income_margin():.2f}"
 
     def get_net_income_formatted(self) -> str:
         return self.formatBigNumber(self.net_income)
