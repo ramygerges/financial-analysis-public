@@ -1,15 +1,11 @@
 # Packages that come with python
 import pandas as pd
 import os
-import requests
 import time
 from datetime import datetime, timedelta
-import re
-import sys
 
 # Installed packages
 from alpha_vantage.fundamentaldata import FundamentalData
-from alpha_vantage.foreignexchange import ForeignExchange
 from dotenv import load_dotenv
 
 # Import the valuation models
@@ -77,7 +73,7 @@ list_of_dividend_growth_rates = []
 # Initiate the complete financial statement
 income_balance_sheet = pd.DataFrame()
 
-# Iterate over the list of financial statements.
+# Iterate over the years of financial statement data.
 for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeStatement.income_statement_rows, BalanceSheet.balance_sheet_rows, CashFlowStatement.cash_flow_statement_rows):
 
     # Get the price for the month of the fiscal end of year date.
@@ -87,13 +83,17 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
     except TypeError as e:
         continue
 
+    # Add the current year's price to free cash flow ratio to the list.
+    free_cash_flow_per_share = CashFlowStatementRow.free_cash_flow/BalanceSheetRow.common_stock_shares_outstanding
+    price_to_free_cash_flow_ratios.append(price_for_month/free_cash_flow_per_share)
+
     # Calculate the dividends per share and store it in the list of dividends.
     dividend_per_share = CashFlowStatementRow.get_dividend_per_share(BalanceSheetRow.common_stock_shares_outstanding)
     list_of_dividends.append(dividend_per_share)
 
     # If there is a previous per share
     if prev_dividend_per_share is not None:
-        list_of_dividend_growth_rates.append(FinancialHelper.calculate_growth_percentage(prev_dividend_per_share, dividend_per_share))
+        list_of_dividend_growth_rates.append(CashFlowStatementRow.calculate_growth_percentage(prev_dividend_per_share, dividend_per_share))
 
     # Set the previous dividend per share to the current one.
     prev_dividend_per_share = dividend_per_share
@@ -109,7 +109,9 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
         'Net Income': IncomeStatementRow.get_net_income_formatted(),
         'Net Income Growth %': IncomeStatementRow.get_net_income_yoy_growth(),
         'Net Profit Margin': IncomeStatementRow.get_net_income_margin_formatted(),
-        'ROC (should grow)': IncomeStatementRow.get_return_on_capital_formatted(BalanceSheetRow.get_invested_capital()),
+        'ROE (should grow)': IncomeStatementRow.get_return_on_equity_formatted(BalanceSheetRow.shareholder_equity),
+        'ROCE (should grow)': IncomeStatementRow.get_return_on_capital_employed_formatted(BalanceSheetRow.get_assets_less_intangibles() - BalanceSheetRow.current_liabilities),
+        'ROIC (should grow)': IncomeStatementRow.get_return_on_capital_formatted(BalanceSheetRow.get_invested_capital()),
         'Earnings Per Share': IncomeStatementRow.get_earnings_per_share_formatted(BalanceSheetRow.common_stock_shares_outstanding),
         'Capital Expenditures': CashFlowStatementRow.get_capital_expenditures_formatted(),
         'Capital Expenditures Growth %': CashFlowStatementRow.get_capital_expenditures_yoy_growth(),
@@ -143,33 +145,35 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
     # Add the new row of consolidated financial statement information to the list.
     income_balance_sheet = pd.concat([income_balance_sheet, pd.DataFrame([newRow])], ignore_index=True)
 
-    # Get the price to free cash flow ratio
-    free_cash_flow_per_share = CashFlowStatementRow.free_cash_flow/BalanceSheetRow.common_stock_shares_outstanding
-    price_to_free_cash_flow_ratios.append(price_for_month/free_cash_flow_per_share)
-
 # Get the list of free cash flow growth rates.
 free_cash_flow_growth_rates = CashFlowStatement.list_of_free_cash_flow_growth_rates
 
 # Get the average growth rate of free cash flows
-average_fcf_growth_rate = (sum(free_cash_flow_growth_rates) / len(free_cash_flow_growth_rates)) if len(free_cash_flow_growth_rates) > 0 else 5.0
-useAverageGrowthRate = input(f"Enter 'y' to use the average growth rate of {average_fcf_growth_rate}, otherwise enter a custom one.")
+if len(CashFlowStatement.list_of_free_cash_flow_growth_rates) > 0:
+    average_fcf_growth_rate = FinancialHelper.geometric_mean_growth_rate(CashFlowStatement.list_of_free_cash_flow_growth_rates)
+    user_message = f"Enter 'y' to use the average growth rate of {average_fcf_growth_rate}, otherwise enter a custom one."
+else:
+    user_message = f"There were no free cash flows to calculate growth rates from. Please enter a growth rate to use:"
+
+use_average_growth_rate = input(user_message)
 
 # If the user entered a positive integer, use that, otherwise, prompt the user for an integer
-if useAverageGrowthRate.lower() != "y":
-    average_fcf_growth_rate = float(useAverageGrowthRate)
+if use_average_growth_rate.lower() != "y":
+    average_fcf_growth_rate = float(use_average_growth_rate)
 
 print("Average Growth Rate")
 print(f"{average_fcf_growth_rate:.2f}")
-
-# Get the total discounted cash flow value over the next 10 years
-years = 7
 
 latest_free_cash_flow = CashFlowStatement.cash_flow_statement_rows.iloc[-1].free_cash_flow
 latest_shares_outstanding = BalanceSheet.balance_sheet_rows.iloc[-1].common_stock_shares_outstanding
 latest_cash_and_cash_equivalents_at_carrying_value = BalanceSheet.balance_sheet_rows.iloc[-1].cash_and_cash_equivalents_at_carrying_value
 latest_liabilities = BalanceSheet.balance_sheet_rows.iloc[-1].liabilities
 latest_earnings_per_share = IncomeStatement.income_statement_rows.iloc[-1].get_earnings_per_share(BalanceSheet.balance_sheet_rows.iloc[-1].common_stock_shares_outstanding)
-print(f"Latest Free Cash Flow: {latest_free_cash_flow}")
+
+# Get the total discounted cash flow value over the next 10 years
+years = int(input("Enter years for the discounted cash flow valuations:"))
+
+discount_rate = float(input("Enter the discount rate for the discounted cash flow valuations:"))
 
 # Create the perpetuity discounted cash flow class
 perpetuity_discounted_cash_flow = PerpetuityDiscountedCashFlow(
@@ -178,7 +182,7 @@ perpetuity_discounted_cash_flow = PerpetuityDiscountedCashFlow(
     latest_free_cash_flow,
     years,
     latest_shares_outstanding,
-    0.1, # discount_rate
+    discount_rate,
     latest_cash_and_cash_equivalents_at_carrying_value,
     latest_liabilities
 )
@@ -205,7 +209,7 @@ exit_multiple_discounted_cash_flow = ExitMultipleDiscountedCashFlow(
     latest_free_cash_flow,
     years,
     latest_shares_outstanding,
-    0.15, # discount_rate
+    discount_rate,
     latest_cash_and_cash_equivalents_at_carrying_value,
     latest_liabilities,
     average_pfcf_ratio
@@ -249,10 +253,6 @@ print(f"{graham_valuation.revised_value_per_share():.2f}")
 print("")
 print(f"Revised Graham Value per share {safety_margin*100}% margin")
 print(f"{graham_valuation.revised_value_per_share_after_margin(safety_margin):.2f}")
-
-url = f'https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol={ticker}&apikey={alpha_vantage_api_key}'
-response = requests.get(url)
-data = response.json()
 
 # Extract the current price
 current_price = AlphaVantageAPI.getPriceForMonth(datetime.now())
@@ -307,3 +307,12 @@ if useDividendDiscountModel.lower() == "y":
 # Todo: Programmatically determine the WACC of a company
 # Todo: Programmatically find the AAA bond yield
 # Todo: Create your own stock screener
+
+# Ticket 1: I want to be sure about each one of my intrinsic value formulas:
+    # Is there flawed logic? Compare against others.
+    # Can improvements be made in terms of efficient or flexibility? For instance, calculating the WACC without asking user for the input.
+    # 
+
+# Ticket 2: I want to create 5 and 10year trends for some of the averages or growth rates.
+
+# Ticket 3: I want to add markers to help determine the immediate investment score of a stock (this will be my own creation and modified over time).

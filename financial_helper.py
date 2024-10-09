@@ -1,5 +1,6 @@
-import pandas as pd
 from datetime import datetime
+import math
+import pandas as pd
 
 class FinancialHelper:
 
@@ -31,24 +32,19 @@ class FinancialHelper:
         return f"{FinancialHelper.calculate_growth_percentage(old_value, new_value):.2f}%"
 
     @staticmethod
-    def getUnlessNone(value):
-        return value if value is not None else "N/A"
+    def geometric_mean_growth_rate(growth_rates_as_percent):
 
-    # def get_nearest_business_day(date: datetime) -> pd.Timestamp:
-
-    #     # Check if the provided date is a business day
-    #     if pd.bdate_range(start=date, end=date).empty:
-    #         # If it's not a business day, find the nearest one
-    #         return pd.Timestamp(date) + pd.offsets.BDay()
-    #     else:
-    #         # If it's already a business day, return it
-    #         return pd.Timestamp(date)
-
-    def get_nearest_business_day(date: datetime) -> pd.Timestamp:
-        # If the provided date is a weekend (Saturday or Sunday)
-        if date.weekday() == 5 or date.weekday() == 6:  # Saturday
-            return pd.Timestamp(date) - pd.offsets.BDay()
-        # elif date.weekday() == 6:  # Sunday
-        #     return pd.Timestamp(date) + pd.offsets.BDay()
-        else:
-            return pd.Timestamp(date)
+        # Step 1: Convert each percentage growth rate to its decimal form
+        decimal_growth_factors = [(1 + r / 100) for r in growth_rates_as_percent]
+        
+        # Step 2: Multiply all the growth factors together
+        product_of_factors = math.prod(decimal_growth_factors)
+        
+        # Step 3: Take the n-th root (n = number of years/growth rates)
+        n = len(growth_rates_as_percent)
+        geometric_mean_growth_factor = product_of_factors ** (1 / n)
+        
+        # Step 4: Convert back to percentage form
+        average_growth_rate = (geometric_mean_growth_factor - 1) * 100
+        
+        return average_growth_rate
