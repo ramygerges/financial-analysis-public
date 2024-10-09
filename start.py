@@ -313,6 +313,10 @@ if useDividendDiscountModel.lower() == "y":
     # Can improvements be made in terms of efficient or flexibility? For instance, calculating the WACC without asking user for the input.
     # 
 
+# Ticket:
+    # Calculate the WACC of a company, at least see how dividendology does it.
+    # Programmatically get the AAA bond yield
+
 # Ticket 2: I want to create 5 and 10year trends for some of the averages or growth rates.
 
 # Ticket 3: I want to add markers to help determine the immediate investment score of a stock (this will be my own creation and modified over time).

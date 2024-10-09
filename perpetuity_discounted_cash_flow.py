@@ -11,26 +11,14 @@ class PerpetuityDiscountedCashFlow(DiscountedCashFlow):
         # Get the list of the future free cash flows for the next X years
         future_free_cash_flows = self.generate_future_free_cash_flows()
 
-        # Get the last future free cash flow value
-        latest_future_free_cash_flows = future_free_cash_flows[-1]
-
         # Calculate the terminal value of the future free cash flows
-        future_terminal_value = self.terminal_value(latest_future_free_cash_flows)
+        future_terminal_value = self.terminal_value(future_free_cash_flows[-1])
 
         # Initialize empty list of future free cash flows
         list_of_pv_ffcf = self.generate_present_value_future_free_cash_flows(future_free_cash_flows)
 
         # Get the present value of the future terminal value
         pv_terminal_value = self.get_future_value_as_present_value(future_terminal_value, self.years_projected+1)
-
-        # print(sum(list_of_pv_ffcf))
-        # print(pv_terminal_value)
-        # print(self.cash_and_cash_equivalents)
-        # print(self.liabilities)
-
-        # print("TOTAL")
-        # print (sum(list_of_pv_ffcf) + pv_terminal_value + self.cash_and_cash_equivalents - self.liabilities)
-        # print("")
 
         return sum(list_of_pv_ffcf) + pv_terminal_value + self.cash_and_cash_equivalents - self.liabilities
 
