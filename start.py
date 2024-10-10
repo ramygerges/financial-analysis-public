@@ -109,6 +109,7 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
         'Net Income': IncomeStatementRow.get_net_income_formatted(),
         'Net Income Growth %': IncomeStatementRow.get_net_income_yoy_growth(),
         'Net Profit Margin': IncomeStatementRow.get_net_income_margin_formatted(),
+        'ROA (should grow)': IncomeStatementRow.get_return_on_tangible_assets_formatted(BalanceSheetRow.get_assets_less_intangibles()),
         'ROE (should grow)': IncomeStatementRow.get_return_on_equity_formatted(BalanceSheetRow.shareholder_equity),
         'ROCE (should grow)': IncomeStatementRow.get_return_on_capital_employed_formatted(BalanceSheetRow.get_assets_less_intangibles() - BalanceSheetRow.current_liabilities),
         'ROIC (should grow)': IncomeStatementRow.get_return_on_capital_formatted(BalanceSheetRow.get_invested_capital()),

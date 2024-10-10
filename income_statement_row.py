@@ -50,11 +50,17 @@ class IncomeStatementRow(FinancialStatementRow):
     def get_return_on_capital(self, invested_capital: float) -> float:
         return self.net_income/invested_capital
 
+    def get_return_on_tangible_assets(self, assets_less_intangibles: float) -> float:
+        return self.net_income/assets_less_intangibles
+
     def get_return_on_capital_employed(self, capital_employed: float) -> float:
         return self.operating_income/capital_employed
 
     def get_return_on_equity(self, shareholder_equity: float) -> float:
         return self.net_income/shareholder_equity
+
+    def get_return_on_tangible_assets_formatted(self, assets_less_intangibles: float) -> str:
+        return f"{self.get_return_on_tangible_assets(assets_less_intangibles):.2f}"
 
     def get_return_on_capital_formatted(self, invested_capital: float) -> str:
         return f"{self.get_return_on_capital(invested_capital):.2f}"
