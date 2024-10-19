@@ -1,5 +1,6 @@
 from alpha_vantage.fundamentaldata import FundamentalData
 from alpha_vantage.foreignexchange import ForeignExchange
+from alpha_vantage.econindicators import EconIndicators
 from alpha_vantage.timeseries import TimeSeries
 from datetime import datetime
 import requests
@@ -16,6 +17,7 @@ class AlphaVantageAPI():
         self.ticker = ticker
         self.alpha_vantage_api_key = alpha_vantage_api_key
         self.FundamentalData = FundamentalData(key=alpha_vantage_api_key, output_format='pandas')
+        self.EconIndicators = EconIndicators(key=alpha_vantage_api_key, output_format='pandas')
 
         # The monthly time series is lazy-loaded
         self.monthly_time_series = None
@@ -46,8 +48,7 @@ class AlphaVantageAPI():
         return self.FundamentalData.get_cash_flow_annual(self.ticker)[0]
 
     # Get the price for the ticket for the given datetime's month.
-    # Todo: Should store the values of time_series_monthly in instance of itself to be used repeatedly
-    def getPriceForMonth(self, for_date: datetime):
+    def getPriceForMonth(self, for_date: datetime) -> float:
 
         # Get the month we are trying to find the price for.
         target_month = for_date.strftime("%Y-%m")
@@ -78,4 +79,9 @@ class AlphaVantageAPI():
 
         # Return the price.
         return float(price_for_month)
+
+    # Returns the Treasury Yield for 10Y years.
+    def getLatest10YTreasuryYield(self)->float:
+        return float(self.EconIndicators.get_treasury_yield(interval="daily")[0].iloc[0]['value'])
+
         

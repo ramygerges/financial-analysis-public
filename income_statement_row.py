@@ -9,6 +9,9 @@ class IncomeStatementRow(FinancialStatementRow):
     revenue: float
     gross_profit: float
     operating_income: float
+    income_before_tax: float
+    interest_expense: float
+    income_tax_expense: float
     net_income: float
     revenue_growth: float | None
     gross_profit_growth: float | None
@@ -90,6 +93,9 @@ class IncomeStatementRow(FinancialStatementRow):
         revenue: str,
         gross_profit: str,
         operating_income: str,
+        interest_expense: str,
+        income_before_tax: str,
+        income_tax_expense: str,
         net_income: str,
         prev_revenue: float | None,
         prev_gross_profit: float | None,
@@ -98,6 +104,9 @@ class IncomeStatementRow(FinancialStatementRow):
 
         # Convert all the numeric strings to floats, otherwise set them to 0.
         net_income = float(net_income) * exchange_rate if net_income != "None" else 0.0
+        income_tax_expense = float(income_tax_expense) * exchange_rate if income_tax_expense != "None" else 0.0
+        income_before_tax = float(income_before_tax) * exchange_rate if income_before_tax != "None" else 0.0
+        interest_expense = float(interest_expense) * exchange_rate if interest_expense != "None" else 0.0
         operating_income = float(operating_income) * exchange_rate if operating_income != "None" else 0.0
         gross_profit = float(gross_profit) * exchange_rate if gross_profit != "None" else 0.0
 
@@ -115,6 +124,9 @@ class IncomeStatementRow(FinancialStatementRow):
             revenue = revenue,
             gross_profit = gross_profit,
             operating_income = operating_income,
+            interest_expense = interest_expense,
+            income_before_tax = income_before_tax,
+            income_tax_expense = income_tax_expense,
             net_income = net_income,
             revenue_growth = revenue_growth,
             gross_profit_growth = gross_profit_growth,

@@ -1,8 +1,9 @@
 # Packages that come with python
-import pandas as pd
-import os
-import time
 from datetime import datetime, timedelta
+import os
+import pandas as pd
+import sys
+import time
 
 # Installed packages
 from alpha_vantage.fundamentaldata import FundamentalData
@@ -34,7 +35,7 @@ ticker = input("Enter ticker: ")
 AlphaVantageAPI = AlphaVantageAPI(ticker, alpha_vantage_api_key)
 
 # Get the company overview.
-# companyOverview = AlphaVantageAPI.getCompanyOverview()
+companyOverview = AlphaVantageAPI.getCompanyOverview()
 
 # Display the PE ratio.
 # print(f"The P/E Ratio for {ticker} is: {companyOverview['PERatio'][None]}")
@@ -72,6 +73,7 @@ list_of_dividend_growth_rates = []
 
 # Initiate the complete financial statement
 income_balance_sheet = pd.DataFrame()
+
 
 # Iterate over the years of financial statement data.
 for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeStatement.income_statement_rows, BalanceSheet.balance_sheet_rows, CashFlowStatement.cash_flow_statement_rows):
@@ -230,7 +232,8 @@ print(f"{safety_exit_mutliple_discounted_cash_flow_value_per_share:.2f}")
 # CB = 2.4
 # CVX = 3.6
 # ACN = 7.16
-growth_rate_estimate = input(f"What is the growth rate estimate of {ticker}?")
+growth_rate_estimate = average_fcf_growth_rate 
+# input(f"What is the growth rate estimate of {ticker}?")
 graham_valuation = GrahamValuation(
     ticker,
     latest_earnings_per_share,
@@ -257,7 +260,8 @@ print(f"{graham_valuation.revised_value_per_share_after_margin(safety_margin):.2
 
 # Extract the current price
 current_price = AlphaVantageAPI.getPriceForMonth(datetime.now())
-market_cap = FinancialHelper.format_big_number(latest_shares_outstanding*current_price)
+market_cap = latest_shares_outstanding*current_price
+market_cap_formatted = FinancialHelper.format_big_number(market_cap)
 print(f"The current price of {ticker} is: ${current_price}")
 
 newRow = {
@@ -267,7 +271,7 @@ newRow = {
     "Gross Profit": f"GV {safety_margin*100}%: {graham_valuation.value_per_share_after_margin(safety_margin):.2f}",
     "Gross Profit Growth %": f"RGV {safety_margin*100}%: {graham_valuation.revised_value_per_share_after_margin(safety_margin):.2f}",
     "Gross Profit Margin": f"Average Growth Rate: {average_fcf_growth_rate:.2f}",
-    "Net Income": f"Market Cap: {market_cap}"
+    "Net Income": f"Market Cap: {market_cap_formatted}"
 }
 income_balance_sheet = pd.concat([income_balance_sheet, pd.DataFrame([newRow])], ignore_index=True)
 
@@ -283,21 +287,26 @@ if useDividendDiscountModel.lower() == "y":
     print(list_of_dividends[-5:])
     print(f"Dividend Average Growth: {average_dividend_growth_rate}")
 
-    wacc = input(f"What is the WACC of ${ticker}?")
+    # Calculate the weighted average cost of capital
+    wacc = FinancialHelper.calculate_wacc(
+        interest_expense_non_operating = IncomeStatement.income_statement_rows.iloc[-1].interest_expense,
+        total_debt = BalanceSheet.balance_sheet_rows.iloc[-1].liabilities,
+        income_tax_expense = IncomeStatement.income_statement_rows.iloc[-1].income_tax_expense,
+        income_before_tax = IncomeStatement.income_statement_rows.iloc[-1].income_before_tax,
+        beta = float(companyOverview['Beta'][None]),
+        expected_market_return = 0.09,
+        risk_free_rate = AlphaVantageAPI.getLatest10YTreasuryYield()/100,
+        market_cap = market_cap
+    )
+
+    print(f"The WACC for {ticker} is {wacc}")
 
     dividend_discount_model = DividendDiscountModel(
         ticker,
         average_dividend_growth_rate/100,
-        float(wacc)/100,
+        wacc,
         list_of_dividends[-1]
     )
-
-    # Chubb WACC = 4.1
-    # CVX   WACC = 7.5
-    # OXY   WACC = 5.84
-    # AXP   WACC = 10.43
-    # ACN   WACC = 10.4
-    # X     WACC = 9.7
 
     # Output the results
     print(f"Average Dividend Growth Rates: {average_dividend_growth_rate:.2f}")
@@ -305,7 +314,6 @@ if useDividendDiscountModel.lower() == "y":
     print(f"{dividend_discount_model.value():.2f}")
 
 # Todo: Programmatically determine the projected growth rate of a company
-# Todo: Programmatically determine the WACC of a company
 # Todo: Programmatically find the AAA bond yield
 # Todo: Create your own stock screener
 
@@ -315,7 +323,6 @@ if useDividendDiscountModel.lower() == "y":
     # 
 
 # Ticket:
-    # Calculate the WACC of a company, at least see how dividendology does it.
     # Programmatically get the AAA bond yield
 
 # Ticket 2: I want to create 5 and 10year trends for some of the averages or growth rates.
