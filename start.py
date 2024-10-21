@@ -16,6 +16,7 @@ from exit_multiple_discounted_cash_flow import ExitMultipleDiscountedCashFlow
 from graham_valuation import GrahamValuation
 from perpetuity_discounted_cash_flow import PerpetuityDiscountedCashFlow
 from financial_helper import FinancialHelper
+from financial_statement_row import FinancialStatementRow
 
 # Import the financial statement packages
 from income_statement import IncomeStatement
@@ -141,7 +142,7 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
         'Book Per Share': BalanceSheetRow.get_book_per_share_formatted(),
         'Debt-to-equity (<1)': BalanceSheetRow.get_debt_to_equity_formatted(),
         'PE': IncomeStatementRow.get_price_to_earnings_formatted(price_for_month, BalanceSheetRow.common_stock_shares_outstanding),
-        'Price': f"{price_for_month:.2f}",
+        'Price': FinancialStatementRow.format_to_two_decimals(price_for_month),
         'Price To BookPerShare (<1 means buy)': BalanceSheetRow.get_price_to_book_per_share_formatted(price_for_month),
     }
 
@@ -165,7 +166,7 @@ if use_average_growth_rate.lower() != "y":
     average_fcf_growth_rate = float(use_average_growth_rate)
 
 print("Average Growth Rate")
-print(f"{average_fcf_growth_rate:.2f}")
+print(FinancialStatementRow.format_to_two_decimals(average_fcf_growth_rate))
 
 latest_free_cash_flow = CashFlowStatement.cash_flow_statement_rows.iloc[-1].free_cash_flow
 latest_shares_outstanding = BalanceSheet.balance_sheet_rows.iloc[-1].common_stock_shares_outstanding
@@ -193,13 +194,13 @@ perpetuity_discounted_cash_flow = PerpetuityDiscountedCashFlow(
 # Calculated the perpetuity discounted cash flow value per share
 perpetuity_discounted_cash_flow_value_per_share = perpetuity_discounted_cash_flow.discounted_cash_flow_value_per_share()
 print("Perpetuity Discounted Cash Flow Per Share")
-print(f"{perpetuity_discounted_cash_flow_value_per_share:.2f}")
+print(FinancialStatementRow.format_to_two_decimals(perpetuity_discounted_cash_flow_value_per_share))
 
 # Calculate the perpetuity discounted cash flow value per share after a margin of safety has been applied
 safety_margin = 0.3
 safety_discounted_cash_flow_value_per_share = perpetuity_discounted_cash_flow_value_per_share * (1 - safety_margin)
 print(f"Perpetuity Discounted Cash Flow Per Share after {safety_margin*100}% Margin")
-print(f"{safety_discounted_cash_flow_value_per_share:.2f}")
+print(FinancialStatementRow.format_to_two_decimals(safety_discounted_cash_flow_value_per_share))
 
 # Get the average price to free cash 
 average_pfcf_ratio = sum(price_to_free_cash_flow_ratios) / len(price_to_free_cash_flow_ratios)
@@ -223,11 +224,11 @@ safety_exit_mutliple_discounted_cash_flow_value_per_share = exit_multiple_discou
 
 print("")
 print("NM Value per share")
-print(f"{exit_multiple_discounted_cash_flow_value_per_share:.2f}")
+print(FinancialStatementRow.format_to_two_decimals(exit_multiple_discounted_cash_flow_value_per_share))
 
 print("")
 print(f"NM Value per share {safety_margin*100}% margin")
-print(f"{safety_exit_mutliple_discounted_cash_flow_value_per_share:.2f}")
+print(FinancialStatementRow.format_to_two_decimals(safety_exit_mutliple_discounted_cash_flow_value_per_share))
 
 # CB = 2.4
 # CVX = 3.6
@@ -244,24 +245,24 @@ graham_valuation = GrahamValuation(
 
 print("")
 print("Graham Value per share")
-print(f"{graham_valuation.value_per_share():.2f}")
+print(FinancialStatementRow.format_to_two_decimals(graham_valuation.value_per_share()))
 
 print("")
 print(f"Graham Value per share {safety_margin*100} margin")
-print(f"{graham_valuation.value_per_share_after_margin(safety_margin):.2f}")
+print(FinancialStatementRow.format_to_two_decimals(graham_valuation.value_per_share_after_margin(safety_margin)))
 
 print("")
 print("Revised Graham Value per share")
-print(f"{graham_valuation.revised_value_per_share():.2f}")
+print(FinancialStatementRow.format_to_two_decimals(graham_valuation.revised_value_per_share()))
 
 print("")
 print(f"Revised Graham Value per share {safety_margin*100}% margin")
-print(f"{graham_valuation.revised_value_per_share_after_margin(safety_margin):.2f}")
+print(FinancialStatementRow.format_to_two_decimals(graham_valuation.revised_value_per_share_after_margin(safety_margin)))
 
 # Extract the current price
 current_price = AlphaVantageAPI.getPriceForMonth(datetime.now())
 market_cap = latest_shares_outstanding*current_price
-market_cap_formatted = FinancialHelper.format_big_number(market_cap)
+market_cap_formatted = FinancialStatementRow.format_big_number(market_cap)
 print(f"The current price of {ticker} is: ${current_price}")
 
 newRow = {
@@ -311,7 +312,7 @@ if useDividendDiscountModel.lower() == "y":
     # Output the results
     print(f"Average Dividend Growth Rates: {average_dividend_growth_rate:.2f}")
     print("The intrinsic value is")
-    print(f"{dividend_discount_model.value():.2f}")
+    print(FinancialStatementRow.format_to_two_decimals(dividend_discount_model.value()))
 
 # Todo: Programmatically determine the projected growth rate of a company
 # Todo: Programmatically find the AAA bond yield

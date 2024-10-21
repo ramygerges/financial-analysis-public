@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from financial_helper import FinancialHelper
 from financial_statement_row import FinancialStatementRow
 
 @dataclass
@@ -18,7 +17,7 @@ class IncomeStatementRow(FinancialStatementRow):
     net_income_growth: float | None
 
     def get_revenue_formatted(self)->str:
-        return self.formatBigNumber(self.revenue)
+        return self.format_big_number(self.revenue)
 
     def get_revenue_yoy_growth(self) -> str:
         return self.format_growth_as_percentage(self.revenue_growth)
@@ -27,25 +26,25 @@ class IncomeStatementRow(FinancialStatementRow):
         return self.gross_profit/self.revenue
 
     def get_gross_profit_margin_formatted(self) -> str:
-        return f"{self.get_gross_profit_margin():.2f}"
+        return self.format_to_two_decimals(self.get_gross_profit_margin())
 
     def get_gross_profit_formatted(self) -> str:
-        return self.formatBigNumber(self.gross_profit)
+        return self.format_big_number(self.gross_profit)
 
     def get_gross_profit_yoy_growth(self) -> str:
         return self.format_growth_as_percentage(self.gross_profit_growth)
     
     def get_operating_income_formatted(self)->str:
-        return self.formatBigNumber(self.operating_income)
+        return self.format_big_number(self.operating_income)
 
     def get_net_income_margin(self) -> float:
         return self.net_income/self.revenue
 
     def get_net_income_margin_formatted(self) -> str:
-        return f"{self.get_net_income_margin():.2f}"
+        return self.format_to_two_decimals(self.get_net_income_margin())
 
     def get_net_income_formatted(self) -> str:
-        return self.formatBigNumber(self.net_income)
+        return self.format_big_number(self.net_income)
 
     def get_net_income_yoy_growth(self) -> str:
         return self.format_growth_as_percentage(self.net_income_growth)
@@ -63,28 +62,28 @@ class IncomeStatementRow(FinancialStatementRow):
         return self.net_income/shareholder_equity
 
     def get_return_on_tangible_assets_formatted(self, assets_less_intangibles: float) -> str:
-        return f"{self.get_return_on_tangible_assets(assets_less_intangibles):.2f}"
+        return self.format_to_two_decimals(self.get_return_on_tangible_assets(assets_less_intangibles))
 
     def get_return_on_capital_formatted(self, invested_capital: float) -> str:
-        return f"{self.get_return_on_capital(invested_capital):.2f}"
+        return self.format_to_two_decimals(self.get_return_on_capital(invested_capital))
 
     def get_return_on_capital_employed_formatted(self, capital_employed: float) -> str:
-        return f"{self.get_return_on_capital_employed(capital_employed):.2f}"
+        return self.format_to_two_decimals(self.get_return_on_capital_employed(capital_employed))
 
     def get_return_on_equity_formatted(self, shareholder_equity: float) -> str:
-        return f"{self.get_return_on_equity(shareholder_equity):.2f}"
+        return self.format_to_two_decimals(self.get_return_on_equity(shareholder_equity))
 
     def get_earnings_per_share(self, shares_outstanding: int) -> float:
         return self.net_income/shares_outstanding
 
     def get_earnings_per_share_formatted(self, shares_outstanding: int) -> str:
-        return f"{self.get_earnings_per_share(shares_outstanding):.2f}"
+        return self.format_to_two_decimals(self.get_earnings_per_share(shares_outstanding))
 
     def get_price_to_earnings(self, price: float, shares_outstanding: int) -> float:
         return price/self.get_earnings_per_share(shares_outstanding)
 
     def get_price_to_earnings_formatted(self, price: float, shares_outstanding: int) -> str:
-        return f"{self.get_price_to_earnings(price, shares_outstanding):.2f}"
+        return self.format_to_two_decimals(self.get_price_to_earnings(price, shares_outstanding))
 
     @staticmethod
     def createFromAlphaVantage(

@@ -14,13 +14,13 @@ class CashFlowStatementRow(FinancialStatementRow):
     free_cash_flow_growth: float | None
 
     def get_operating_cash_flow_formatted(self) -> str:
-        return self.formatBigNumber(self.operating_cash_flow)
+        return self.format_big_number(self.operating_cash_flow)
 
     def get_capital_expenditures_formatted(self) -> str:
-        return self.formatBigNumber(self.capital_expenditures)
+        return self.format_big_number(self.capital_expenditures)
 
     def get_free_cash_flow_formatted(self) -> str:
-        return self.formatBigNumber(self.free_cash_flow)
+        return self.format_big_number(self.free_cash_flow)
 
     def get_operating_cash_flow_yoy_growth(self) -> str:
         return self.format_growth_as_percentage(self.operating_cash_flow_growth)
