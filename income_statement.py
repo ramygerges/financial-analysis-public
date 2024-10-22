@@ -33,6 +33,8 @@ class IncomeStatement():
                 fiscal_date_ending = current_income_statement_row['fiscalDateEnding'],
                 exchange_rate = exchange_rate,
                 revenue = current_income_statement_row['totalRevenue'],
+                cost_of_revenue = current_income_statement_row['costOfRevenue'],
+                cost_of_goods_and_services_sold = current_income_statement_row['costofGoodsAndServicesSold'],
                 gross_profit = current_income_statement_row['grossProfit'],
                 operating_income = current_income_statement_row['operatingIncome'],
                 interest_expense = current_income_statement_row['interestExpense'],

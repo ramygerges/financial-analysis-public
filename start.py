@@ -104,6 +104,8 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
     newRow = {
         'Fiscal Date': IncomeStatementRow.fiscal_date_ending,
         'Revenue': IncomeStatementRow.get_revenue_formatted(),
+        'Cost of Rev': IncomeStatementRow.get_cost_of_revenue_formatted(),
+        'COGS': IncomeStatementRow.get_cost_of_goods_and_services_sold_formatted(),
         'Revenue Growth %': IncomeStatementRow.get_revenue_yoy_growth(),
         'Gross Profit': IncomeStatementRow.get_gross_profit_formatted(),
         'Gross Profit Growth %': IncomeStatementRow.get_gross_profit_yoy_growth(),
@@ -113,9 +115,9 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
         'Net Income Growth %': IncomeStatementRow.get_net_income_yoy_growth(),
         'Net Profit Margin': IncomeStatementRow.get_net_income_margin_formatted(),
         'ROA (should grow)': IncomeStatementRow.get_return_on_tangible_assets_formatted(BalanceSheetRow.get_assets_less_intangibles()),
-        'ROE (should grow)': IncomeStatementRow.get_return_on_equity_formatted(BalanceSheetRow.shareholder_equity),
+        'ROE (should grow) >= 0.08': IncomeStatementRow.get_return_on_equity_formatted(BalanceSheetRow.shareholder_equity),
         'ROCE (should grow)': IncomeStatementRow.get_return_on_capital_employed_formatted(BalanceSheetRow.get_assets_less_intangibles() - BalanceSheetRow.current_liabilities),
-        'ROIC (should grow)': IncomeStatementRow.get_return_on_capital_formatted(BalanceSheetRow.get_invested_capital()),
+        'ROIC (should grow) >= 0.1': IncomeStatementRow.get_return_on_capital_formatted(BalanceSheetRow.get_invested_capital()),
         'Earnings Per Share': IncomeStatementRow.get_earnings_per_share_formatted(BalanceSheetRow.common_stock_shares_outstanding),
         'Capital Expenditures': CashFlowStatementRow.get_capital_expenditures_formatted(),
         'Capital Expenditures Growth %': CashFlowStatementRow.get_capital_expenditures_yoy_growth(),
@@ -177,7 +179,8 @@ latest_earnings_per_share = IncomeStatement.income_statement_rows.iloc[-1].get_e
 # Get the total discounted cash flow value over the next 10 years
 years = int(input("Enter years for the discounted cash flow valuations:"))
 
-discount_rate = float(input("Enter the discount rate for the discounted cash flow valuations:"))
+# discount_rate = float(input("Enter the discount rate for the discounted cash flow valuations:"))
+discount_rate = 0.1
 
 # Create the perpetuity discounted cash flow class
 perpetuity_discounted_cash_flow = PerpetuityDiscountedCashFlow(
@@ -284,8 +287,10 @@ useDividendDiscountModel = input("Would you like to apply the DDM? (y/n)")
 if useDividendDiscountModel.lower() == "y":
 
     last_5_year_dividend_growth_rates = list_of_dividend_growth_rates[-5:]
-    average_dividend_growth_rate = sum(last_5_year_dividend_growth_rates)/len(last_5_year_dividend_growth_rates)
+    # average_dividend_growth_rate = sum(last_5_year_dividend_growth_rates)/len(last_5_year_dividend_growth_rates)
     print(list_of_dividends[-5:])
+
+    average_dividend_growth_rate = FinancialHelper.geometric_mean_growth_rate(last_5_year_dividend_growth_rates)
     print(f"Dividend Average Growth: {average_dividend_growth_rate}")
 
     # Calculate the weighted average cost of capital

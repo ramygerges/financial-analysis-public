@@ -6,6 +6,8 @@ from financial_statement_row import FinancialStatementRow
 class IncomeStatementRow(FinancialStatementRow):
     fiscal_date_ending: datetime
     revenue: float
+    cost_of_revenue: float
+    cost_of_goods_and_services_sold: float
     gross_profit: float
     operating_income: float
     income_before_tax: float
@@ -18,6 +20,12 @@ class IncomeStatementRow(FinancialStatementRow):
 
     def get_revenue_formatted(self)->str:
         return self.format_big_number(self.revenue)
+
+    def get_cost_of_revenue_formatted(self)->str:
+        return self.format_big_number(self.cost_of_revenue)
+
+    def get_cost_of_goods_and_services_sold_formatted(self)->str:
+        return self.format_big_number(self.cost_of_goods_and_services_sold)
 
     def get_revenue_yoy_growth(self) -> str:
         return self.format_growth_as_percentage(self.revenue_growth)
@@ -90,6 +98,8 @@ class IncomeStatementRow(FinancialStatementRow):
         fiscal_date_ending: datetime,
         exchange_rate: float,
         revenue: str,
+        cost_of_revenue: str,
+        cost_of_goods_and_services_sold: str,
         gross_profit: str,
         operating_income: str,
         interest_expense: str,
@@ -110,6 +120,8 @@ class IncomeStatementRow(FinancialStatementRow):
         gross_profit = float(gross_profit) * exchange_rate if gross_profit != "None" else 0.0
 
         # Default revenue to 1 since it is often the denominator when making calculations such as net income margin.
+        cost_of_revenue = float(cost_of_revenue) * exchange_rate if cost_of_revenue != "None" else 1
+        cost_of_goods_and_services_sold = float(cost_of_goods_and_services_sold) * exchange_rate if cost_of_goods_and_services_sold != "None" else 1
         revenue = float(revenue) * exchange_rate if revenue != "None" else 1
 
         # If the previous values for the financial metrics were provided, set the growth of each of them compared to the previous year.
@@ -121,6 +133,8 @@ class IncomeStatementRow(FinancialStatementRow):
         return IncomeStatementRow(
             fiscal_date_ending = fiscal_date_ending,
             revenue = revenue,
+            cost_of_revenue = cost_of_revenue,
+            cost_of_goods_and_services_sold = cost_of_goods_and_services_sold,
             gross_profit = gross_profit,
             operating_income = operating_income,
             interest_expense = interest_expense,
