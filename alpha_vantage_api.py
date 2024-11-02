@@ -2,7 +2,7 @@ from alpha_vantage.fundamentaldata import FundamentalData
 from alpha_vantage.foreignexchange import ForeignExchange
 from alpha_vantage.econindicators import EconIndicators
 from alpha_vantage.timeseries import TimeSeries
-from datetime import datetime
+from datetime import datetime, timedelta
 import requests
 import os
 import pandas as pd
@@ -49,6 +49,10 @@ class AlphaVantageAPI():
 
     # Get the price for the ticket for the given datetime's month.
     def getPriceForMonth(self, for_date: datetime) -> float:
+
+        # If the supplied date is the first day of the month, use the previous day instead.
+        if for_date.day == 1:
+            for_date = for_date - timedelta(days=1)
 
         # Get the month we are trying to find the price for.
         target_month = for_date.strftime("%Y-%m")

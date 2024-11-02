@@ -2,9 +2,9 @@ from abc import ABC, abstractmethod
 
 class DiscountedCashFlow(ABC):
 
-    def __init__(self, 
-                 ticker, 
-                 growth_rate, 
+    def __init__(self,
+                 ticker,
+                 growth_rate,
                  latest_annual_free_cash_flow,
                  years_projected,
                  shares_outstanding,

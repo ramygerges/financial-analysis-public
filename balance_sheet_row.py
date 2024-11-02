@@ -9,7 +9,9 @@ class BalanceSheetRow(FinancialStatementRow):
     assets: float
     liabilities: float
     current_assets: float
+    inventory: float
     current_liabilities: float
+    short_term_debt: float
     working_capital: float
     treasury_stock: float
     intangible_assets: float
@@ -34,6 +36,15 @@ class BalanceSheetRow(FinancialStatementRow):
     def get_debt_to_equity(self) -> float:
         return self.liabilities/self.shareholder_equity
 
+    def get_debt_to_equity(self) -> float:
+        return self.liabilities/self.shareholder_equity
+
+    def get_wb_debt_to_equity(self) -> float:
+        return (self.long_term_debt + self.short_term_debt)/self.shareholder_equity
+
+    def get_wb_debt_to_equity_formatted(self) -> float:
+        return self.format_to_two_decimals(self.get_wb_debt_to_equity())
+
     def get_debt_to_equity_formatted(self) -> str:
         return self.format_to_two_decimals(self.get_debt_to_equity())
 
@@ -51,6 +62,9 @@ class BalanceSheetRow(FinancialStatementRow):
 
     def get_current_assets_formatted(self) -> str:
         return self.format_big_number(self.current_assets)
+
+    def get_inventory_turnover_formatted(self, cost_of_revenue: float) -> str:
+        return self.format_to_two_decimals(cost_of_revenue/self.inventory) if self.inventory > 0 else 0.0
 
     def get_current_liabilities_formatted(self) -> str:
         return self.format_big_number(self.current_liabilities)
@@ -135,7 +149,9 @@ class BalanceSheetRow(FinancialStatementRow):
         assets: str,
         liabilities: str,
         current_assets: str,
+        inventory: str,
         current_liabilities: str,
+        short_term_debt: str,
         treasury_stock: str,
         intangible_assets: str,
         shareholder_equity: str,
@@ -151,16 +167,18 @@ class BalanceSheetRow(FinancialStatementRow):
     )->'BalanceSheetRow':
 
         # Convert all the numeric strings to floats, otherwise set them to 0.
-        common_stock_shares_outstanding = int(common_stock_shares_outstanding) if common_stock_shares_outstanding != "None" else 0
+        common_stock_shares_outstanding = int(common_stock_shares_outstanding) if common_stock_shares_outstanding != "None" else 1
         assets = float(assets) * exchange_rate if assets != "None" else 0
         liabilities = float(liabilities) * exchange_rate if liabilities != "None" else 0
         current_assets = float(current_assets) * exchange_rate if current_assets != "None" else 0
-        current_liabilities = float(current_liabilities) * exchange_rate if current_liabilities != "None" else 0
+        inventory = float(inventory) * exchange_rate if inventory != "None" else 0
+        current_liabilities = float(current_liabilities) * exchange_rate if current_liabilities != "None" else 1
+        short_term_debt = float(short_term_debt) * exchange_rate if short_term_debt != "None" else 0
         working_capital = current_assets - current_liabilities
         prev_working_capital = prev_current_assets - prev_current_liabilities if prev_current_assets is not None and prev_current_liabilities is not None else 0
         treasury_stock = float(treasury_stock) * exchange_rate if treasury_stock != "None" else 0
         intangible_assets = float(intangible_assets) * exchange_rate if intangible_assets != "None" else 0
-        shareholder_equity = float(shareholder_equity) * exchange_rate if shareholder_equity != "None" else 0
+        shareholder_equity = float(shareholder_equity) * exchange_rate if shareholder_equity != "None" and shareholder_equity != "0" else 1
         long_term_debt = float(long_term_debt) * exchange_rate if long_term_debt != "None" else 0
         cash_and_cash_equivalents_at_carrying_value = float(cash_and_cash_equivalents_at_carrying_value) * exchange_rate if cash_and_cash_equivalents_at_carrying_value != "None" else 0
 
@@ -180,7 +198,9 @@ class BalanceSheetRow(FinancialStatementRow):
             assets = assets,
             liabilities = liabilities,
             current_assets = current_assets,
+            inventory = inventory,
             current_liabilities = current_liabilities,
+            short_term_debt = short_term_debt,
             working_capital = working_capital,
             treasury_stock = treasury_stock,
             intangible_assets = intangible_assets,

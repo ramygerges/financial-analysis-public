@@ -39,7 +39,7 @@ AlphaVantageAPI = AlphaVantageAPI(ticker, alpha_vantage_api_key)
 companyOverview = AlphaVantageAPI.getCompanyOverview()
 
 # Display the PE ratio.
-# print(f"The P/E Ratio for {ticker} is: {companyOverview['PERatio'][None]}")
+print(f"The P/E Ratio for {ticker} is: {companyOverview['PERatio'][None]}")
 
 # Retrieve the annual financial statements
 fd = FundamentalData(key=alpha_vantage_api_key, output_format='pandas')
@@ -104,9 +104,10 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
     newRow = {
         'Fiscal Date': IncomeStatementRow.fiscal_date_ending,
         'Revenue': IncomeStatementRow.get_revenue_formatted(),
+        'Revenue Growth %': IncomeStatementRow.get_revenue_yoy_growth(),
         'Cost of Rev': IncomeStatementRow.get_cost_of_revenue_formatted(),
         'COGS': IncomeStatementRow.get_cost_of_goods_and_services_sold_formatted(),
-        'Revenue Growth %': IncomeStatementRow.get_revenue_yoy_growth(),
+        'Inventory Turnover Ratio > 4': BalanceSheetRow.get_inventory_turnover_formatted(IncomeStatementRow.cost_of_revenue),
         'Gross Profit': IncomeStatementRow.get_gross_profit_formatted(),
         'Gross Profit Growth %': IncomeStatementRow.get_gross_profit_yoy_growth(),
         'Gross Profit Margin': IncomeStatementRow.get_gross_profit_margin_formatted(),
@@ -125,6 +126,7 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
         'Operating Cash Flow Growth %': CashFlowStatementRow.get_operating_cash_flow_yoy_growth(),
         'Free Cash Flow': CashFlowStatementRow.get_free_cash_flow_formatted(),
         'Free Cash Flow Growth %': CashFlowStatementRow.get_free_cash_flow_yoy_growth(),
+        'Free Cash Flow Margin': CashFlowStatementRow.get_free_cash_flow_margin_formatted(IncomeStatementRow.revenue),
         'Assets to Liabilities': BalanceSheetRow.get_assets_less_intangibles_to_liabilities_formatted(),
         'Liabilities': BalanceSheetRow.get_liabilities_formatted(),
         'Liabilities Growth %': BalanceSheetRow.get_liabilities_yoy_growth(),
@@ -142,7 +144,9 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
         'Shares Outstanding Growth %': BalanceSheetRow.get_common_stock_shares_outstanding_yoy_growth(),
         'Treasury Stock': BalanceSheetRow.get_treasury_stock_formatted(),
         'Book Per Share': BalanceSheetRow.get_book_per_share_formatted(),
+        'WB Debt-to-equity (<1)': BalanceSheetRow.get_wb_debt_to_equity_formatted(),
         'Debt-to-equity (<1)': BalanceSheetRow.get_debt_to_equity_formatted(),
+        'PFCF': FinancialStatementRow.format_to_two_decimals(price_for_month/free_cash_flow_per_share),
         'PE': IncomeStatementRow.get_price_to_earnings_formatted(price_for_month, BalanceSheetRow.common_stock_shares_outstanding),
         'Price': FinancialStatementRow.format_to_two_decimals(price_for_month),
         'Price To BookPerShare (<1 means buy)': BalanceSheetRow.get_price_to_book_per_share_formatted(price_for_month),
@@ -233,9 +237,6 @@ print("")
 print(f"NM Value per share {safety_margin*100}% margin")
 print(FinancialStatementRow.format_to_two_decimals(safety_exit_mutliple_discounted_cash_flow_value_per_share))
 
-# CB = 2.4
-# CVX = 3.6
-# ACN = 7.16
 growth_rate_estimate = average_fcf_growth_rate 
 # input(f"What is the growth rate estimate of {ticker}?")
 graham_valuation = GrahamValuation(
@@ -282,13 +283,13 @@ income_balance_sheet = pd.concat([income_balance_sheet, pd.DataFrame([newRow])],
 path_to_annual_report = os.path.join(f"annual_reports/{ticker}_annual_new.csv")
 income_balance_sheet.to_csv(path_to_annual_report, index=False)
 
-useDividendDiscountModel = input("Would you like to apply the DDM? (y/n)")
+useDividendDiscountModel = "y" # input("Would you like to apply the DDM? (y/n)")
 
 if useDividendDiscountModel.lower() == "y":
 
     last_5_year_dividend_growth_rates = list_of_dividend_growth_rates[-5:]
     # average_dividend_growth_rate = sum(last_5_year_dividend_growth_rates)/len(last_5_year_dividend_growth_rates)
-    print(list_of_dividends[-5:])
+    print(list_of_dividends[-10:])
 
     average_dividend_growth_rate = FinancialHelper.geometric_mean_growth_rate(last_5_year_dividend_growth_rates)
     print(f"Dividend Average Growth: {average_dividend_growth_rate}")
@@ -326,10 +327,6 @@ if useDividendDiscountModel.lower() == "y":
 # Ticket 1: I want to be sure about each one of my intrinsic value formulas:
     # Is there flawed logic? Compare against others.
     # Can improvements be made in terms of efficient or flexibility? For instance, calculating the WACC without asking user for the input.
-    # 
-
-# Ticket:
-    # Programmatically get the AAA bond yield
 
 # Ticket 2: I want to create 5 and 10year trends for some of the averages or growth rates.
 
