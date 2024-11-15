@@ -1,14 +1,13 @@
 from dataclasses import dataclass
 from income_statement_row import IncomeStatementRow
 import pandas as pd
+from financial_statement import FinancialStatement
 
 @dataclass
-class IncomeStatement():
-    ticker: str
-    income_statement_rows: list
+class IncomeStatement(FinancialStatement):
 
     @staticmethod
-    def createFromAlphaVantage(ticker: str, exchange_rate: float, income_statement: pd.DataFrame)->'IncomeStatement':
+    def createFromAlphaVantage(ticker: str, exchange_rate: float, income_statement: pd.DataFrame, from_year=None, until_year=None)->'IncomeStatement':
 
         # Format the fiscal ending dates as datetime objects.
         income_statement['fiscalDateEnding'] = pd.to_datetime(income_statement['fiscalDateEnding'])
@@ -25,6 +24,12 @@ class IncomeStatement():
         # Loop through each dataframe row
         for i, current_income_statement_row in income_statement.iterrows():
 
+            if until_year is not None and current_income_statement_row['fiscalDateEnding'].year > until_year:
+                break
+
+            if from_year is not None and current_income_statement_row['fiscalDateEnding'].year < from_year:
+                continue
+
             # Add the fiscal date ending to the list of index
             fiscal_date_ending_indexes.append(current_income_statement_row['fiscalDateEnding'])
 
@@ -36,7 +41,10 @@ class IncomeStatement():
                 cost_of_revenue = current_income_statement_row['costOfRevenue'],
                 cost_of_goods_and_services_sold = current_income_statement_row['costofGoodsAndServicesSold'],
                 gross_profit = current_income_statement_row['grossProfit'],
+                operating_expenses = current_income_statement_row['operatingExpenses'],
                 operating_income = current_income_statement_row['operatingIncome'],
+                ebit = current_income_statement_row['ebit'],
+                interest_income = current_income_statement_row['interestIncome'],
                 interest_expense = current_income_statement_row['interestExpense'],
                 income_before_tax = current_income_statement_row['incomeBeforeTax'],
                 income_tax_expense = current_income_statement_row['incomeTaxExpense'],
@@ -58,7 +66,4 @@ class IncomeStatement():
         income_statement_series = pd.Series(list_of_income_statement_rows, index=fiscal_date_ending_indexes)
 
         # Return the income statement object.
-        return IncomeStatement(ticker, income_statement_series)
-        
-# Todo: Create a method to return the income statement rows ordered by the date in ascending or descending order, up until a certain date.
-# Todo: Calculate
+        return IncomeStatement(ticker, income_statement_series, from_year, until_year)

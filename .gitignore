@@ -163,4 +163,5 @@ cython_debug/
 
 # CSV files
 *.csv
+*.numbers
 .DS_STORE

@@ -35,17 +35,29 @@ class AlphaVantageAPI():
         exhange_rate_response = foreignExchange.get_currency_exchange_rate(from_currency, to_currency)[0]
         return float(exhange_rate_response['5. Exchange Rate']['Realtime Currency Exchange Rate'])
 
-    # Get the a
+    # Get the annual income statement
     def getIncomeStatementAnnual(self):
         return self.FundamentalData.get_income_statement_annual(self.ticker)[0]
+
+    # Get the quarterly income statement
+    def getIncomeStatementQuarterly(self):
+        return self.FundamentalData.get_income_statement_quarterly(self.ticker)[0]
 
     # Get the annual balance sheet
     def getBalanceSheetAnnual(self):
         return self.FundamentalData.get_balance_sheet_annual(self.ticker)[0]
 
+    # Get the quarterly balance sheet
+    def getBalanceSheetQuarterly(self):
+        return self.FundamentalData.get_balance_sheet_quarterly(self.ticker)[0]
+
     # Get the annual cash flow statement
     def getCashFlowStatementAnnual(self):
         return self.FundamentalData.get_cash_flow_annual(self.ticker)[0]
+
+    # Get the quarterly cash flow statement
+    def getCashFlowStatementQuarterly(self):
+        return self.FundamentalData.get_cash_flow_quarterly(self.ticker)[0]
 
     # Get the price for the ticket for the given datetime's month.
     def getPriceForMonth(self, for_date: datetime) -> float:

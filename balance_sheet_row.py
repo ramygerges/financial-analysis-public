@@ -43,13 +43,13 @@ class BalanceSheetRow(FinancialStatementRow):
         return (self.long_term_debt + self.short_term_debt)/self.shareholder_equity
 
     def get_wb_debt_to_equity_formatted(self) -> float:
-        return self.format_to_two_decimals(self.get_wb_debt_to_equity())
+        return self.format_2d(self.get_wb_debt_to_equity())
 
     def get_debt_to_equity_formatted(self) -> str:
-        return self.format_to_two_decimals(self.get_debt_to_equity())
+        return self.format_2d(self.get_debt_to_equity())
 
     def get_book_per_share_formatted(self) -> str:
-        return self.format_to_two_decimals(self.get_book_per_share())
+        return self.format_2d(self.get_book_per_share())
 
     def get_common_stock_shares_outstanding_formatted(self) -> str:
         return self.format_big_number(self.common_stock_shares_outstanding)
@@ -64,7 +64,7 @@ class BalanceSheetRow(FinancialStatementRow):
         return self.format_big_number(self.current_assets)
 
     def get_inventory_turnover_formatted(self, cost_of_revenue: float) -> str:
-        return self.format_to_two_decimals(cost_of_revenue/self.inventory) if self.inventory > 0 else 0.0
+        return self.format_2d(cost_of_revenue/self.inventory) if self.inventory > 0 else 0.0
 
     def get_current_liabilities_formatted(self) -> str:
         return self.format_big_number(self.current_liabilities)
@@ -118,16 +118,17 @@ class BalanceSheetRow(FinancialStatementRow):
         return self.format_big_number(self.get_assets_less_intangibles())
 
     def get_assets_less_intangibles_to_liabilities(self) -> float:
-        return self.get_assets_less_intangibles()/self.liabilities
+        liabilities = self.liabilities if self.liabilities > 0 else 1
+        return self.get_assets_less_intangibles()/liabilities
 
     def get_assets_less_intangibles_to_liabilities_formatted(self) -> str:
-        return self.format_to_two_decimals(self.get_assets_less_intangibles_to_liabilities())
+        return self.format_2d(self.get_assets_less_intangibles_to_liabilities())
 
     def get_current_ratio(self) -> float:
         return self.current_assets/self.current_liabilities
 
     def get_current_ratio_formatted(self) -> str:
-        return self.format_to_two_decimals(self.get_current_ratio())
+        return self.format_2d(self.get_current_ratio())
 
     def get_assets_less_intangibles_and_liabilities(self) -> float:
         return self.get_assets_less_intangibles() - self.liabilities
@@ -139,7 +140,7 @@ class BalanceSheetRow(FinancialStatementRow):
         return price/self.get_book_per_share()
 
     def get_price_to_book_per_share_formatted(self, price) -> str:
-        return self.format_to_two_decimals(self.get_price_to_book_per_share(price))
+        return self.format_2d(self.get_price_to_book_per_share(price))
 
     @staticmethod
     def createFromAlphaVantage(

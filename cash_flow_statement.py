@@ -2,15 +2,14 @@ from cash_flow_statement_row import CashFlowStatementRow
 from dataclasses import dataclass
 import pandas as pd
 from pandas import Series
+from financial_statement import FinancialStatement
 
 @dataclass
-class CashFlowStatement():
-    ticker: str
-    cash_flow_statement_rows: Series
+class CashFlowStatement(FinancialStatement):
     list_of_free_cash_flow_growth_rates: list
 
     @staticmethod
-    def createFromAlphaVantage(ticker: str, exchange_rate: float, cash_flow_statement: pd.DataFrame)->'CashFlowStatement':
+    def createFromAlphaVantage(ticker: str, exchange_rate: float, cash_flow_statement: pd.DataFrame, from_year=None, until_year=None)->'CashFlowStatement':
 
         # Format the fiscal ending dates as datetime objects.
         cash_flow_statement['fiscalDateEnding'] = pd.to_datetime(cash_flow_statement['fiscalDateEnding'])
@@ -29,6 +28,12 @@ class CashFlowStatement():
 
         # Loop through each dataframe row
         for i, current_cash_flow_statement_row in cash_flow_statement.iterrows():
+
+            if from_year is not None and current_cash_flow_statement_row['fiscalDateEnding'].year < from_year:
+                continue
+
+            if until_year and current_cash_flow_statement_row['fiscalDateEnding'].year > until_year:
+                break
 
             # Add the fiscal date ending to the list of index
             fiscal_date_ending_indexes.append(current_cash_flow_statement_row['fiscalDateEnding'])
@@ -60,7 +65,4 @@ class CashFlowStatement():
         cash_flow_statement_series = pd.Series(list_of_cash_flow_statement_rows, index=fiscal_date_ending_indexes)
 
         # Return the cash flow statement object.
-        return CashFlowStatement(ticker, cash_flow_statement_series, list_of_free_cash_flow_growth_rates)
-        
-# Todo: Create a method to return the cash flow statement rows ordered by the date in ascending or descending order, up until a certain date.
-# Todo: Calculate
+        return CashFlowStatement(ticker, cash_flow_statement_series, list_of_free_cash_flow_growth_rates, from_year, until_year)

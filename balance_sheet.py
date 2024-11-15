@@ -1,18 +1,13 @@
+from dataclasses import dataclass
 import pandas as pd
 from balance_sheet_row import BalanceSheetRow
+from financial_statement import FinancialStatement
 
-class BalanceSheet():
-
-    def __init__(self, 
-                 ticker, 
-                 balance_sheet_rows
-                ):
-
-        self.ticker = ticker
-        self.balance_sheet_rows = balance_sheet_rows
+@dataclass
+class BalanceSheet(FinancialStatement):
 
     @staticmethod
-    def createFromAlphaVantage(ticker: str, exchange_rate: float, balance_sheet: pd.DataFrame)->'BalanceSheet':
+    def createFromAlphaVantage(ticker: str, exchange_rate: float, balance_sheet: pd.DataFrame, from_year=None, until_year=None)->'BalanceSheet':
 
         # Format the fiscal ending dates as datetime objects.
         balance_sheet['fiscalDateEnding'] = pd.to_datetime(balance_sheet['fiscalDateEnding'])
@@ -29,6 +24,12 @@ class BalanceSheet():
 
         # Loop through each dataframe row
         for i, current_balance_sheet_row in balance_sheet.iterrows():
+
+            if from_year is not None and current_balance_sheet_row['fiscalDateEnding'].year < from_year:
+                continue
+
+            if until_year and current_balance_sheet_row['fiscalDateEnding'].year > until_year:
+                break
 
             # Add the fiscal date ending to the list of index
             fiscal_date_ending_indexes.append(current_balance_sheet_row['fiscalDateEnding'])
@@ -74,5 +75,5 @@ class BalanceSheet():
         balance_sheet_series = pd.Series(list_of_balance_sheet_rows, index=fiscal_date_ending_indexes)
 
         # Return the balance sheet object.
-        return BalanceSheet(ticker, balance_sheet_series)
+        return BalanceSheet(ticker, balance_sheet_series, from_year, until_year)
         

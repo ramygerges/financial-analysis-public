@@ -26,7 +26,7 @@ class CashFlowStatementRow(FinancialStatementRow):
         return self.free_cash_flow/revenue
 
     def get_free_cash_flow_margin_formatted(self, revenue: float) -> str:
-        return self.format_to_two_decimals(self.get_free_cash_flow_margin(revenue))
+        return self.format_2d(self.get_free_cash_flow_margin(revenue))
 
     def get_operating_cash_flow_yoy_growth(self) -> str:
         return self.format_growth_as_percentage(self.operating_cash_flow_growth)

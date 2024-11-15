@@ -41,11 +41,7 @@ class FinancialHelper:
         expected_market_return: float,
         risk_free_rate: float, # treasury bond rates - yield for 10 years from yahoo finance.
     ):
-        print(f"beta {beta}")
-        print(f"expected_market_return {expected_market_return}")
-        print(f"risk_free_rate {risk_free_rate}")
         market_return_less_risk_free_rate = expected_market_return - risk_free_rate
-        print(f"market_return_less_risk_free_rate {market_return_less_risk_free_rate}")
         return risk_free_rate + (beta * market_return_less_risk_free_rate)
 
     @staticmethod

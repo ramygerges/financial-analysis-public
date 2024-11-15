@@ -23,7 +23,7 @@ class FinancialStatementRow():
         return growth_percentage
 
     @staticmethod
-    def format_to_two_decimals(value: float)->str:
+    def format_2d(value: float)->str:
         return f"{value:.2f}"
 
     @staticmethod
