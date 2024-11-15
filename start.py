@@ -228,11 +228,21 @@ perpetuity_discounted_cash_flow_value_per_share = perpetuity_discounted_cash_flo
 print("Perpetuity Discounted Cash Flow Per Share")
 print(FinancialStatementRow.format_2d(perpetuity_discounted_cash_flow_value_per_share))
 
+# Calculated the perpetuity discounted cash flow less liabilities value per share
+perpetuity_discounted_cash_flow_less_liabilities_value_per_share = perpetuity_discounted_cash_flow.discounted_cash_flow_less_liabilities_value_per_share()
+print("Perpetuity Discounted Cash Flow Less Liabilities Per Share")
+print(FinancialStatementRow.format_2d(perpetuity_discounted_cash_flow_less_liabilities_value_per_share))
+
 # Calculate the perpetuity discounted cash flow value per share after a margin of safety has been applied
 safety_margin = 0.3
 safety_discounted_cash_flow_value_per_share = perpetuity_discounted_cash_flow_value_per_share * (1 - safety_margin)
 print(f"Perpetuity Discounted Cash Flow Per Share after {safety_margin*100}% Margin")
 print(FinancialStatementRow.format_2d(safety_discounted_cash_flow_value_per_share))
+
+# Calculate the perpetuity discounted cash flow value per share after a margin of safety has been applied
+safety_discounted_cash_flow_less_liabilities_value_per_share = perpetuity_discounted_cash_flow_less_liabilities_value_per_share * (1 - safety_margin)
+print(f"Perpetuity Discounted Cash Flow Less Liabilities Per Share after {safety_margin*100}% Margin")
+print(FinancialStatementRow.format_2d(safety_discounted_cash_flow_less_liabilities_value_per_share))
 
 # Get the average price to free cash 
 average_pfcf_ratio = sum(price_to_free_cash_flow_ratios) / len(price_to_free_cash_flow_ratios)
@@ -303,10 +313,11 @@ newRow = {
     f"{columns[3]}": f"Revenue Growth Rate: {revenue_growth_rate:.2f}%",
     f"{columns[4]}": f"Revenue 5Y Growth Rate: {revenue_5y_growth_rate:.2f}%",
     f"{columns[5]}": f"PDCF {safety_margin*100}%: {safety_discounted_cash_flow_value_per_share:.2f}",
-    f"{columns[6]}": f"NM {safety_margin*100}%: {safety_exit_mutliple_discounted_cash_flow_value_per_share:.2f}",
-    f"{columns[7]}": f"GV {safety_margin*100}%: {graham_valuation.value_per_share_after_margin(safety_margin):.2f}",
-    f"{columns[8]}": f"RGV {safety_margin*100}%: {graham_valuation.revised_value_per_share_after_margin(safety_margin):.2f}",
-    f"{columns[9]}": f"Market Cap: {market_cap_formatted}"
+    f"{columns[6]}": f"PDCF 2.0 {safety_margin*100}%: {safety_discounted_cash_flow_less_liabilities_value_per_share:.2f}",
+    f"{columns[7]}": f"NM {safety_margin*100}%: {safety_exit_mutliple_discounted_cash_flow_value_per_share:.2f}",
+    f"{columns[8]}": f"GV {safety_margin*100}%: {graham_valuation.value_per_share_after_margin(safety_margin):.2f}",
+    f"{columns[9]}": f"RGV {safety_margin*100}%: {graham_valuation.revised_value_per_share_after_margin(safety_margin):.2f}",
+    f"{columns[10]}": f"Market Cap: {market_cap_formatted}"
 }
 income_balance_sheet = pd.concat([income_balance_sheet, pd.DataFrame([newRow])], ignore_index=True)
 
