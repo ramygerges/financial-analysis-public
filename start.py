@@ -57,10 +57,10 @@ else:
     cash_flow_periodic = AlphaVantageAPI.getCashFlowStatementQuarterly()
 
 # Get the exchange rate.
-exchange_rate = 1
-# if income_statement_periodic['reportedCurrency'].ne("USA").all():
-#     from_currency = income_statement_periodic['reportedCurrency'].iloc[0]
-#     exchange_rate = AlphaVantageAPI.getExchangeRate(from_currency, "USD")
+# exchange_rate = 1
+if income_statement_periodic['reportedCurrency'].ne("USA").all():
+    from_currency = income_statement_periodic['reportedCurrency'].iloc[0]
+    exchange_rate = AlphaVantageAPI.getExchangeRate(from_currency, "USD")
 
 print(f"The exchange rate is: {exchange_rate}")
 
