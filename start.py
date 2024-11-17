@@ -97,6 +97,7 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
 
     # Add the current year's price to free cash flow ratio to the list.
     free_cash_flow_per_share = CashFlowStatementRow.free_cash_flow/BalanceSheetRow.common_stock_shares_outstanding
+    free_cash_flow_yield = free_cash_flow_per_share/price_for_month
     price_to_free_cash_flow_ratios.append(price_for_month/free_cash_flow_per_share)
 
     # Calculate the dividends per share and store it in the list of dividends.
@@ -110,6 +111,8 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
     # Set the previous dividend per share to the current one.
     prev_dividend_per_share = dividend_per_share
 
+    dividend_payout_ratio = dividend_per_share / IncomeStatementRow.get_earnings_per_share(BalanceSheetRow.common_stock_shares_outstanding)
+
     newRow = {
         'Fiscal Date': IncomeStatementRow.fiscal_date_ending,
         'Revenue': IncomeStatementRow.get_revenue_formatted(),
@@ -118,7 +121,6 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
         'COGS': IncomeStatementRow.get_cost_of_goods_and_services_sold_formatted(),
         'Inventory Turnover Ratio > 4': BalanceSheetRow.get_inventory_turnover_formatted(IncomeStatementRow.cost_of_revenue),
         'Gross Profit': IncomeStatementRow.get_gross_profit_formatted(),
-        'Gross Profit Growth %': IncomeStatementRow.get_gross_profit_yoy_growth(),
         'Gross Profit Margin': IncomeStatementRow.get_gross_profit_margin_formatted(),
         'Operating Expense': IncomeStatementRow.get_operating_expenses_formatted(),
         'Operating Income': IncomeStatementRow.get_operating_income_formatted(),
@@ -128,17 +130,19 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
         'Net Income': IncomeStatementRow.get_net_income_formatted(),
         'Net Income Growth %': IncomeStatementRow.get_net_income_yoy_growth(),
         'Net Profit Margin': IncomeStatementRow.get_net_income_margin_formatted(),
-        'ROA (should grow)': IncomeStatementRow.get_return_on_tangible_assets_formatted(BalanceSheetRow.get_assets_less_intangibles()),
-        'ROE (should grow) >= 0.08': IncomeStatementRow.get_return_on_equity_formatted(BalanceSheetRow.shareholder_equity),
-        'ROCE (should grow)': IncomeStatementRow.get_return_on_capital_employed_formatted(BalanceSheetRow.get_assets_less_intangibles() - BalanceSheetRow.current_liabilities),
-        'ROIC (should grow) >= 0.1': IncomeStatementRow.get_return_on_capital_formatted(BalanceSheetRow.get_invested_capital()),
         'Earnings Per Share': IncomeStatementRow.get_earnings_per_share_formatted(BalanceSheetRow.common_stock_shares_outstanding),
+        'Dividend Payout Ratio': FinancialStatementRow.format_decimal_as_percentage(dividend_payout_ratio),
         'Capital Expenditures': CashFlowStatementRow.get_capital_expenditures_formatted(),
         'Capital Expenditures Growth %': CashFlowStatementRow.get_capital_expenditures_yoy_growth(),
         'Operating Cash Flow': CashFlowStatementRow.get_operating_cash_flow_formatted(),
         'Operating Cash Flow Growth %': CashFlowStatementRow.get_operating_cash_flow_yoy_growth(),
         'Free Cash Flow': CashFlowStatementRow.get_free_cash_flow_formatted(),
         'Free Cash Flow Growth %': CashFlowStatementRow.get_free_cash_flow_yoy_growth(),
+        'Free Cash Flow Yield': FinancialStatementRow.format_decimal_as_percentage(free_cash_flow_yield),
+        'ROA (should grow)': IncomeStatementRow.get_return_on_tangible_assets_formatted(BalanceSheetRow.get_assets_less_intangibles()),
+        'ROE (should grow) >= 0.08': IncomeStatementRow.get_return_on_equity_formatted(BalanceSheetRow.shareholder_equity),
+        'ROCE (should grow)': IncomeStatementRow.get_return_on_capital_employed_formatted(BalanceSheetRow.get_assets_less_intangibles() - BalanceSheetRow.current_liabilities),
+        'ROIC (should grow) >= 0.1': IncomeStatementRow.get_return_on_capital_formatted(BalanceSheetRow.get_invested_capital()),
         'Shares Outstanding': BalanceSheetRow.get_common_stock_shares_outstanding_formatted(),
         'Free Cash Flow Margin': CashFlowStatementRow.get_free_cash_flow_margin_formatted(IncomeStatementRow.revenue),
         'Assets to Liabilities': BalanceSheetRow.get_assets_less_intangibles_to_liabilities_formatted(),

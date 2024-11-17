@@ -29,3 +29,6 @@ class FinancialStatementRow():
     @staticmethod
     def format_growth_as_percentage(growth_value: float | None)->str:
         return f"{growth_value:.2f}%" if growth_value is not None else "N/A"
+
+    def format_decimal_as_percentage(value: float)->str:
+        return f"{value*100:.2f}%"
