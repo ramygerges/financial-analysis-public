@@ -390,13 +390,10 @@ if useDividendDiscountModel.lower() == "y":
     print(FinancialStatementRow.format_2d(dividend_discount_model.value()))
 
 # Todo: Programmatically determine the projected growth rate of a company
-# Todo: Programmatically find the AAA bond yield
 # Todo: Create your own stock screener
 
 # Ticket 1: I want to be sure about each one of my intrinsic value formulas:
     # Is there flawed logic? Compare against others.
     # Can improvements be made in terms of efficient or flexibility? For instance, calculating the WACC without asking user for the input.
-
-# Ticket 2: I want to create 5 and 10year trends for some of the averages or growth rates.
 
 # Ticket 3: I want to add markers to help determine the immediate investment score of a stock (this will be my own creation and modified over time).
