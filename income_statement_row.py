@@ -86,7 +86,8 @@ class IncomeStatementRow(FinancialStatementRow):
         return self.net_income/shareholder_equity
 
     def get_return_on_tangible_assets_formatted(self, assets_less_intangibles: float) -> str:
-        return self.format_2d(self.get_return_on_tangible_assets(assets_less_intangibles))
+        return_on_tangible_assets = self.format_2d(self.get_return_on_tangible_assets(assets_less_intangibles)) if assets_less_intangibles > 0 else "N/A"
+        return return_on_tangible_assets
 
     def get_return_on_capital_formatted(self, invested_capital: float) -> str:
         return self.format_2d(self.get_return_on_capital(invested_capital))

@@ -64,8 +64,10 @@ if income_statement_periodic['reportedCurrency'].ne("USA").all():
 
 print(f"The exchange rate is: {exchange_rate}")
 
-from_year = int(input("Enter from year: "))
-until_year = int(input("Enter until year: "))
+from_year = 2012
+# from_year = int(input("Enter from year: "))
+until_year = 2024
+# until_year = int(input("Enter until year: "))
 
 # Create the annual income statement
 IncomeStatement = IncomeStatement.createFromAlphaVantage(ticker, exchange_rate, income_statement_periodic.sort_values(by='fiscalDateEnding', ascending=True), from_year=from_year, until_year=until_year)
@@ -81,6 +83,8 @@ price_to_free_cash_flow_ratios = []
 prev_dividend_per_share = None
 list_of_dividends = []
 list_of_dividend_growth_rates = []
+
+risk_free_rate = AlphaVantageAPI.getLatest10YTreasuryYield()/100
 
 # Initiate the complete financial statement
 income_balance_sheet = pd.DataFrame()
@@ -98,7 +102,12 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
     # Add the current year's price to free cash flow ratio to the list.
     free_cash_flow_per_share = CashFlowStatementRow.free_cash_flow/BalanceSheetRow.common_stock_shares_outstanding
     free_cash_flow_yield = free_cash_flow_per_share/price_for_month
-    price_to_free_cash_flow_ratios.append(price_for_month/free_cash_flow_per_share)
+    try:
+        pfcf = price_for_month/free_cash_flow_per_share
+        price_to_free_cash_flow_ratios.append(pfcf)
+    except ZeroDivisionError as e:
+        pfcf = 0
+        print("Zero division error for price_to_free_cash_flow_ratios")
 
     # Calculate the dividends per share and store it in the list of dividends.
     dividend_per_share = CashFlowStatementRow.get_dividend_per_share(BalanceSheetRow.common_stock_shares_outstanding)
@@ -112,6 +121,20 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
     prev_dividend_per_share = dividend_per_share
 
     dividend_payout_ratio = dividend_per_share / IncomeStatementRow.get_earnings_per_share(BalanceSheetRow.common_stock_shares_outstanding)
+
+    market_cap = (BalanceSheetRow.common_stock_shares_outstanding * price_for_month)
+
+    # Calculate the weighted average cost of capital
+    wacc = FinancialHelper.calculate_wacc(
+        interest_expense_non_operating = IncomeStatementRow.interest_expense,
+        total_debt = BalanceSheetRow.liabilities,
+        income_tax_expense = IncomeStatementRow.income_tax_expense,
+        income_before_tax = IncomeStatementRow.income_before_tax,
+        beta = float(companyOverview['Beta'][None]),
+        expected_market_return = 0.09,
+        risk_free_rate = risk_free_rate,
+        market_cap = market_cap
+    ) if BalanceSheetRow.liabilities > 0 else 0
 
     newRow = {
         'Fiscal Date': IncomeStatementRow.fiscal_date_ending,
@@ -139,10 +162,11 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
         'Free Cash Flow': CashFlowStatementRow.get_free_cash_flow_formatted(),
         'Free Cash Flow Growth %': CashFlowStatementRow.get_free_cash_flow_yoy_growth(),
         'Free Cash Flow Yield': FinancialStatementRow.format_decimal_as_percentage(free_cash_flow_yield),
-        'ROA (should grow)': IncomeStatementRow.get_return_on_tangible_assets_formatted(BalanceSheetRow.get_assets_less_intangibles()),
+        'ROA (should grow)': IncomeStatementRow.get_return_on_tangible_assets_formatted(BalanceSheetRow.get_assets_less_intangibles()) if BalanceSheetRow.get_assets_less_intangibles() > 0 else "N/A",
         'ROE (should grow) >= 0.08': IncomeStatementRow.get_return_on_equity_formatted(BalanceSheetRow.shareholder_equity),
         'ROCE (should grow)': IncomeStatementRow.get_return_on_capital_employed_formatted(BalanceSheetRow.get_assets_less_intangibles() - BalanceSheetRow.current_liabilities),
         'ROIC (should grow) >= 0.1': IncomeStatementRow.get_return_on_capital_formatted(BalanceSheetRow.get_invested_capital()),
+        'WACC': FinancialStatementRow.format_2d(wacc),
         'Shares Outstanding': BalanceSheetRow.get_common_stock_shares_outstanding_formatted(),
         'Free Cash Flow Margin': CashFlowStatementRow.get_free_cash_flow_margin_formatted(IncomeStatementRow.revenue),
         'Assets to Liabilities': BalanceSheetRow.get_assets_less_intangibles_to_liabilities_formatted(),
@@ -162,7 +186,7 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
         'Book Per Share': BalanceSheetRow.get_book_per_share_formatted(),
         'WB Debt-to-equity (<1)': BalanceSheetRow.get_wb_debt_to_equity_formatted(),
         'Debt-to-equity (<1)': BalanceSheetRow.get_debt_to_equity_formatted(),
-        'PFCF': FinancialStatementRow.format_2d(price_for_month/free_cash_flow_per_share),
+        'PFCF': pfcf,
         'PE': IncomeStatementRow.get_price_to_earnings_formatted(price_for_month, BalanceSheetRow.common_stock_shares_outstanding),
         'Price': FinancialStatementRow.format_2d(price_for_month),
         'Price To BookPerShare (<1 means buy)': BalanceSheetRow.get_price_to_book_per_share_formatted(price_for_month),
@@ -347,7 +371,7 @@ if useDividendDiscountModel.lower() == "y":
         income_before_tax = IncomeStatement.financial_statement_rows.iloc[-1].income_before_tax,
         beta = float(companyOverview['Beta'][None]),
         expected_market_return = 0.09,
-        risk_free_rate = AlphaVantageAPI.getLatest10YTreasuryYield()/100,
+        risk_free_rate = risk_free_rate,
         market_cap = market_cap
     )
 
