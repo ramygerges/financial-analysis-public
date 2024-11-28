@@ -375,8 +375,6 @@ if useDividendDiscountModel.lower() == "y":
         market_cap = market_cap
     )
 
-    # print(f"The WACC for {ticker} is {wacc}")
-
     dividend_discount_model = DividendDiscountModel(
         ticker,
         average_dividend_growth_rate/100,
