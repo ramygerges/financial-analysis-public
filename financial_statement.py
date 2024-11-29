@@ -119,7 +119,7 @@ class FinancialStatement():
     ) -> float:
 
         # Get the cost of debt and cost of equity.
-        cost_of_debt_after_taxes = FinancialHelper.get_cost_of_debt_after_taxes(
+        cost_of_debt_after_taxes = FinancialStatement.get_cost_of_debt_after_taxes(
             interest_expense_non_operating,
             total_debt,
             income_tax_expense,
@@ -136,7 +136,7 @@ class FinancialStatement():
         # print(f"Weight of debt: {debt_weight}")
         # print(f"Weight of equity: {market_cap_weight}")
 
-        cost_of_equity = FinancialHelper.get_cost_of_equity(beta, expected_market_return, risk_free_rate)
+        cost_of_equity = FinancialStatement.get_cost_of_equity(beta, expected_market_return, risk_free_rate)
 
         # print(f"Cost of equity: {cost_of_equity}")
 

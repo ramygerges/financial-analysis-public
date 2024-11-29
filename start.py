@@ -4,6 +4,7 @@ import os
 import pandas as pd
 import sys
 import time
+import requests
 
 # Installed packages
 from alpha_vantage.fundamentaldata import FundamentalData
@@ -15,7 +16,6 @@ from dividend_discount_model import DividendDiscountModel
 from exit_multiple_discounted_cash_flow import ExitMultipleDiscountedCashFlow
 from graham_valuation import GrahamValuation
 from perpetuity_discounted_cash_flow import PerpetuityDiscountedCashFlow
-from financial_helper import FinancialHelper
 from financial_statement_row import FinancialStatementRow
 from financial_statement import FinancialStatement
 
@@ -81,8 +81,7 @@ CashFlowStatement = CashFlowStatement.createFromAlphaVantage(ticker, exchange_ra
 # Initialize the variables that will be needed to perform some financial calculations during the financial statement objects's iteration
 price_to_free_cash_flow_ratios = []
 prev_dividend_per_share = None
-list_of_dividends = []
-list_of_dividend_growth_rates = []
+list_of_dividends_per_share = []
 
 risk_free_rate = AlphaVantageAPI.getLatest10YTreasuryYield()/100
 
@@ -111,12 +110,10 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
 
     # Calculate the dividends per share and store it in the list of dividends.
     dividend_per_share = CashFlowStatementRow.get_dividend_per_share(BalanceSheetRow.common_stock_shares_outstanding)
-    list_of_dividends.append(dividend_per_share)
 
     # If there is a previous per share
-    if prev_dividend_per_share is not None:
-        list_of_dividend_growth_rates.append(CashFlowStatementRow.calculate_growth_percentage(prev_dividend_per_share, dividend_per_share))
-
+    if dividend_per_share is not None:
+        list_of_dividends_per_share.append(dividend_per_share)
     # Set the previous dividend per share to the current one.
     prev_dividend_per_share = dividend_per_share
 
@@ -125,7 +122,7 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
     market_cap = (BalanceSheetRow.common_stock_shares_outstanding * price_for_month)
 
     # Calculate the weighted average cost of capital
-    wacc = FinancialHelper.calculate_wacc(
+    wacc = FinancialStatement.calculate_wacc(
         interest_expense_non_operating = IncomeStatementRow.interest_expense,
         total_debt = BalanceSheetRow.liabilities,
         income_tax_expense = IncomeStatementRow.income_tax_expense,
@@ -356,15 +353,11 @@ useDividendDiscountModel = "y" # input("Would you like to apply the DDM? (y/n)")
 
 if useDividendDiscountModel.lower() == "y":
 
-    last_5_year_dividend_growth_rates = list_of_dividend_growth_rates[-5:]
-    # average_dividend_growth_rate = sum(last_5_year_dividend_growth_rates)/len(last_5_year_dividend_growth_rates)
-    # print(list_of_dividends[-10:])
-
-    average_dividend_growth_rate = FinancialStatement.get_average_growth_rate_from_values(last_5_year_dividend_growth_rates)
+    average_dividend_growth_rate = FinancialStatement.get_average_growth_rate_from_values(list_of_dividends_per_share[-5:])
     print(f"Dividend Average Growth: {average_dividend_growth_rate}")
 
     # Calculate the weighted average cost of capital
-    wacc = FinancialHelper.calculate_wacc(
+    wacc = FinancialStatement.calculate_wacc(
         interest_expense_non_operating = IncomeStatement.financial_statement_rows.iloc[-1].interest_expense,
         total_debt = BalanceSheet.financial_statement_rows.iloc[-1].liabilities,
         income_tax_expense = IncomeStatement.financial_statement_rows.iloc[-1].income_tax_expense,
@@ -379,7 +372,7 @@ if useDividendDiscountModel.lower() == "y":
         ticker,
         average_dividend_growth_rate/100,
         wacc,
-        list_of_dividends[-1]
+        list_of_dividends_per_share[-1]
     )
 
     # Output the results
@@ -387,11 +380,12 @@ if useDividendDiscountModel.lower() == "y":
     print("The intrinsic value is")
     print(FinancialStatementRow.format_2d(dividend_discount_model.value()))
 
-# Todo: Programmatically determine the projected growth rate of a company
 # Todo: Create your own stock screener
 
-# Ticket 1: I want to be sure about each one of my intrinsic value formulas:
-    # Is there flawed logic? Compare against others.
-    # Can improvements be made in terms of efficient or flexibility? For instance, calculating the WACC without asking user for the input.
+# Ticket: Need to account for quarterly option and calculate TTM for current year and other assumed yearly metrics.
 
-# Ticket 3: I want to add markers to help determine the immediate investment score of a stock (this will be my own creation and modified over time).
+# Ticket: I want to be sure about each one of my intrinsic value formulas:
+    # Dividend discount model needs to be revised and account for years and quarters.
+    # Is there flawed logic? Compare against others.
+
+# Ticket: I want to add markers to help determine the immediate investment score of a stock (this will be my own creation and modified over time).
