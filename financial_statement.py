@@ -25,8 +25,6 @@ class FinancialStatement():
 
     def get_property_growth_rate(self, property_name: str)->list:
 
-        print(property_name)
-
         # Get the list of the property values.
         property_values = self.get_property_values(property_name)
 

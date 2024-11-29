@@ -11,7 +11,8 @@ from alpha_vantage.fundamentaldata import FundamentalData
 from dotenv import load_dotenv
 
 # Import the valuation models
-from alpha_vantage_api import AlphaVantageAPI
+from financial_modeling_prep_api import FinancialModelingPrepAPI
+# from alpha_vantage_api import AlphaVantageAPI
 from dividend_discount_model import DividendDiscountModel
 from exit_multiple_discounted_cash_flow import ExitMultipleDiscountedCashFlow
 from graham_valuation import GrahamValuation
@@ -27,11 +28,16 @@ from cash_flow_statement import CashFlowStatement
 # Load the .env variables
 load_dotenv()
 
+
+
 # Get the API key
 alpha_vantage_api_key = os.environ.get("ALPHA_VANTAGE_API_KEY")
 
 # Get the stock ticker to lookup
 ticker = input("Enter ticker: ")
+
+FinancialModelingPrepAPI = FinancialModelingPrepAPI(ticker, alpha_vantage_api_key)
+incomeStatement = FinancialModelingPrepAPI.getIncomeStatementAnnual()
 
 # Instantiate an alpha vantage API object.
 AlphaVantageAPI = AlphaVantageAPI(ticker, alpha_vantage_api_key)
