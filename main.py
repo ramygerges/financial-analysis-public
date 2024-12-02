@@ -70,6 +70,12 @@ FinancialRatios.set_index('fiscalDateEnding', inplace=True)
 price_to_free_cash_flow_ratios = []
 list_of_dividends_per_share = []
 
+DiscountedCashFlow = FinancialModelingPrepAPI.getAdvancedDCF()
+print(DiscountedCashFlow)
+DiscountedCashFlow = FinancialRatios.sort_values(by='year', ascending=True)
+print(DiscountedCashFlow)
+sys.exit()
+
 # Instantiate an alpha vantage API object.
 AlphaVantageAPI = AlphaVantageAPI(ticker, alpha_vantage_api_key)
 risk_free_rate = AlphaVantageAPI.getLatest10YTreasuryYield()/100

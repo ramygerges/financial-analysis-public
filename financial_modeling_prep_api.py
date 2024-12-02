@@ -40,4 +40,6 @@ class FinancialModelingPrepAPI():
         return pd.DataFrame(response.json()["historical"])
 
     def getAdvancedDCF(self):
-        url = f"https://financialmodelingprep.com/api/v4/advanced_discounted_cash_flow/?symbol{self.ticker}&apikey={self.api_key}"
+        url = f"https://financialmodelingprep.com/api/v4/advanced_discounted_cash_flow?symbol={self.ticker}&apikey={self.api_key}"
+        response = requests.get(url)
+        return pd.DataFrame(response.json())
