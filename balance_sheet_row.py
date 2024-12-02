@@ -30,8 +30,8 @@ class BalanceSheetRow(FinancialStatementRow):
     def get_invested_capital(self) -> float:
         return self.liabilities + self.shareholder_equity
 
-    def get_book_per_share(self) -> float:
-        return self.shareholder_equity/self.common_stock_shares_outstanding
+    def get_book_per_share(self, common_stock_shares_outstanding: int) -> float:
+        return self.shareholder_equity/common_stock_shares_outstanding
 
     def get_debt_to_equity(self) -> float:
         return self.liabilities/self.shareholder_equity
@@ -48,8 +48,8 @@ class BalanceSheetRow(FinancialStatementRow):
     def get_debt_to_equity_formatted(self) -> str:
         return self.format_2d(self.get_debt_to_equity())
 
-    def get_book_per_share_formatted(self) -> str:
-        return self.format_2d(self.get_book_per_share())
+    def get_book_per_share_formatted(self, common_stock_shares_outstanding: int) -> str:
+        return self.format_2d(self.get_book_per_share(common_stock_shares_outstanding))
 
     def get_common_stock_shares_outstanding_formatted(self) -> str:
         return self.format_big_number(self.common_stock_shares_outstanding)
@@ -136,11 +136,11 @@ class BalanceSheetRow(FinancialStatementRow):
     def get_assets_less_intangibles_and_liabilities_formatted(self) -> str:
         return self.format_big_number(self.get_assets_less_intangibles_and_liabilities())
 
-    def get_price_to_book_per_share(self, price) -> float:
-        return price/self.get_book_per_share()
+    def get_price_to_book_per_share(self, price, common_stock_shares_outstanding: int) -> float:
+        return price/self.get_book_per_share(common_stock_shares_outstanding)
 
-    def get_price_to_book_per_share_formatted(self, price) -> str:
-        return self.format_2d(self.get_price_to_book_per_share(price))
+    def get_price_to_book_per_share_formatted(self, price, common_stock_shares_outstanding: int) -> str:
+        return self.format_2d(self.get_price_to_book_per_share(price, common_stock_shares_outstanding))
 
     @staticmethod
     def createFromAlphaVantage(

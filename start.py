@@ -11,8 +11,7 @@ from alpha_vantage.fundamentaldata import FundamentalData
 from dotenv import load_dotenv
 
 # Import the valuation models
-from financial_modeling_prep_api import FinancialModelingPrepAPI
-# from alpha_vantage_api import AlphaVantageAPI
+from alpha_vantage_api import AlphaVantageAPI
 from dividend_discount_model import DividendDiscountModel
 from exit_multiple_discounted_cash_flow import ExitMultipleDiscountedCashFlow
 from graham_valuation import GrahamValuation
@@ -28,16 +27,11 @@ from cash_flow_statement import CashFlowStatement
 # Load the .env variables
 load_dotenv()
 
-
-
 # Get the API key
 alpha_vantage_api_key = os.environ.get("ALPHA_VANTAGE_API_KEY")
 
 # Get the stock ticker to lookup
 ticker = input("Enter ticker: ")
-
-FinancialModelingPrepAPI = FinancialModelingPrepAPI(ticker, alpha_vantage_api_key)
-incomeStatement = FinancialModelingPrepAPI.getIncomeStatementAnnual()
 
 # Instantiate an alpha vantage API object.
 AlphaVantageAPI = AlphaVantageAPI(ticker, alpha_vantage_api_key)
@@ -186,13 +180,13 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
         'Working Capital': BalanceSheetRow.get_working_capital_formatted(),
         'Working Capital Growth %': BalanceSheetRow.get_working_capital_yoy_growth(),
         'Treasury Stock': BalanceSheetRow.get_treasury_stock_formatted(),
-        'Book Per Share': BalanceSheetRow.get_book_per_share_formatted(),
+        'Book Per Share': BalanceSheetRow.get_book_per_share_formatted(BalanceSheetRow.common_stock_shares_outstanding),
         'WB Debt-to-equity (<1)': BalanceSheetRow.get_wb_debt_to_equity_formatted(),
         'Debt-to-equity (<1)': BalanceSheetRow.get_debt_to_equity_formatted(),
         'PFCF': pfcf,
         'PE': IncomeStatementRow.get_price_to_earnings_formatted(price_for_month, BalanceSheetRow.common_stock_shares_outstanding),
         'Price': FinancialStatementRow.format_2d(price_for_month),
-        'Price To BookPerShare (<1 means buy)': BalanceSheetRow.get_price_to_book_per_share_formatted(price_for_month),
+        'Price To BookPerShare (<1 means buy)': BalanceSheetRow.get_price_to_book_per_share_formatted(price_for_month, BalanceSheetRow.common_stock_shares_outstanding),
     }
 
     # Add the new row of consolidated financial statement information to the list.
@@ -352,7 +346,7 @@ newRow = {
 }
 income_balance_sheet = pd.concat([income_balance_sheet, pd.DataFrame([newRow])], ignore_index=True)
 
-path_to_annual_report = os.path.join(f"annual_reports/{ticker}_{period}_new_{until_year}.csv")
+path_to_annual_report = os.path.join(f"annual_reports/{ticker}_{period}_AVP_{until_year}.csv")
 income_balance_sheet.to_csv(path_to_annual_report, index=False)
 
 useDividendDiscountModel = "y" # input("Would you like to apply the DDM? (y/n)")

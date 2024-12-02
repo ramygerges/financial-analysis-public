@@ -17,6 +17,7 @@ class IncomeStatementRow(FinancialStatementRow):
     interest_expense: float
     income_tax_expense: float
     net_income: float
+    diluted_shares_outstanding: int
     revenue_growth: float | None
     gross_profit_growth: float | None
     net_income_growth: float | None
@@ -69,6 +70,9 @@ class IncomeStatementRow(FinancialStatementRow):
 
     def get_net_income_formatted(self) -> str:
         return self.format_big_number(self.net_income)
+
+    def get_diluted_shares_outstanding_formatted(self) -> str:
+        return self.format_big_number(self.diluted_shares_outstanding)
 
     def get_net_income_yoy_growth(self) -> str:
         return self.format_growth_as_percentage(self.net_income_growth)
@@ -128,10 +132,12 @@ class IncomeStatementRow(FinancialStatementRow):
         net_income: str,
         prev_revenue: float | None,
         prev_gross_profit: float | None,
-        prev_net_income: float | None
+        prev_net_income: float | None,
+        diluted_shares_outstanding: str = None,
     ) -> 'IncomeStatementRow':
 
         # Convert all the numeric strings to floats, otherwise set them to 0.
+        diluted_shares_outstanding = float(diluted_shares_outstanding) * exchange_rate if diluted_shares_outstanding is not None else 0
         net_income = float(net_income) * exchange_rate if net_income != "None" else 0.0
         income_tax_expense = float(income_tax_expense) * exchange_rate if income_tax_expense != "None" else 0.0
         income_before_tax = float(income_before_tax) * exchange_rate if income_before_tax != "None" else 0.0
@@ -167,6 +173,7 @@ class IncomeStatementRow(FinancialStatementRow):
             income_before_tax = income_before_tax,
             income_tax_expense = income_tax_expense,
             net_income = net_income,
+            diluted_shares_outstanding = diluted_shares_outstanding,
             revenue_growth = revenue_growth,
             gross_profit_growth = gross_profit_growth,
             net_income_growth = net_income_growth
