@@ -107,14 +107,16 @@ class BalanceSheet(FinancialStatement):
             # Add the fiscal date ending to the list of index
             fiscal_date_ending_indexes.append(current_balance_sheet_row['fiscalDateEnding'])
 
-            AlphaVantage = AlphaVantageAPI(ticker, os.environ.get("ALPHA_VANTAGE_API_KEY"))
-            # Get the currency exchange rate
-            reported_currency = current_balance_sheet_row['reportedCurrency']
+            # Set the default currency exchange rate to 1.
             exchange_rate = 1
-            if reported_currency != "USD":
-                exchange_rate = AlphaVantage.getExchangeRate(current_balance_sheet_row['reportedCurrency'], "USD")
 
-            # shares_outstanding = current_balance_sheet_row['commonStockSharesOutstanding'] if 'commonStockSharesOutstanding' in current_balance_sheet_row else 0 
+            # Get the currency used in the balance sheet.
+            reported_currency = current_balance_sheet_row['reportedCurrency']
+            
+            # If the currency used is different than the wanted currency (USD), get the exchange rate to use.
+            if reported_currency != FinancialStatement.WANTED_CURRENCY:
+                exchange_rate = FinancialStatement.getExchangeRate(reported_currency, FinancialStatement.WANTED_CURRENCY)
+                print(f"Exchange rate: {exchange_rate}")
 
             # Create the balance sheet row record, indexed by the fiscal ending date.
             balance_sheet_row = BalanceSheetRow.createFromAlphaVantage(

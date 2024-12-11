@@ -43,3 +43,11 @@ class FinancialModelingPrepAPI():
         url = f"https://financialmodelingprep.com/api/v4/advanced_discounted_cash_flow?symbol={self.ticker}&apikey={self.api_key}"
         response = requests.get(url)
         return pd.DataFrame(response.json())
+
+    @staticmethod
+    def getExchangeRate(from_currency: str, to_currency: str):
+        api_key = os.environ.get("FINANCIAL_MODELING_PREP_API_KEY")
+        url = f"https://financialmodelingprep.com/api/v3/quote/{from_currency}{to_currency}?apikey={api_key}"
+        response = requests.get(url)
+        return pd.DataFrame(response.json())
+        

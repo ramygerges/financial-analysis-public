@@ -3,6 +3,7 @@ import math
 import pandas as pd
 from pandas import Series
 from dataclasses import dataclass
+from financial_modeling_prep_api import FinancialModelingPrepAPI
 
 @dataclass
 class FinancialStatement():
@@ -10,6 +11,7 @@ class FinancialStatement():
     financial_statement_rows: Series
     from_year: int
     until_year: int
+    WANTED_CURRENCY = "USD"
 
     def get_property_values(self, property_name: str)->list:
 
@@ -105,38 +107,6 @@ class FinancialStatement():
         return risk_free_rate + (beta * market_return_less_risk_free_rate)
 
     @staticmethod
-    def calculate_wacc(
-        interest_expense_non_operating: float,
-        total_debt: float, # liabilities from balance sheet,
-        income_tax_expense: float,
-        income_before_tax: float,
-        beta: float, # 5y beta of said stock.
-        expected_market_return: float, # 0.08 or 0.09.
-        risk_free_rate: float, # treasury bond rates - yield for 10 years from yahoo finance.
-        market_cap: float
-    ) -> float:
-
-        # Get the cost of debt and cost of equity.
-        cost_of_debt_after_taxes = FinancialStatement.get_cost_of_debt_after_taxes(
-            interest_expense_non_operating,
-            total_debt,
-            income_tax_expense,
-            income_before_tax
-        )
-
-        # print(f"Cost of debt after taxes: {cost_of_debt_after_taxes}")
-
-        # Calculate the weight of equity and debt.
-        total_debt_and_equity = total_debt + market_cap
-        debt_weight = total_debt / total_debt_and_equity
-        market_cap_weight = market_cap / total_debt_and_equity
-
-        # print(f"Weight of debt: {debt_weight}")
-        # print(f"Weight of equity: {market_cap_weight}")
-
-        cost_of_equity = FinancialStatement.get_cost_of_equity(beta, expected_market_return, risk_free_rate)
-
-        # print(f"Cost of equity: {cost_of_equity}")
-
-        # Return the weighted average cost of capital.
-        return (cost_of_debt_after_taxes * debt_weight) + (cost_of_equity * market_cap_weight)
+    def getExchangeRate(from_currency: str, to_currency: str):
+        exchange_rates = FinancialModelingPrepAPI.getExchangeRate(from_currency, to_currency)
+        return exchange_rates['priceAvg200'][0]

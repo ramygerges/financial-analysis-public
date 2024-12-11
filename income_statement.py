@@ -3,6 +3,7 @@ from income_statement_row import IncomeStatementRow
 import pandas as pd
 from financial_statement import FinancialStatement
 from alpha_vantage_api import AlphaVantageAPI
+from financial_modeling_prep_api import FinancialModelingPrepAPI
 import os
 
 @dataclass
@@ -97,12 +98,16 @@ class IncomeStatement(FinancialStatement):
             # Add the fiscal date ending to the list of index
             fiscal_date_ending_indexes.append(current_income_statement_row['fiscalDateEnding'])
 
-            AlphaVantage = AlphaVantageAPI(ticker, os.environ.get("ALPHA_VANTAGE_API_KEY"))
-            # Get the currency exchange rate
-            reported_currency = current_income_statement_row['reportedCurrency']
+            # Set the default currency exchange rate to 1.
             exchange_rate = 1
-            if reported_currency != "USD":
-                exchange_rate = AlphaVantage.getExchangeRate(current_income_statement_row['reportedCurrency'], "USD")
+
+            # Get the currency used in the balance sheet.
+            reported_currency = current_income_statement_row['reportedCurrency']
+            
+            # If the currency used is different than the wanted currency (USD), get the exchange rate to use.
+            if reported_currency != FinancialStatement.WANTED_CURRENCY:
+                exchange_rate = FinancialStatement.getExchangeRate(reported_currency, FinancialStatement.WANTED_CURRENCY)
+                print(f"Exchange rate: {exchange_rate}")
 
             # Create the income statement row record, indexed by the fiscal ending date.
             income_statement_row = IncomeStatementRow.createFromAlphaVantage(

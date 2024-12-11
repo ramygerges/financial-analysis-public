@@ -3,33 +3,27 @@ from datetime import datetime, timedelta
 import os
 import pandas as pd
 import sys
-import time
-import requests
 
 # Installed packages
 from dotenv import load_dotenv
 
 # Import the valuation models
-from financial_modeling_prep_api import FinancialModelingPrepAPI
-from alpha_vantage_api import AlphaVantageAPI
 from dividend_discount_model import DividendDiscountModel
 from exit_multiple_discounted_cash_flow import ExitMultipleDiscountedCashFlow
-from graham_valuation import GrahamValuation
-from perpetuity_discounted_cash_flow import PerpetuityDiscountedCashFlow
+from financial_modeling_prep_api import FinancialModelingPrepAPI
 from financial_statement_row import FinancialStatementRow
 from financial_statement import FinancialStatement
+from graham_valuation import GrahamValuation
 from stock_prices import StockPrices
+from perpetuity_discounted_cash_flow import PerpetuityDiscountedCashFlow
 
 # Import the financial statement packages
-from income_statement import IncomeStatement
 from balance_sheet import BalanceSheet
 from cash_flow_statement import CashFlowStatement
+from income_statement import IncomeStatement
 
 # Load the .env variables
 load_dotenv()
-
-# Get the API key
-alpha_vantage_api_key = os.environ.get("ALPHA_VANTAGE_API_KEY")
 
 # Get the stock ticker to lookup
 ticker = input("Enter ticker: ")
@@ -42,9 +36,9 @@ period = 'quarter' if period == 'q' else 'annual'
 FinancialModelingPrepAPI = FinancialModelingPrepAPI(ticker, os.environ.get("FINANCIAL_MODELING_PREP_API_KEY"))
 
 # Get the financial statements from the API.
-income_statement_periodic = FinancialModelingPrepAPI.getIncomeStatement(period)
 balance_sheet_periodic = FinancialModelingPrepAPI.getBalanceSheet(period)
 cash_flow_periodic = FinancialModelingPrepAPI.getCashFlowStatement(period)
+income_statement_periodic = FinancialModelingPrepAPI.getIncomeStatement(period)
 
 from_year = 2015
 until_year = 2024
@@ -71,29 +65,28 @@ price_to_free_cash_flow_ratios = []
 list_of_dividends_per_share = []
 
 DiscountedCashFlow = FinancialModelingPrepAPI.getAdvancedDCF()
-print(DiscountedCashFlow)
-DiscountedCashFlow = FinancialRatios.sort_values(by='year', ascending=True)
-print(DiscountedCashFlow)
-sys.exit()
-
-# Instantiate an alpha vantage API object.
-AlphaVantageAPI = AlphaVantageAPI(ticker, alpha_vantage_api_key)
-risk_free_rate = AlphaVantageAPI.getLatest10YTreasuryYield()/100
+DiscountedCashFlow = DiscountedCashFlow.sort_values(by='year', ascending=True)
+DiscountedCashFlow['year'] = DiscountedCashFlow['year'].astype(int)
+DiscountedCashFlow.set_index('year', inplace=True)
 
 # Initiate the complete financial statement
 income_balance_sheet = pd.DataFrame()
+
+wacc = 0
 
 # Iterate over the years of financial statement data.
 for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeStatement.financial_statement_rows, BalanceSheet.financial_statement_rows, CashFlowStatement.financial_statement_rows):
 
     # Get the price for the month of the fiscal end of year date.
     current_fiscal_date = IncomeStatementRow.fiscal_date_ending
+    current_fiscal_date_year = IncomeStatementRow.fiscal_date_ending.year
 
+    if current_fiscal_date_year in DiscountedCashFlow.index:
+        # Get the WACC for the current fiscal date's year.
+        wacc = DiscountedCashFlow.loc[current_fiscal_date_year]['wacc']
+
+    # Get the current price as the price on the date closest to the current fiscal date.
     current_price = StockPrices.getClosePriceOnDate(current_fiscal_date)
-    try:
-        price_for_month = AlphaVantageAPI.getPriceForMonth(current_fiscal_date)
-    except TypeError as e:
-        continue
 
     # Add the current year's price to free cash flow ratio to the list.
     free_cash_flow_per_share = CashFlowStatementRow.free_cash_flow/IncomeStatementRow.diluted_shares_outstanding
@@ -111,19 +104,6 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
         list_of_dividends_per_share.append(dividend_per_share)
 
     market_cap = (IncomeStatementRow.diluted_shares_outstanding * current_price)
-
-    # Calculate the weighted average cost of capital
-    # wacc = FinancialStatement.calculate_wacc(
-    #     interest_expense_non_operating = IncomeStatementRow.interest_expense,
-    #     total_debt = BalanceSheetRow.liabilities,
-    #     income_tax_expense = IncomeStatementRow.income_tax_expense,
-    #     income_before_tax = IncomeStatementRow.income_before_tax,
-    #     beta = float(companyOverview['Beta'][None]),
-    #     expected_market_return = 0.09,
-    #     risk_free_rate = risk_free_rate,
-    #     market_cap = market_cap
-    # ) if BalanceSheetRow.liabilities > 0 else 0
-    wacc = 0
 
     newRow = {
         'Fiscal Date': current_fiscal_date,
@@ -156,7 +136,7 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
         'ROA (should grow)': FinancialStatementRow.format_2d(FinancialRatios.loc[current_fiscal_date]['returnOnAssets']),
         'ROE (should grow) >= 0.08': FinancialStatementRow.format_2d(FinancialRatios.loc[current_fiscal_date]['returnOnEquity']),
         'ROCE (should grow)': FinancialStatementRow.format_2d(FinancialRatios.loc[current_fiscal_date]['returnOnCapitalEmployed']),
-        'ROIC (should grow) >= 0.1': IncomeStatementRow.get_return_on_capital_formatted(BalanceSheetRow.get_invested_capital()),
+        'ROIC (should grow) >= 0.08': IncomeStatementRow.get_return_on_capital_formatted(BalanceSheetRow.get_invested_capital()),
         'WACC': FinancialStatementRow.format_2d(wacc),
         'Shares Outstanding': IncomeStatementRow.get_diluted_shares_outstanding_formatted(),
         'Free Cash Flow Margin': CashFlowStatementRow.get_free_cash_flow_margin_formatted(IncomeStatementRow.revenue),
@@ -203,6 +183,14 @@ try:
     print(f"Revenue Growth Rate:\n {revenue_growth_rate:.2f}")
     revenue_5y_growth_rate = IncomeStatement.get_property_5y_growth_rate("revenue")
     print(f"Revenue 5Y Growth Rate:\n {revenue_5y_growth_rate:.2f}")
+    net_income_5y_growth_rate = IncomeStatement.get_property_5y_growth_rate("net_income")
+    net_income_growth_rate = IncomeStatement.get_property_growth_rate("net_income")
+    operating_cash_flow_growth_rate = CashFlowStatement.get_property_growth_rate("operating_cash_flow")
+    operating_cash_flow_5y_growth_rate = CashFlowStatement.get_property_5y_growth_rate("operating_cash_flow")
+    capital_expenditures_growth_rate = CashFlowStatement.get_property_growth_rate("capital_expenditures")
+    capital_expenditures_5y_growth_rate = CashFlowStatement.get_property_5y_growth_rate("capital_expenditures")
+    operating_expenses_growth_rate = IncomeStatement.get_property_growth_rate("operating_expenses")
+    operating_expenses_5y_growth_rate = IncomeStatement.get_property_5y_growth_rate("operating_expenses")
 except ValueError as e:
     print(str(e))
 
@@ -215,7 +203,7 @@ use_average_growth_rate = input(user_message)
 
 # If the user entered a positive integer, use that, otherwise, prompt the user for an integer
 if use_average_growth_rate.lower() != "y":
-    fcf_growth_rate = float(use_average_growth_rate)
+    dcf_fcf_growth_rate = float(use_average_growth_rate)
 
 latest_free_cash_flow = CashFlowStatement.financial_statement_rows.iloc[-1].free_cash_flow
 latest_shares_outstanding = IncomeStatement.financial_statement_rows.iloc[-1].diluted_shares_outstanding
@@ -232,7 +220,7 @@ discount_rate = 0.1
 # Create the perpetuity discounted cash flow class
 perpetuity_discounted_cash_flow = PerpetuityDiscountedCashFlow(
     ticker, 
-    fcf_growth_rate, 
+    dcf_fcf_growth_rate, 
     latest_free_cash_flow,
     years,
     latest_shares_outstanding,
@@ -269,7 +257,7 @@ print(f"Average Price to Free Cash Flow: {average_pfcf_ratio}")
 
 exit_multiple_discounted_cash_flow = ExitMultipleDiscountedCashFlow(
     ticker, 
-    fcf_growth_rate, 
+    dcf_fcf_growth_rate, 
     latest_free_cash_flow,
     years,
     latest_shares_outstanding,
@@ -317,27 +305,38 @@ print(f"Revised Graham Value per share {safety_margin*100}% margin")
 print(FinancialStatementRow.format_2d(graham_valuation.revised_value_per_share_after_margin(safety_margin)))
 
 # Extract the current price
-# current_price = AlphaVantageAPI.getPriceForMonth(datetime.now())
-current_price = price_for_month
-market_cap = latest_shares_outstanding*current_price
 market_cap_formatted = FinancialStatementRow.format_big_number(market_cap)
 print(f"The current price of {ticker} is: ${current_price}")
 
+near_today_date = pd.Timestamp((datetime.today()-timedelta(days=5)).date())
+current_price = StockPrices.getClosePriceOnDate(near_today_date)
+
 columns = income_balance_sheet.columns.tolist()
-newRow = {
-    f"{columns[0]}": f"Current Price: ${current_price}",
-    f"{columns[1]}": f"FCF Growth Rate: {fcf_growth_rate:.2f}%",
-    f"{columns[2]}": f"FCF 5Y Growth Rate: {fcf_5y_growth_rate:.2f}%",
-    f"{columns[3]}": f"Revenue Growth Rate: {revenue_growth_rate:.2f}%",
-    f"{columns[4]}": f"Revenue 5Y Growth Rate: {revenue_5y_growth_rate:.2f}%",
-    f"{columns[5]}": f"PDCF {safety_margin*100}%: {safety_discounted_cash_flow_value_per_share:.2f}",
-    f"{columns[6]}": f"PDCF 2.0 {safety_margin*100}%: {safety_discounted_cash_flow_less_liabilities_value_per_share:.2f}",
-    f"{columns[7]}": f"NM {safety_margin*100}%: {safety_exit_mutliple_discounted_cash_flow_value_per_share:.2f}",
-    f"{columns[8]}": f"GV {safety_margin*100}%: {graham_valuation.value_per_share_after_margin(safety_margin):.2f}",
-    f"{columns[9]}": f"RGV {safety_margin*100}%: {graham_valuation.revised_value_per_share_after_margin(safety_margin):.2f}",
-    f"{columns[10]}": f"Market Cap: {market_cap_formatted}"
-}
-income_balance_sheet = pd.concat([income_balance_sheet, pd.DataFrame([newRow])], ignore_index=True)
+overview_metrics = [
+    f"Current Price: ${current_price}",
+    f"Revenue Growth Rate: {revenue_growth_rate:.2f}%",
+    f"Revenue 5Y Growth Rate: {revenue_5y_growth_rate:.2f}%",
+    f"Net Income Growth Rate: {net_income_growth_rate:.2f}%",
+    f"Net Income 5Y Growth Rate: {net_income_5y_growth_rate:.2f}%",
+    f"Operating CF Growth Rate: {operating_cash_flow_growth_rate:.2f}%",
+    f"Operating CF 5Y Growth Rate: {operating_cash_flow_5y_growth_rate:.2f}%",
+    f"FCF Growth Rate: {fcf_growth_rate:.2f}%",
+    f"FCF 5Y Growth Rate: {fcf_5y_growth_rate:.2f}%",
+    f"CapEx Growth Rate: {capital_expenditures_growth_rate:.2f}%",
+    f"CapEx 5Y Growth Rate: {capital_expenditures_5y_growth_rate:.2f}%",
+    f"Operating Exp. Growth Rate: {operating_expenses_growth_rate:.2f}%",
+    f"Operating Exp. 5Y Growth Rate: {operating_expenses_5y_growth_rate:.2f}%",
+    f"PDCF {safety_margin*100}%: {safety_discounted_cash_flow_value_per_share:.2f}",
+    f"PDCF 2.0 {safety_margin*100}%: {safety_discounted_cash_flow_less_liabilities_value_per_share:.2f}",
+    f"NM {safety_margin*100}%: {safety_exit_mutliple_discounted_cash_flow_value_per_share:.2f}",
+    f"GV {safety_margin*100}%: {graham_valuation.value_per_share_after_margin(safety_margin):.2f}",
+    f"RGV {safety_margin*100}%: {graham_valuation.revised_value_per_share_after_margin(safety_margin):.2f}",
+    f"Market Cap: {market_cap_formatted}"
+]
+overview_metric_row = {}
+for i, metric in enumerate(overview_metrics):
+    overview_metric_row[f"{columns[i]}"] = metric
+income_balance_sheet = pd.concat([income_balance_sheet, pd.DataFrame([overview_metric_row])], ignore_index=True)
 
 path_to_annual_report = os.path.join(f"annual_reports/{ticker}_{period}_FMP_{until_year}.csv")
 income_balance_sheet.to_csv(path_to_annual_report, index=False)
@@ -348,20 +347,6 @@ if useDividendDiscountModel.lower() == "y":
 
     average_dividend_growth_rate = FinancialStatement.get_average_growth_rate_from_values(list_of_dividends_per_share[-5:])
     print(f"Dividend Average Growth: {average_dividend_growth_rate}")
-
-    # Calculate the weighted average cost of capital
-    # wacc = FinancialStatement.calculate_wacc(
-    #     interest_expense_non_operating = IncomeStatement.financial_statement_rows.iloc[-1].interest_expense,
-    #     total_debt = BalanceSheet.financial_statement_rows.iloc[-1].liabilities,
-    #     income_tax_expense = IncomeStatement.financial_statement_rows.iloc[-1].income_tax_expense,
-    #     income_before_tax = IncomeStatement.financial_statement_rows.iloc[-1].income_before_tax,
-    #     beta = float(companyOverview['Beta'][None]),
-    #     expected_market_return = 0.09,
-    #     risk_free_rate = risk_free_rate,
-    #     market_cap = market_cap
-    # )
-    wacc = 0
-
     dividend_discount_model = DividendDiscountModel(
         ticker,
         average_dividend_growth_rate/100,
