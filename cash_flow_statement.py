@@ -115,8 +115,8 @@ class CashFlowStatement(FinancialStatement):
                 fiscal_date_ending = current_cash_flow_statement_row['fiscalDateEnding'],
                 exchange_rate = exchange_rate,
                 operating_cash_flow = current_cash_flow_statement_row['operatingCashFlow'],
-                capital_expenditures = current_cash_flow_statement_row['capitalExpenditure']*-1,
-                dividend_payout_common_stock = current_cash_flow_statement_row['dividendsPaid'],
+                capital_expenditures = abs(current_cash_flow_statement_row['capitalExpenditure']),
+                dividend_payout_common_stock = abs(current_cash_flow_statement_row['dividendsPaid']),
                 prev_operating_cash_flow = prev_operating_cash_flow,
                 prev_capital_expenditures = prev_capital_expenditures,
                 prev_free_cash_flow = prev_free_cash_flow
