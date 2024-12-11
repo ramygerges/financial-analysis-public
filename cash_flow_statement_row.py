@@ -46,7 +46,7 @@ class CashFlowStatementRow(FinancialStatementRow):
         return self.dividend_payout_common_stock/shares_outstanding
         
     @staticmethod
-    def createFromAlphaVantage(
+    def createFromResponseData(
         fiscal_date_ending: datetime,
         exchange_rate: float,
         operating_cash_flow: str,

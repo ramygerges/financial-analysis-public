@@ -115,7 +115,7 @@ class IncomeStatementRow(FinancialStatementRow):
         return self.format_2d(self.get_price_to_earnings(price, shares_outstanding))
 
     @staticmethod
-    def createFromAlphaVantage(
+    def createFromResponseData(
         fiscal_date_ending: datetime,
         exchange_rate: float,
         revenue: str,
