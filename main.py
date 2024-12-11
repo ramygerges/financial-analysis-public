@@ -252,7 +252,6 @@ print(FinancialStatementRow.format_2d(safety_discounted_cash_flow_less_liabiliti
 
 # Get the average price to free cash 
 average_pfcf_ratio = sum(price_to_free_cash_flow_ratios) / len(price_to_free_cash_flow_ratios)
-
 print(f"Average Price to Free Cash Flow: {average_pfcf_ratio}")
 
 exit_multiple_discounted_cash_flow = ExitMultipleDiscountedCashFlow(
@@ -346,7 +345,7 @@ useDividendDiscountModel = "y" # input("Would you like to apply the DDM? (y/n)")
 if useDividendDiscountModel.lower() == "y":
 
     average_dividend_growth_rate = FinancialStatement.get_average_growth_rate_from_values(list_of_dividends_per_share[-5:])
-    use_divident_growth_rate = input(f"Enter 'y' to use the growth rate of {average_dividend_growth_rate:.2f}, otherwise enter a custom one.")
+    use_divident_growth_rate = input(f"Enter 'y' to use the dividend growth rate of {average_dividend_growth_rate:.2f} (WACC {wacc}), otherwise enter a custom one.")
 
     # If the user entered a positive integer, use that, otherwise, prompt the user for an integer
     if use_divident_growth_rate.lower() != "y":
