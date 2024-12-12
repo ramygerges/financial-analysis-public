@@ -11,7 +11,7 @@ class StockPrices():
 
     def getPricesDataOnDate(self, on_date: datetime)->pd.Series: 
         """
-        Returns the price data (object) of the stock price's ticker, on the date closest to the provided one.
+        Returns the price data (object) of the stock price's ticker on the provided date, or the one closest date after that.
 
         Args:
             on_date (datetime): The date we are trying to find the stock price on, or the closest date after it.
@@ -37,7 +37,16 @@ class StockPrices():
         # Return the price data.
         return price_data
 
-    def getClosePriceOnDate(self, on_date: datetime):
+    def getClosePriceOnDate(self, on_date: datetime)->float:
+        """
+        Returns the stock's closing price on the provided date, or the one closest date after that.
+
+        Args:
+            on_date (datetime): The date we are trying to find the stock price on, or the closest date after that.
+
+        Returns:
+            float: The close price of the stock.
+        """
 
         prices_data = self.getPricesDataOnDate(on_date)
         return prices_data['close']
