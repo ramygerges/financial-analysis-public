@@ -52,7 +52,6 @@ CashFlowStatement = CashFlowStatement.createFromFMP(ticker, cash_flow_periodic.s
 # Get the first date for stock prices that is needed.
 first_date = IncomeStatement.financial_statement_rows.iloc[0].fiscal_date_ending
 StockPrices = StockPrices.createFromTickerAndDate(ticker, first_date, FinancialModelingPrepAPI)
-# price = StockPrices.getClosePriceOnDate(first_date)
 
 # Get the financial ratios, and sort them ascendingly by the date column.
 FinancialRatios = FinancialModelingPrepAPI.getFinancialRatios(period)
@@ -158,7 +157,7 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
         'WB Debt-to-equity (<1)': FinancialStatementRow.format_2d(FinancialRatios.loc[current_fiscal_date]['debtEquityRatio']),
         'PFCF': FinancialStatementRow.format_2d(price_to_free_cash_flow_ratio),
         'PE': FinancialStatementRow.format_2d(FinancialRatios.loc[current_fiscal_date]['priceEarningsRatio']),
-        'Price': StockPrices.getClosePriceOnDate(current_fiscal_date),
+        'Price': current_price,
         'Price To BookPerShare (<1 means buy)': FinancialStatementRow.format_2d(FinancialRatios.loc[current_fiscal_date]['priceToBookRatio'])
     }
 

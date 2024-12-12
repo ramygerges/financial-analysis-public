@@ -7,12 +7,18 @@ from financial_modeling_prep_api import FinancialModelingPrepAPI
 @dataclass
 class StockPrices():
     ticker: str
-    # start_date: datetime
     historical_stock_prices: pd.DataFrame
 
+    def getPricesDataOnDate(self, on_date: datetime)->pd.Series: 
+        """
+        Returns the price data (object) of the stock price's ticker, on the date closest to the provided one.
 
-    def getPricesDataOnDate(self, on_date: datetime):
+        Args:
+            on_date (datetime): The date we are trying to find the stock price on, or the closest date after it.
 
+        Returns:
+            pd.Series: A pandas series containing the price data for the given date.
+        """
         # Initialize the variable for the price data to be returned.
         price_data = None
 
@@ -28,8 +34,8 @@ class StockPrices():
         else:
             raise TypeError(f"A price was not found for date {on_date}.")
 
+        # Return the price data.
         return price_data
-
 
     def getClosePriceOnDate(self, on_date: datetime):
 
@@ -39,12 +45,24 @@ class StockPrices():
 
     @staticmethod
     def createFromTickerAndDate(ticker: str, from_date: datetime, FMP: FinancialModelingPrepAPI)->'StockPrices':
+        """
+        Returns an instance of this StockPrices class using the provided ticker, from date, and Financail Modeling Prep API instance.
+
+        Args:
+            ticker (str): The stock ticker we are trying to get the historical prices for.
+            from_date (datetime): The date starting point from which we will retrieve all future (historical) price data.
+
+        Returns:
+            StockPrices: This class with the ticker and historical prices in a dataframe.
+        """
 
         # Use the first day of the provided date's month.
         first_date_of_month = datetime(from_date.year, from_date.month, 1)
 
-        # Get the historical prices, and order them by their date values.
+        # Get the historical prices starting from the first day of the month in the provided date.
         historical_prices = FMP.getHistoricalStockPrices(first_date_of_month)
+
+        # Order the prices by their date values in ascending porder.
         historical_prices = historical_prices.sort_values(by='date', ascending=True)
         historical_prices['fiscalDateEnding'] = pd.to_datetime(historical_prices['date'])
 
