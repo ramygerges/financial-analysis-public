@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta
 import os
 import pandas as pd
-import sys
+import matplotlib.pyplot as plt
 
 # Installed packages
 from dotenv import load_dotenv
@@ -69,7 +69,8 @@ DiscountedCashFlow['year'] = DiscountedCashFlow['year'].astype(int)
 DiscountedCashFlow.set_index('year', inplace=True)
 
 # Initiate the complete financial statement
-income_balance_sheet = pd.DataFrame()
+consolidated_financial_statements = pd.DataFrame()
+consolidated_financial_statements_graphs = pd.DataFrame()
 
 wacc = 0
 
@@ -105,7 +106,7 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
     market_cap = (IncomeStatementRow.diluted_shares_outstanding * current_price)
 
     newRow = {
-        'Fiscal Date': current_fiscal_date,
+        'Fiscal Date': current_fiscal_date.date(),
         'Revenue': IncomeStatementRow.get_revenue_formatted(),
         'Revenue Growth %': IncomeStatementRow.get_revenue_yoy_growth(),
         'Cost of Rev': IncomeStatementRow.get_cost_of_revenue_formatted(),
@@ -161,8 +162,29 @@ for IncomeStatementRow, BalanceSheetRow, CashFlowStatementRow in zip(IncomeState
         'Price To BookPerShare (<1 means buy)': FinancialStatementRow.format_2d(FinancialRatios.loc[current_fiscal_date]['priceToBookRatio'])
     }
 
+    newRowGraph = {
+        'Fiscal Date': current_fiscal_date.date(),
+        'Revenue': IncomeStatementRow.revenue,
+        'Operating Income': IncomeStatementRow.operating_income,
+        'Net Income': IncomeStatementRow.net_income,
+        # 'Net Profit Margin': FinancialRatios.loc[current_fiscal_date]['netProfitMargin'],
+        'Earnings Per Share': IncomeStatementRow.get_earnings_per_share(IncomeStatementRow.diluted_shares_outstanding),
+        # 'Dividend Payout Ratio': abs(FinancialRatios.loc[current_fiscal_date]['dividendPayoutRatio']),
+        # 'Capital Expenditures': CashFlowStatementRow.capital_expenditures,
+        # 'Operating Cash Flow': CashFlowStatementRow.operating_cash_flow,
+        'Free Cash Flow': CashFlowStatementRow.free_cash_flow
+        # 'Free Cash Flow Yield': free_cash_flow_yield,
+        # 'ROA': FinancialRatios.loc[current_fiscal_date]['returnOnAssets'],
+        # 'ROE >= 0.08': FinancialRatios.loc[current_fiscal_date]['returnOnEquity'],
+        # 'ROCE': FinancialRatios.loc[current_fiscal_date]['returnOnCapitalEmployed'],
+        # 'ROIC >= 0.08': IncomeStatementRow.get_return_on_capital(BalanceSheetRow.get_invested_capital()),
+        # 'Shares Outstanding': IncomeStatementRow.diluted_shares_outstanding,
+        # 'Free Cash Flow Margin': CashFlowStatementRow.get_free_cash_flow_margin(IncomeStatementRow.revenue),
+        # 'Price': current_price
+    }
     # Add the new row of consolidated financial statement information to the list.
-    income_balance_sheet = pd.concat([income_balance_sheet, pd.DataFrame([newRow])], ignore_index=True)
+    consolidated_financial_statements = pd.concat([consolidated_financial_statements, pd.DataFrame([newRow])], ignore_index=True)
+    consolidated_financial_statements_graphs = pd.concat([consolidated_financial_statements_graphs, pd.DataFrame([newRowGraph])], ignore_index=True)
 
 
 fcf_growth_rate = revenue_growth_rate = fcf_5y_growth_rate = revenue_5y_growth_rate = 1
@@ -309,7 +331,52 @@ print(f"The current price of {ticker} is: ${current_price}")
 near_today_date = pd.Timestamp((datetime.today()-timedelta(days=5)).date())
 current_price = StockPrices.getClosePriceOnDate(near_today_date)
 
-columns = income_balance_sheet.columns.tolist()
+# Create subplots
+column_count = len(consolidated_financial_statements_graphs.columns)
+row_count = len(consolidated_financial_statements_graphs['Revenue'])
+fig, axes = plt.subplots(column_count-1, 1, figsize=(8, (column_count-1) * 3))
+# fig, axes = plt.subplots(len(df.columns) - 1, 1, figsize=(8, len(df.columns) * 2))
+x_column = 'Fiscal Date'
+print(axes)
+for i, column in enumerate(consolidated_financial_statements_graphs.columns):
+    if column != 'Fiscal Date':
+        # consolidated_financial_statements_graphs[column].plot(ax=consolidated_financial_statements_graphs.loc['Fiscal Date'][i], title=column)
+        consolidated_financial_statements_graphs.plot(x=x_column, y=column, ax=axes[i-1])
+        axes[i-1].set_xlabel(x_column)
+        axes[i-1].set_ylabel(column)
+
+# Adjust layout
+plt.tight_layout()
+plt.show()
+
+# consolidated_financial_statements_graphs.plot(x='Fiscal Date', y='Revenue', kind='bar')
+# plt.show()
+
+# consolidated_financial_statements_graphs.plot(x='Fiscal Date', y='Net Income', kind='bar')
+# plt.show()
+
+# consolidated_financial_statements_graphs.plot(x='Fiscal Date', y='Earnings Per Share', kind='bar')
+# plt.show()
+
+# consolidated_financial_statements_graphs.plot(x='Fiscal Date', y='Free Cash Flow', kind='bar')
+# plt.show()
+
+# consolidated_financial_statements_graphs.plot(x='Fiscal Date', y='Free Cash Flow Yield', kind='bar')
+# plt.show()
+
+# consolidated_financial_statements_graphs.plot(x='Fiscal Date', y='ROA', kind='bar')
+# plt.show()
+
+# consolidated_financial_statements_graphs.plot(x='Fiscal Date', y='ROE >= 0.08', kind='bar')
+# plt.show()
+
+# consolidated_financial_statements_graphs.plot(x='Fiscal Date', y='ROCE', kind='bar')
+# plt.show()
+
+# consolidated_financial_statements_graphs.plot(x='Fiscal Date', y='ROIC >= 0.08', kind='bar')
+# plt.show()
+columns = consolidated_financial_statements.columns.tolist()
+
 overview_metrics = [
     f"Current Price: ${current_price}",
     f"Revenue Growth Rate: {revenue_growth_rate:.2f}%",
@@ -334,31 +401,36 @@ overview_metrics = [
 overview_metric_row = {}
 for i, metric in enumerate(overview_metrics):
     overview_metric_row[f"{columns[i]}"] = metric
-income_balance_sheet = pd.concat([income_balance_sheet, pd.DataFrame([overview_metric_row])], ignore_index=True)
+consolidated_financial_statements = pd.concat([consolidated_financial_statements, pd.DataFrame([overview_metric_row])], ignore_index=True)
 
 path_to_annual_report = os.path.join(f"annual_reports/{ticker}_{period}_FMP_{until_year}.csv")
-income_balance_sheet.to_csv(path_to_annual_report, index=False)
+consolidated_financial_statements.to_csv(path_to_annual_report, index=False)
 
 useDividendDiscountModel = "y" # input("Would you like to apply the DDM? (y/n)")
 
 if useDividendDiscountModel.lower() == "y":
 
-    average_dividend_growth_rate = FinancialStatement.get_average_growth_rate_from_values(list_of_dividends_per_share[-5:])
-    use_divident_growth_rate = input(f"Enter 'y' to use the dividend growth rate of {average_dividend_growth_rate:.2f} (WACC {wacc}), otherwise enter a custom one.")
+    if len(list_of_dividends_per_share) > 0:
 
-    # If the user entered a positive integer, use that, otherwise, prompt the user for an integer
-    if use_divident_growth_rate.lower() != "y":
-        average_dividend_growth_rate = float(use_divident_growth_rate)
+        average_dividend_growth_rate = FinancialStatement.get_average_growth_rate_from_values(list_of_dividends_per_share[-5:])
+        use_divident_growth_rate = input(f"Enter 'y' to use the dividend growth rate of {average_dividend_growth_rate:.2f} (WACC {wacc}), otherwise enter a custom one.")
 
-    dividend_discount_model = DividendDiscountModel(
-        ticker,
-        average_dividend_growth_rate,
-        wacc,
-        list_of_dividends_per_share[-1]
-    )
+        # If the user entered a positive integer, use that, otherwise, prompt the user for an integer
+        if use_divident_growth_rate.lower() != "y":
+            average_dividend_growth_rate = float(use_divident_growth_rate)
 
-    print("The dividend discount model value is")
-    print(FinancialStatementRow.format_2d(dividend_discount_model.value()))
+        dividend_discount_model = DividendDiscountModel(
+            ticker,
+            average_dividend_growth_rate,
+            wacc,
+            list_of_dividends_per_share[-1]
+        )
+
+        print("The dividend discount model value is")
+        print(FinancialStatementRow.format_2d(dividend_discount_model.value()))
+
+    else:
+        print("Dividend Discount Model unavailable because there were no dividends.")
 
 # Todo: Create your own stock screener
 

@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import pandas as pd
 from pandas import Series
 from financial_statement import FinancialStatement
+from exchange_rates import ExchangeRates
 import os
 
 @dataclass
@@ -27,6 +28,9 @@ class CashFlowStatement(FinancialStatement):
         # Initialize the list of "previous" values for the columns, used to calculate the growth percentage.
         prev_operating_cash_flow = prev_capital_expenditures = prev_free_cash_flow = None
 
+        # Initialize the exchange rates class for this financial statement.
+        FinancialStatementExchangeRates = ExchangeRates()
+
         # Loop through each dataframe row
         for i, current_cash_flow_statement_row in cash_flow_statement.iterrows():
 
@@ -42,12 +46,12 @@ class CashFlowStatement(FinancialStatement):
             # Set the default currency exchange rate to 1.
             exchange_rate = 1
 
-            # Get the currency used in the balance sheet.
+            # Get the currency used in the cash flow statement.
             reported_currency = current_cash_flow_statement_row['reportedCurrency']
             
             # If the currency used is different than the wanted currency (USD), get the exchange rate to use.
             if reported_currency != FinancialStatement.WANTED_CURRENCY:
-                exchange_rate = FinancialStatement.getExchangeRate(reported_currency, FinancialStatement.WANTED_CURRENCY)
+                exchange_rate = FinancialStatementExchangeRates.getExchangeRate(reported_currency, FinancialStatement.WANTED_CURRENCY)
                 print(f"Exchange rate: {exchange_rate}")
 
             # Create the cash flow statement row record, indexed by the fiscal ending date.

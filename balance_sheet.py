@@ -2,7 +2,7 @@ from dataclasses import dataclass
 import pandas as pd
 from balance_sheet_row import BalanceSheetRow
 from financial_statement import FinancialStatement
-import os
+from exchange_rates import ExchangeRates
 
 @dataclass
 class BalanceSheet(FinancialStatement):
@@ -22,6 +22,9 @@ class BalanceSheet(FinancialStatement):
         # Initialize the list of "previous" values for the columns, used to calculate the growth percentage.
         prev_common_stock_shares_outstanding = prev_assets = prev_liabilities = prev_current_assets = None
         prev_current_liabilities = prev_long_term_debt = prev_cash_and_cash_equivalents_at_carrying_value = None
+
+        # Initialize the exchange rates class for this financial statement.
+        FinancialStatementExchangeRates = ExchangeRates()
 
         # Loop through each dataframe row
         for i, current_balance_sheet_row in balance_sheet.iterrows():
@@ -43,7 +46,7 @@ class BalanceSheet(FinancialStatement):
             
             # If the currency used is different than the wanted currency (USD), get the exchange rate to use.
             if reported_currency != FinancialStatement.WANTED_CURRENCY:
-                exchange_rate = FinancialStatement.getExchangeRate(reported_currency, FinancialStatement.WANTED_CURRENCY)
+                exchange_rate = FinancialStatementExchangeRates.getExchangeRate(reported_currency, FinancialStatement.WANTED_CURRENCY)
                 print(f"Exchange rate: {exchange_rate}")
 
             # Create the balance sheet row record, indexed by the fiscal ending date.

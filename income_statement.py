@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from income_statement_row import IncomeStatementRow
 import pandas as pd
 from financial_statement import FinancialStatement
+from exchange_rates import ExchangeRates
 import os
 
 @dataclass
@@ -22,6 +23,9 @@ class IncomeStatement(FinancialStatement):
         # Initialize the list of "previous" values for the columns, used to calculate the growth percentage.
         prev_revenue = prev_net_income = prev_gross_profit = None
 
+        # Initialize the exchange rates class for this financial statement.
+        FinancialStatementExchangeRates = ExchangeRates()
+
         # Loop through each dataframe row
         for i, current_income_statement_row in income_statement.iterrows():
 
@@ -37,12 +41,12 @@ class IncomeStatement(FinancialStatement):
             # Set the default currency exchange rate to 1.
             exchange_rate = 1
 
-            # Get the currency used in the balance sheet.
+            # Get the currency used in the income statement.
             reported_currency = current_income_statement_row['reportedCurrency']
             
             # If the currency used is different than the wanted currency (USD), get the exchange rate to use.
             if reported_currency != FinancialStatement.WANTED_CURRENCY:
-                exchange_rate = FinancialStatement.getExchangeRate(reported_currency, FinancialStatement.WANTED_CURRENCY)
+                exchange_rate = FinancialStatementExchangeRates.getExchangeRate(reported_currency, FinancialStatement.WANTED_CURRENCY)
                 print(f"Exchange rate: {exchange_rate}")
 
             # Create the income statement row record, indexed by the fiscal ending date.
