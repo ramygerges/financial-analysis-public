@@ -67,10 +67,8 @@ class FinancialStatementsController():
         period: str
     ):
 
-        company = Company.fetch_from_ticker(connection, ticker)
-
         # Request the pre-existing balance sheets.
-        fmp_balance_sheets = FinancialModelingPrepAPI.get_balance_sheets(api_key=api_key, ticker=ticker, period=period )
+        fmp_balance_sheets = FinancialModelingPrepAPI.get_balance_sheets(api_key=api_key, ticker=company.ticker, period=period )
         fmp_balance_sheets = sorted(fmp_balance_sheets, key=lambda x: x['date'])
 
         # Get the dates of the balance sheets that already exist.
@@ -90,23 +88,21 @@ class FinancialStatementsController():
             # Create a balance sheet object from the fmp balance sheet object.
             balance_sheet = cls.create_balance_sheet(
                 api_key,
-                ticker,
+                company,
                 period,
-                company.id,
                 fmp_balance_sheet
             )
             if isinstance(balance_sheet, BalanceSheet):
                 balance_sheet.insert_into_db(connection)
-                print(f"Created balance sheet for ticker {ticker} and fiscal date {fmp_balance_sheet.get('date')}")
+                print(f"Created balance sheet for ticker {company.ticker} and fiscal date {fmp_balance_sheet.get('date')}")
 
     # Create a balance sheet object from the supplied financial modeling prep balance sheet object, and other parameters.
     @classmethod
     def create_balance_sheet(
         cls,
         api_key: str,
-        ticker: str,
+        company: Company,
         period: str,
-        company_id: int,
         fmp_balance_sheet: object
         )->Optional['BalanceSheet']:
 
@@ -123,11 +119,11 @@ class FinancialStatementsController():
 
         # Get the year of the fmp income statement.
         fmp_balance_sheet_datetime = datetime.strptime(fmp_balance_sheet.get('date'), '%Y-%m-%d')
-        wacc = cls.get_wacc(api_key, ticker, fmp_balance_sheet_datetime.year)
+        wacc = cls.get_wacc(api_key, company.ticker, fmp_balance_sheet_datetime.year)
 
         # Create a balance sheet.
         return BalanceSheet(
-            company_id=company_id,
+            company_id=company.id,
             currency=fmp_balance_sheet.get('reportedCurrency'),
             period=period,
             fiscal_date=fmp_balance_sheet_datetime.date(),
@@ -185,14 +181,10 @@ class FinancialStatementsController():
         cls,
         connection: MySQLConnection,
         api_key: str,
-        ticker: str,
+        company: Company,
         period: str
     ):
-
-        # Get the company record for the ticker.
-        company = Company.fetch_from_ticker(connection, ticker)
-
-        # Request the annual income statements.
+        # Get the cash flow statements.
         fmp_cash_flow_statements = FinancialModelingPrepAPI.get_cash_flow_statements(api_key=api_key, ticker=company.ticker, period=period )
         fmp_cash_flow_statements = sorted(fmp_cash_flow_statements, key=lambda x: x['date'])
 
@@ -217,7 +209,7 @@ class FinancialStatementsController():
 
             if isinstance(cash_flow_statement, CashFlowStatement):
                 cash_flow_statement.insert_into_db(connection)
-                print(f"Created cash flow statement for ticker {ticker} and fiscal date {fmp_cash_flow_statement.get('date')}")
+                print(f"Created cash flow statement for ticker {company.ticker} and fiscal date {fmp_cash_flow_statement.get('date')}")
 
     # Create a cash flow statement record for the provided company, from the financial modeling prep cash flow statement object.
     @classmethod
@@ -287,13 +279,10 @@ class FinancialStatementsController():
         cls,
         connection: MySQLConnection,
         api_key: str,
-        ticker: str,
+        company: Company,
         period: str
     ):
-        # Get the company from the ticker.
-        company = Company.fetch_from_ticker(connection, ticker)
-
-        # Request the financial metrics statements.
+        # Get the financial metrics statements.
         fmp_financial_metrics = FinancialModelingPrepAPI.get_key_metrics(api_key=api_key, ticker=company.ticker, period=period )
         fmp_financial_metrics = sorted(fmp_financial_metrics, key=lambda x: x['date'])
 
@@ -319,7 +308,7 @@ class FinancialStatementsController():
 
             if isinstance(financial_metrics, FinancialMetrics):
                 financial_metrics.insert_into_db(connection)
-                print(f"Created financial metrics for ticker {ticker} and fiscal date {fmp_financial_metrics_statement.get('date')}")
+                print(f"Created financial metrics for ticker {company.ticker} and fiscal date {fmp_financial_metrics_statement.get('date')}")
 
     # Create a financial metrics statement for the company using the financial modeling prep's financial metric statement object.
     @classmethod
