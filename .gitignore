@@ -168,3 +168,6 @@ cython_debug/
 *.csv
 *.numbers
 .DS_STORE
+
+# Local files/folders
+home/*

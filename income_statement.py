@@ -47,7 +47,8 @@ class IncomeStatement(FinancialStatement):
             # If the currency used is different than the wanted currency (USD), get the exchange rate to use.
             if reported_currency != FinancialStatement.WANTED_CURRENCY:
                 exchange_rate = FinancialStatementExchangeRates.getExchangeRate(reported_currency, FinancialStatement.WANTED_CURRENCY)
-                print(f"Exchange rate: {exchange_rate}")
+                print(f"Reported currency: {reported_currency}")
+                print(f"Exchange Rate: {exchange_rate}")
 
             # Create the income statement row record, indexed by the fiscal ending date.
             income_statement_row = IncomeStatementRow.createFromResponseData(
@@ -57,11 +58,12 @@ class IncomeStatement(FinancialStatement):
                 cost_of_revenue = current_income_statement_row['costOfRevenue'],
                 cost_of_goods_and_services_sold = current_income_statement_row['costAndExpenses'],
                 gross_profit = current_income_statement_row['grossProfit'],
-                operating_expenses = current_income_statement_row['operatingExpenses'],
+                depreciation_and_amortization = current_income_statement_row['depreciationAndAmortization'],
+                operating_expenses = abs(current_income_statement_row['operatingExpenses']),
                 operating_income = current_income_statement_row['operatingIncome'],
                 ebit = current_income_statement_row['ebitda'],
                 interest_income = current_income_statement_row['interestIncome'],
-                interest_expense = current_income_statement_row['interestExpense'],
+                interest_expense = abs(current_income_statement_row['interestExpense']),
                 income_before_tax = current_income_statement_row['incomeBeforeTax'],
                 income_tax_expense = current_income_statement_row['incomeTaxExpense'],
                 net_income = current_income_statement_row['netIncome'],

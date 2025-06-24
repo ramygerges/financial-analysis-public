@@ -11,3 +11,4 @@ class DividendDiscountModel():
     def value(self):
         next_year_dividend = self.last_year_dividend * (1 + self.dividend_growth_rate)
         return next_year_dividend / ((self.wacc - self.dividend_growth_rate)/100)
+    

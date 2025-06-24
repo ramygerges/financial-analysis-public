@@ -43,11 +43,10 @@ class BalanceSheet(FinancialStatement):
 
             # Get the currency used in the balance sheet.
             reported_currency = current_balance_sheet_row['reportedCurrency']
-            
+
             # If the currency used is different than the wanted currency (USD), get the exchange rate to use.
             if reported_currency != FinancialStatement.WANTED_CURRENCY:
                 exchange_rate = FinancialStatementExchangeRates.getExchangeRate(reported_currency, FinancialStatement.WANTED_CURRENCY)
-                print(f"Exchange rate: {exchange_rate}")
 
             # Create the balance sheet row record, indexed by the fiscal ending date.
             balance_sheet_row = BalanceSheetRow.createFromResponseData(
@@ -83,7 +82,7 @@ class BalanceSheet(FinancialStatement):
             prev_long_term_debt = balance_sheet_row.long_term_debt
             prev_cash_and_cash_equivalents_at_carrying_value = balance_sheet_row.cash_and_cash_equivalents_at_carrying_value
 
-            # Add the newly created balance sheet row to the list 
+            # Add the newly created balance sheet row to the list
             list_of_balance_sheet_rows.append(balance_sheet_row)
 
         # Create a series from the list of balance sheet rows, indexed by the fiscal date endings.

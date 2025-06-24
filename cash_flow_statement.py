@@ -52,7 +52,8 @@ class CashFlowStatement(FinancialStatement):
             # If the currency used is different than the wanted currency (USD), get the exchange rate to use.
             if reported_currency != FinancialStatement.WANTED_CURRENCY:
                 exchange_rate = FinancialStatementExchangeRates.getExchangeRate(reported_currency, FinancialStatement.WANTED_CURRENCY)
-                print(f"Exchange rate: {exchange_rate}")
+                # print(f"Reported currency: {reported_currency}")
+                # print(f"Exchange Rate: {exchange_rate}")
 
             # Create the cash flow statement row record, indexed by the fiscal ending date.
             cash_flow_statement_row = CashFlowStatementRow.createFromResponseData(

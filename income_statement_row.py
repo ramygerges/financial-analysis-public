@@ -9,6 +9,7 @@ class IncomeStatementRow(FinancialStatementRow):
     cost_of_revenue: float
     cost_of_goods_and_services_sold: float
     gross_profit: float
+    depreciation_and_amortization: float
     operating_expenses: float
     operating_income: float
     ebit: float
@@ -83,9 +84,6 @@ class IncomeStatementRow(FinancialStatementRow):
     def get_return_on_tangible_assets(self, assets_less_intangibles: float) -> float:
         return self.net_income/assets_less_intangibles
 
-    def get_return_on_capital_employed(self, capital_employed: float) -> float:
-        return self.operating_income/capital_employed
-
     def get_return_on_equity(self, shareholder_equity: float) -> float:
         return self.net_income/shareholder_equity
 
@@ -95,9 +93,6 @@ class IncomeStatementRow(FinancialStatementRow):
 
     def get_return_on_capital_formatted(self, invested_capital: float) -> str:
         return self.format_2d(self.get_return_on_capital(invested_capital))
-
-    def get_return_on_capital_employed_formatted(self, capital_employed: float) -> str:
-        return self.format_2d(self.get_return_on_capital_employed(capital_employed))
 
     def get_return_on_equity_formatted(self, shareholder_equity: float) -> str:
         return self.format_2d(self.get_return_on_equity(shareholder_equity))
@@ -122,6 +117,7 @@ class IncomeStatementRow(FinancialStatementRow):
         cost_of_revenue: str,
         cost_of_goods_and_services_sold: str,
         gross_profit: str,
+        depreciation_and_amortization: str,
         operating_expenses: str,
         operating_income: str,
         ebit: str,
@@ -137,7 +133,7 @@ class IncomeStatementRow(FinancialStatementRow):
     ) -> 'IncomeStatementRow':
 
         # Convert all the numeric strings to floats, otherwise set them to 0.
-        diluted_shares_outstanding = float(diluted_shares_outstanding) * exchange_rate if diluted_shares_outstanding is not None else 0
+        diluted_shares_outstanding = int(diluted_shares_outstanding) if diluted_shares_outstanding is not None else 0
         net_income = float(net_income) * exchange_rate if net_income != "None" else 0.0
         income_tax_expense = float(income_tax_expense) * exchange_rate if income_tax_expense != "None" else 0.0
         income_before_tax = float(income_before_tax) * exchange_rate if income_before_tax != "None" else 0.0
@@ -147,6 +143,7 @@ class IncomeStatementRow(FinancialStatementRow):
         operating_expenses = float(operating_expenses) * exchange_rate if operating_expenses != "None" else 0.0
         interest_income = float(interest_income) * exchange_rate if interest_income != "None" else 0.0
         gross_profit = float(gross_profit) * exchange_rate if gross_profit != "None" else 0.0
+        depreciation_and_amortization = float(depreciation_and_amortization) * exchange_rate if depreciation_and_amortization != "None" else 0.0
 
         # Default revenue to 1 since it is often the denominator when making calculations such as net income margin.
         cost_of_revenue = float(cost_of_revenue) * exchange_rate if cost_of_revenue != "None" else 1
@@ -165,6 +162,7 @@ class IncomeStatementRow(FinancialStatementRow):
             cost_of_revenue = cost_of_revenue,
             cost_of_goods_and_services_sold = cost_of_goods_and_services_sold,
             gross_profit = gross_profit,
+            depreciation_and_amortization = depreciation_and_amortization,
             operating_expenses = operating_expenses,
             operating_income = operating_income,
             ebit = ebit,
@@ -176,5 +174,5 @@ class IncomeStatementRow(FinancialStatementRow):
             diluted_shares_outstanding = diluted_shares_outstanding,
             revenue_growth = revenue_growth,
             gross_profit_growth = gross_profit_growth,
-            net_income_growth = net_income_growth
+            net_income_growth = net_income_growth,
         )
