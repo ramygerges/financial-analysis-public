@@ -34,7 +34,7 @@ try:
             FinancialStatementsController.create_balance_sheets(
                 connection,
                 api_key,
-                company.get('ticker'),
+                company,
                 period
             )
 

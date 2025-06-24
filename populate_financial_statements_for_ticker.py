@@ -33,34 +33,18 @@ try:
         # Create the company
         if not isinstance(company, Company):
             company = FinancialStatementsController.create_company(connection, ticker, api_key)
-
-        if isinstance(company, Company):
-            print(f"Successfully inserted company with ticker {ticker}")
+            if isinstance(company, Company):
+                print(f"Successfully inserted company with ticker {ticker}")
+            else:
+                print(f"Could not find or create company with ticker {ticker}. Exiting.")
+                sys.exit()
         else:
-            print(f"Could not find or create company with ticker {ticker}")
-            sys.exit()
-        FinancialStatementsController.create_balance_sheets(
+            print(f"Found company with ticker {ticker}")
+
+        FinancialStatementsController.create_all_financial_statements(
             connection,
             api_key,
-            ticker,
-            period
-        )
-        FinancialStatementsController.create_cash_flow_statements(
-            connection,
-            api_key,
-            ticker,
-            period
-        )
-        FinancialStatementsController.create_financial_metrics_statements(
-            connection,
-            api_key,
-            ticker,
-            period
-        )
-        FinancialStatementsController.create_income_statements(
-            connection,
-            api_key,
-            ticker,
+            company,
             period
         )
 

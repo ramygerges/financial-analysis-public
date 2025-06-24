@@ -1,3 +1,4 @@
+from models.company import Company
 from datetime import datetime
 from dotenv import load_dotenv
 from financial_statements_controller import FinancialStatementsController
@@ -26,10 +27,14 @@ try:
 
     # If a connection is established...
     if connection.is_connected():
+
+        # Get the company from the ticker.
+        company = Company.fetch_from_ticker(connection, ticker)
+
         FinancialStatementsController.create_financial_metrics_statements(
             connection,
             api_key,
-            ticker,
+            company,
             period
         )
 

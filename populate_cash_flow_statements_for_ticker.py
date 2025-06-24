@@ -1,3 +1,4 @@
+from models.company import Company
 from dotenv import load_dotenv
 from financial_statements_controller import FinancialStatementsController
 import mysql.connector
@@ -26,10 +27,13 @@ try:
     # If a connection is established...
     if connection.is_connected():
 
+        # Get the company from the ticker.
+        company = Company.fetch_from_ticker(connection, ticker)
+
         FinancialStatementsController.create_cash_flow_statements(
             connection,
             api_key,
-            ticker,
+            company,
             period
         )
 

@@ -13,29 +13,6 @@ api_key = os.getenv('FINANCIAL_MODELING_PREP_API_KEY')
 period = input("Enter y for yearly, q for quarterly")
 period = 'quarter' if period == 'q' else 'annual'
 
-def float_or_none(value):
-    # Attempt to convert the value to a float
-    try:
-        return float(value)
-    # If conversion fails, return None
-    except (ValueError, TypeError):
-        return None
-
-def int_or_none(value):
-    # Attempt to convert the value to an int
-    try:
-        return int(value)
-    # If conversion fails, return None
-    except (ValueError, TypeError):
-        return None
-
-def filter_new_records(json_objects, existing_fiscal_dates):
-    # Filter out that already exist in the database
-    return [
-        obj for obj in json_objects
-        if obj['date'] not in existing_fiscal_dates
-    ]
-
 try:
 
     # Try to establish a connection with the MySQL db.
@@ -57,7 +34,7 @@ try:
             FinancialStatementsController.create_financial_metrics_statements(
                 connection,
                 api_key,
-                company.get('ticker'),
+                company,
                 period
             )
 

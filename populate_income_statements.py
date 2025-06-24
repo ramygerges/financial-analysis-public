@@ -33,7 +33,7 @@ try:
             FinancialStatementsController.create_income_statements(
                 connection,
                 api_key,
-                company.get('ticker'),
+                company,
                 period
             )
 

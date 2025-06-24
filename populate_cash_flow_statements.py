@@ -34,7 +34,7 @@ try:
             FinancialStatementsController.create_cash_flow_statements(
                 connection,
                 api_key,
-                company.get('ticker'),
+                company,
                 period
             )
 

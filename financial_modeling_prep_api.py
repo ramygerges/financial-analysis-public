@@ -13,92 +13,16 @@ class FinancialModelingPrepAPI():
     ticker: str
     api_key: str
 
-    # Get the annual income statement
-    def getIncomeStatement(self, period: str)->pd.DataFrame:
-        return FinancialModelingPrepAPI.getStockIncomeStatement(self.api_key, self.ticker, period)
-
-    @staticmethod
-    def getStockIncomeStatement(api_key, ticker, period: str)->pd.DataFrame:
-        url = f"https://financialmodelingprep.com/api/v3/income-statement/{ticker}?apikey={api_key}&period={period}"
-        response = requests.get(url)
-        income_statements = response.json()
-        return pd.DataFrame(income_statements)
-
-    @staticmethod
-    def getStockIncomeStatementDict(api_key, ticker, period: str)->pd.DataFrame:
-        url = f"https://financialmodelingprep.com/api/v3/income-statement/{ticker}?apikey={api_key}&period={period}"
-        response = requests.get(url)
-        income_statements = response.json()
-        return pd.DataFrame(income_statements)
-
-    @staticmethod
-    def getStockBalanceSheet(api_key, ticker, period: str)->pd.DataFrame:
-        url = f"https://financialmodelingprep.com/api/v3/balance-sheet-statement/{ticker}?apikey={api_key}&period={period}"
-        response = requests.get(url)
-        return pd.DataFrame(response.json())
-
-    def getBalanceSheet(self, period: str)->pd.DataFrame:
-        return FinancialModelingPrepAPI.getStockBalanceSheet(self.api_key, self.ticker, period)
-
-    def getStockCashFlowStatement(api_key, ticker, period: str)->pd.DataFrame:
-        url = f"https://financialmodelingprep.com/api/v3/cash-flow-statement/{ticker}?apikey={api_key}&period={period}"
-        response = requests.get(url)
-        return pd.DataFrame(response.json())
-
-    def getCashFlowStatement(self, period: str)->pd.DataFrame:
-        return FinancialModelingPrepAPI.getStockCashFlowStatement(self.api_key, self.ticker, period)
-
-    def getFinancialRatios(self, period: str)->pd.DataFrame:
-        url = f"https://financialmodelingprep.com/api/v3/ratios/{self.ticker}?apikey={self.api_key}&period={period}"
-        response = requests.get(url)
-        return pd.DataFrame(response.json())
-
-    @staticmethod
-    def getFinancialRatiosForTicker(ticker: str, period: str)->pd.DataFrame:
-        api_key = os.environ.get("FINANCIAL_MODELING_PREP_API_KEY")
-        url = f"https://financialmodelingprep.com/api/v3/ratios/{ticker}?apikey={api_key}&period={period}"
-        response = requests.get(url)
-        return pd.DataFrame(response.json())
-
     def getHistoricalStockPrices(self, from_date: datetime)->datetime:
         from_date_as_string = from_date.strftime("%Y-%m-%d")
         url = f"https://financialmodelingprep.com/api/v3/historical-price-full/{self.ticker}?apikey={self.api_key}&from={from_date_as_string}"
         response = requests.get(url)
         return pd.DataFrame(response.json()["historical"])
 
-    def getAdvancedDCF(self):
-        url = f"https://financialmodelingprep.com/api/v4/advanced_discounted_cash_flow?symbol={self.ticker}&apikey={self.api_key}"
-        response = requests.get(url)
-        return pd.DataFrame(response.json())
-
     @staticmethod
     def getExchangeRate(from_currency: str, to_currency: str):
         api_key = os.environ.get("FINANCIAL_MODELING_PREP_API_KEY")
         url = f"https://financialmodelingprep.com/api/v3/quote/{from_currency}{to_currency}?apikey={api_key}"
-        response = requests.get(url)
-        return pd.DataFrame(response.json())
-
-    @staticmethod
-    def getStockScreenerStocks(marketCapLowerLimit: int, marketCapUpperLimit: int, limit: int):
-        api_key = os.environ.get("FINANCIAL_MODELING_PREP_API_KEY")
-        query_parameters = [
-            ("apikey", api_key),
-            ("marketCapMoreThan", marketCapLowerLimit),
-            ("marketCapLowerThan", marketCapUpperLimit),
-            ("limit", limit),
-            ("isActivelyTrading", True)
-        ]
-        url = f"https://financialmodelingprep.com/api/v3/stock-screener?{urlencode(query_parameters)}"
-        response = requests.get(url)
-        return pd.DataFrame(response.json())
-
-    @staticmethod
-    def getStockOwnerEarnings(api_key, ticker):
-        query_parameters = [
-            ("apikey", api_key),
-            ("symbol", ticker)
-        ]
-        url = f"https://financialmodelingprep.com/api/v4/owner_earnings?{urlencode(query_parameters)}"
         response = requests.get(url)
         return pd.DataFrame(response.json())
 
