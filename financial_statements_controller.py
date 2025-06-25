@@ -526,7 +526,7 @@ class FinancialStatementsController():
         # Get the WACC for the year.
         if year in dcf.index:
             wacc = dcf.loc[year]['wacc']
-            wacc = float(wacc)
+            wacc = FinancialStatementsController.float_or_none(wacc)
 
         return wacc
 
