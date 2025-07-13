@@ -80,6 +80,7 @@ class FinancialStatementsController():
 
         fmp_new_balance_sheets = cls.filter_new_records(fmp_balance_sheets, company_existing_fiscal_dates)
         if len(fmp_new_balance_sheets) <= 0:
+            print(f"No new {period} balance sheets to create for ticker '{company.ticker}'.")
             return None
 
         # For each of the fmp_balance_sheet records...
@@ -198,6 +199,10 @@ class FinancialStatementsController():
         # Get only the fmp cash flow statements that do not exist in our records.
         fmp_new_cash_flow_statements = cls.filter_new_records(fmp_cash_flow_statements, company_existing_fiscal_dates)
 
+        if len(fmp_new_cash_flow_statements) <= 0:
+            print(f"No new {period} cash flow statements to create for ticker '{company.ticker}'.")
+            return None
+
         # For each of the fmp_cash_flow_statements records...
         for fmp_cash_flow_statement in fmp_new_cash_flow_statements:
 
@@ -295,6 +300,10 @@ class FinancialStatementsController():
 
         # Get only the fmp financial metrics statements that do not exist in our records.
         fmp_new_financial_metrics_statements = cls.filter_new_records(fmp_financial_metrics, company_existing_fiscal_dates)
+
+        if len(fmp_new_financial_metrics_statements) <= 0:
+            print(f"No new {period} financial metrics statements to create for ticker '{company.ticker}'.")
+            return None
 
         # For each of the fmp_financial_metrics records...
         for fmp_financial_metrics_statement in fmp_new_financial_metrics_statements:
@@ -404,7 +413,9 @@ class FinancialStatementsController():
             period=period
         )
         fmp_new_income_statements = cls.filter_new_records(fmp_income_statements, company_existing_fiscal_dates)
+
         if len(fmp_new_income_statements) <= 0:
+            print(f"No new {period} income statements to create for ticker '{company.ticker}'.")
             return None
 
         # For each of the fmp_income_statement records...
