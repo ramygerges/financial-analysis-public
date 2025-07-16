@@ -17,7 +17,20 @@ class FinancialModelingPrepAPI():
         from_date_as_string = from_date.strftime("%Y-%m-%d")
         url = f"https://financialmodelingprep.com/api/v3/historical-price-full/{self.ticker}?apikey={self.api_key}&from={from_date_as_string}"
         response = requests.get(url)
-        return pd.DataFrame(response.json()["historical"])
+
+        # Check if the request was successful
+        if response.status_code != 200:
+            print(f"API request failed for historical prices of {self.ticker} with status code: {response.status_code}")
+            return pd.DataFrame()
+
+        json_response = response.json()
+
+        # Handle empty response or missing historical data
+        if not json_response or "historical" not in json_response or not json_response["historical"]:
+            print(f"No historical price data found for ticker {self.ticker}")
+            return pd.DataFrame()  # Return empty DataFrame
+
+        return pd.DataFrame(json_response["historical"])
 
     @staticmethod
     def getExchangeRate(from_currency: str, to_currency: str):
@@ -59,7 +72,20 @@ class FinancialModelingPrepAPI():
     def get_company_profile(api_key: str, ticker: str)->object:
         url = f'https://financialmodelingprep.com/api/v3/profile/{ticker}?apikey={api_key}'
         response = requests.get(url)
-        return response.json()[0]
+
+        # Check if the request was successful
+        if response.status_code != 200:
+            print(f"API request failed for ticker {ticker} with status code: {response.status_code}")
+            return None
+
+        json_response = response.json()
+
+        # Handle empty list response
+        if not json_response or len(json_response) == 0:
+            print(f"No company profile found for ticker {ticker}")
+            return None
+
+        return json_response[0]
 
     @staticmethod
     def get_income_statements(api_key: str, ticker: str, period: str)->List[object]:

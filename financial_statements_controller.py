@@ -53,6 +53,7 @@ class FinancialStatementsController():
                     full_time_employees = int(company_profile['fullTimeEmployees']) if 'fullTimeEmployees' in company_profile and company_profile['fullTimeEmployees'] is not None and company_profile['fullTimeEmployees'].isdigit() and int(company_profile['fullTimeEmployees']) > 0 else None
                 )
                 company.insert_into_db(connection)
+                print(f"Created new company: {company.ticker}")
 
         # Return the created company.
         return company

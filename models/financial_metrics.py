@@ -130,3 +130,42 @@ class FinancialMetrics:
             existing_records = cursor.fetchall()
 
         return {row[0].strftime('%Y-%m-%d') for row in existing_records}
+
+    @classmethod
+    def fetch_all_for_company(cls, connection, company_id: int):
+        """
+        Fetch all financial metrics for a specific company.
+
+        Parameters:
+        connection: The database connection object.
+        company_id (int): The ID of the company.
+
+        Returns:
+        List[FinancialMetrics]: List of FinancialMetrics instances.
+        """
+        query = """
+        SELECT * FROM financial_metrics
+        WHERE company_id = %s
+        ORDER BY fiscal_date DESC
+        """
+
+        try:
+            cursor = connection.cursor(dictionary=True)
+            cursor.execute(query, (company_id,))
+            records = cursor.fetchall()
+
+            metrics_list = []
+            for record in records:
+                # Convert datetime to date for fiscal_date
+                if 'fiscal_date' in record and record['fiscal_date']:
+                    if isinstance(record['fiscal_date'], datetime):
+                        record['fiscal_date'] = record['fiscal_date'].date()
+                metrics_list.append(cls(**record))
+
+            return metrics_list
+
+        except Exception as e:
+            print(f"Error fetching financial metrics for company {company_id}: {e}")
+            return []
+        finally:
+            cursor.close()
