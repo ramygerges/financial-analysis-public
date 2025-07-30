@@ -131,7 +131,7 @@ class CashFlowStatement:
             for record in records:
                 # Convert datetime to date for fiscal_date
                 if 'fiscal_date' in record and record['fiscal_date']:
-                    if isinstance(record['fiscal_date'], datetime.datetime):
+                    if isinstance(record['fiscal_date'], datetime):
                         record['fiscal_date'] = record['fiscal_date'].date()
                 cash_flow_statements.append(cls(**record))
 
@@ -139,6 +139,46 @@ class CashFlowStatement:
 
         except Exception as e:
             print(f"Error fetching cash flow statements for company {company_id}: {e}")
+            return []
+        finally:
+            cursor.close()
+
+    @classmethod
+    def fetch_all_for_company_and_period(cls, connection, company_id: int, period: str):
+        """
+        Fetch all cash flow statements for a specific company and period.
+
+        Parameters:
+        connection: The database connection object.
+        company_id (int): The ID of the company.
+        period (str): The period (annual or quarter).
+
+        Returns:
+        List[CashFlowStatement]: List of CashFlowStatement instances.
+        """
+        query = """
+        SELECT * FROM cash_flow_statements
+        WHERE company_id = %s AND period = %s
+        ORDER BY fiscal_date ASC
+        """
+
+        try:
+            cursor = connection.cursor(dictionary=True)
+            cursor.execute(query, (company_id, period))
+            records = cursor.fetchall()
+
+            cash_flow_statements = []
+            for record in records:
+                # Convert datetime to date for fiscal_date
+                if 'fiscal_date' in record and record['fiscal_date']:
+                    if isinstance(record['fiscal_date'], datetime):
+                        record['fiscal_date'] = record['fiscal_date'].date()
+                cash_flow_statements.append(cls(**record))
+
+            return cash_flow_statements
+
+        except Exception as e:
+            print(f"Error fetching cash flow statements for company {company_id} and period {period}: {e}")
             return []
         finally:
             cursor.close()

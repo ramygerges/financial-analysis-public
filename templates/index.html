@@ -37,6 +37,19 @@
     <div class="col-md-6 col-lg-4 mb-4">
         <div class="card metric-card h-100">
             <div class="card-body text-center">
+                <i class="fas fa-table fa-3x text-warning mb-3"></i>
+                <h5 class="card-title">Consolidated Analysis</h5>
+                <p class="card-text">Comprehensive financial analysis combining all statements.</p>
+                <a href="{{ url_for('consolidated_analysis') }}" class="btn btn-warning">
+                    <i class="fas fa-chart-line"></i> View Analysis
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-6 col-lg-4 mb-4">
+        <div class="card metric-card h-100">
+            <div class="card-body text-center">
                 <i class="fas fa-database fa-3x text-info mb-3"></i>
                 <h5 class="card-title">Database Status</h5>
                 <p class="card-text">Check database connection and system status.</p>

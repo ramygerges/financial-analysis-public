@@ -49,8 +49,18 @@
                             </a>
                         </li>
                         <li class="nav-item">
+                            <a class="nav-link" href="{{ url_for('delete_statements') }}">
+                                <i class="fas fa-trash-alt text-danger"></i> Delete Statements
+                            </a>
+                        </li>
+                        <li class="nav-item">
                             <a class="nav-link" href="{{ url_for('admin_metrics') }}">
                                 <i class="fas fa-chart-bar"></i> View Metrics
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link" href="{{ url_for('consolidated_analysis') }}">
+                                <i class="fas fa-table"></i> Consolidated Analysis
                             </a>
                         </li>
                     </ul>

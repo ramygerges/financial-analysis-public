@@ -1,0 +1,228 @@
+{% extends "base.html" %}
+
+{% block title %}Delete Financial Statements - Financial Analysis Admin{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between flex-wrap flex-md-nowrap align-items-center pt-3 pb-2 mb-3 border-bottom">
+    <h1 class="h2">Delete Financial Statements</h1>
+</div>
+
+<div class="row">
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-trash-alt text-danger"></i> Delete Financial Statements</h5>
+            </div>
+            <div class="card-body">
+                <div class="alert alert-warning" role="alert">
+                    <i class="fas fa-exclamation-triangle"></i>
+                    <strong>Warning:</strong> This action will permanently delete financial statements from the database. This action cannot be undone.
+                </div>
+
+                <form method="POST">
+                    {{ form.hidden_tag() }}
+
+                    <div class="mb-3">
+                        {{ form.ticker.label(class="form-label") }}
+                        {{ form.ticker(class="form-control", placeholder="Enter ticker symbol (e.g., AAPL, MSFT)") }}
+                        {% if form.ticker.errors %}
+                            <div class="text-danger">
+                                {% for error in form.ticker.errors %}
+                                    <small>{{ error }}</small>
+                                {% endfor %}
+                            </div>
+                        {% endif %}
+                    </div>
+
+                    <div class="mb-3">
+                        {{ form.period.label(class="form-label") }}
+                        {{ form.period(class="form-select") }}
+                        {% if form.period.errors %}
+                            <div class="text-danger">
+                                {% for error in form.period.errors %}
+                                    <small>{{ error }}</small>
+                                {% endfor %}
+                            </div>
+                        {% endif %}
+                    </div>
+
+                    <div class="row">
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                {{ form.from_date.label(class="form-label") }}
+                                {{ form.from_date(class="form-select") }}
+                                {% if form.from_date.errors %}
+                                    <div class="text-danger">
+                                        {% for error in form.from_date.errors %}
+                                            <small>{{ error }}</small>
+                                        {% endfor %}
+                                    </div>
+                                {% endif %}
+                                <small class="form-text text-muted">Select "None" for no start date filter</small>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                {{ form.to_date.label(class="form-label") }}
+                                {{ form.to_date(class="form-select") }}
+                                {% if form.to_date.errors %}
+                                    <div class="text-danger">
+                                        {% for error in form.to_date.errors %}
+                                            <small>{{ error }}</small>
+                                        {% endfor %}
+                                    </div>
+                                {% endif %}
+                                <small class="form-text text-muted">Select "None" for no end date filter</small>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="d-grid">
+                        {{ form.submit(class="btn btn-danger") }}
+                    </div>
+                </form>
+
+                {% if error %}
+                    <div class="alert alert-danger mt-3" role="alert">
+                        <i class="fas fa-exclamation-triangle"></i> {{ error }}
+                    </div>
+                {% endif %}
+
+                {% if message %}
+                    <div class="alert alert-success mt-3" role="alert">
+                        <i class="fas fa-check-circle"></i> {{ message }}
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-info-circle"></i> Delete Information</h5>
+            </div>
+            <div class="card-body">
+                <p class="small text-muted">
+                    This command will delete financial statements from the database based on your selection criteria.
+                </p>
+                <hr>
+                <h6>What will be deleted:</h6>
+                <ul class="list-unstyled small">
+                    <li><i class="fas fa-chart-line text-primary"></i> Income statements</li>
+                    <li><i class="fas fa-balance-scale text-success"></i> Balance sheets</li>
+                    <li><i class="fas fa-coins text-warning"></i> Cash flow statements</li>
+                    <li><i class="fas fa-calculator text-info"></i> Financial metrics</li>
+                </ul>
+                <hr>
+                <h6>Filtering options:</h6>
+                <ul class="list-unstyled small">
+                    <li><i class="fas fa-building text-primary"></i> <strong>Ticker:</strong> Specific company</li>
+                    <li><i class="fas fa-calendar text-success"></i> <strong>Period:</strong> Annual or Quarterly</li>
+                    <li><i class="fas fa-calendar-day text-warning"></i> <strong>Date Range:</strong> Optional from/to dates</li>
+                </ul>
+                <div class="alert alert-info mt-3" role="alert">
+                    <i class="fas fa-lightbulb"></i>
+                    <strong>Tip:</strong> Leave date fields as "None" to delete all statements for the selected ticker and period.
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% if recent_logs %}
+<div class="row mt-4">
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="mb-0"><i class="fas fa-terminal"></i> Command Logs</h5>
+                <form method="POST" action="{{ url_for('clear_logs') }}" style="display: inline;">
+                    <button type="submit" class="btn btn-sm btn-outline-secondary">
+                        <i class="fas fa-trash"></i> Clear Logs
+                    </button>
+                </form>
+            </div>
+            <div class="card-body">
+                <div class="bg-dark text-light p-3 rounded" style="max-height: 300px; overflow-y: auto; font-family: 'Courier New', monospace; font-size: 0.9em;">
+                    {% for log in recent_logs %}
+                        <div>{{ log }}</div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const tickerField = document.getElementById('ticker');
+    const periodField = document.getElementById('period');
+    const fromDateField = document.getElementById('from_date');
+    const toDateField = document.getElementById('to_date');
+
+    function updateDateDropdowns() {
+        const ticker = tickerField.value.trim();
+        const period = periodField.value;
+
+        // Store current selections before updating
+        const currentFromDate = fromDateField.value;
+        const currentToDate = toDateField.value;
+
+        if (!ticker) {
+            // Reset dropdowns if no ticker
+            fromDateField.innerHTML = '<option value="">None</option>';
+            toDateField.innerHTML = '<option value="">None</option>';
+            return;
+        }
+
+        // Show loading state
+        fromDateField.innerHTML = '<option value="">Loading...</option>';
+        toDateField.innerHTML = '<option value="">Loading...</option>';
+
+        // Fetch available dates
+        fetch('/admin/get-available-dates', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+            },
+            body: `ticker=${encodeURIComponent(ticker)}&period=${encodeURIComponent(period)}`
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.error) {
+                console.error('Error fetching dates:', data.error);
+                fromDateField.innerHTML = '<option value="">Error loading dates</option>';
+                toDateField.innerHTML = '<option value="">Error loading dates</option>';
+                return;
+            }
+
+            // Populate both dropdowns with the same date choices
+            const fromDateOptions = data.dates.map(date =>
+                `<option value="${date[0]}" ${date[0] === currentFromDate ? 'selected' : ''}>${date[1]}</option>`
+            ).join('');
+            const toDateOptions = data.dates.map(date =>
+                `<option value="${date[0]}" ${date[0] === currentToDate ? 'selected' : ''}>${date[1]}</option>`
+            ).join('');
+
+            fromDateField.innerHTML = fromDateOptions;
+            toDateField.innerHTML = toDateOptions;
+        })
+        .catch(error => {
+            console.error('Error:', error);
+            fromDateField.innerHTML = '<option value="">Error loading dates</option>';
+            toDateField.innerHTML = '<option value="">Error loading dates</option>';
+        });
+    }
+
+    // Update dropdowns when ticker or period changes
+    tickerField.addEventListener('input', updateDateDropdowns);
+    periodField.addEventListener('change', updateDateDropdowns);
+
+    // Initial population if ticker is already filled
+    if (tickerField.value.trim()) {
+        updateDateDropdowns();
+    }
+});
+</script>
+{% endblock %}
