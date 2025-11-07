@@ -169,10 +169,40 @@ class Company:
 
             if record:
                 return cls.from_dict(record)
+            print(f"Company with ticker '{ticker}' not found.")
             return None
 
         except Error as e:
             print(f"Error fetching company with ticker {ticker}: {e}")
+            return None
+        finally:
+            cursor.close()
+
+    @classmethod
+    def fetch_by_id(cls, connection, company_id: int)->"Company":
+        """
+        Fetch a company record from the database by its ID.
+
+        Parameters:
+        connection: The database connection object.
+        company_id (int): The ID of the company.
+
+        Returns:
+        Optional[Company]: A Company instance if found, otherwise None.
+        """
+        query = "SELECT * FROM companies WHERE id = %s LIMIT 1"
+
+        try:
+            cursor = connection.cursor(dictionary=True)
+            cursor.execute(query, (company_id,))
+            record = cursor.fetchone()
+
+            if record:
+                return cls.from_dict(record)
+            return None
+
+        except Error as e:
+            print(f"Error fetching company with ID {company_id}: {e}")
             return None
         finally:
             cursor.close()

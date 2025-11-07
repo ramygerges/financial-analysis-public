@@ -53,6 +53,7 @@ class FinancialStatementsController():
                     full_time_employees = int(company_profile['fullTimeEmployees']) if 'fullTimeEmployees' in company_profile and company_profile['fullTimeEmployees'] is not None and company_profile['fullTimeEmployees'].isdigit() and int(company_profile['fullTimeEmployees']) > 0 else None
                 )
                 company.insert_into_db(connection)
+                print(f"Created new company: {company.ticker}")
 
         # Return the created company.
         return company
@@ -125,7 +126,7 @@ class FinancialStatementsController():
         # Create a balance sheet.
         return BalanceSheet(
             company_id=company.id,
-            currency=fmp_balance_sheet.get('reportedCurrency'),
+            currency=fmp_balance_sheet.get('reportedCurrency') or 'USD',
             period=period,
             fiscal_date=fmp_balance_sheet_datetime.date(),
             total_current_assets=int(fmp_balance_sheet.get('totalCurrentAssets')),
@@ -242,13 +243,13 @@ class FinancialStatementsController():
         # Create an cash_flow_statements model object.
         return CashFlowStatement(
             company_id=company_id,
-            currency=fmp_cash_flow_statement.get('reportedCurrency'),
+            currency=fmp_cash_flow_statement.get('reportedCurrency') or 'USD',
             period=period ,
             fiscal_date=fmp_cash_flow_statement_datetime.date(),
-            net_income=int(fmp_cash_flow_statement.get('netIncome')),
-            operating_cash_flow=int(fmp_cash_flow_statement.get('operatingCashFlow')),
-            capital_expenditure=int(fmp_cash_flow_statement.get('capitalExpenditure')),
-            free_cash_flow=int(fmp_cash_flow_statement.get('freeCashFlow')),
+            net_income=cls.int_or_none(fmp_cash_flow_statement.get('netIncome')),
+            operating_cash_flow=cls.int_or_none(fmp_cash_flow_statement.get('operatingCashFlow')),
+            capital_expenditure=cls.int_or_none(fmp_cash_flow_statement.get('capitalExpenditure')),
+            free_cash_flow=cls.int_or_none(fmp_cash_flow_statement.get('freeCashFlow')),
             # all above fields are required
             depreciation_and_amortization=int(fmp_cash_flow_statement.get('depreciationAndAmortization')),
             deferred_income_tax=cls.int_or_none(fmp_cash_flow_statement.get('deferredIncomeTax')),
@@ -454,7 +455,7 @@ class FinancialStatementsController():
 
         return IncomeStatement(
             company_id=company_id,
-            currency=fmp_income_statement.get('reportedCurrency'),
+            currency=fmp_income_statement.get('reportedCurrency') or 'USD',
             period=period,
             fiscal_date=fmp_income_statement_datetime.date(),
             revenue=int(fmp_income_statement.get('revenue')),

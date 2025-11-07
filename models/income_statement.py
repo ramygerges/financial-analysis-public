@@ -44,7 +44,6 @@ class IncomeStatement:
     # The list of fields required by the financial modeling prep API in order to create an income statement record.
     FMP_REQUIRED_FIELDS = [
         'date',
-        'reportedCurrency',
         'revenue',
         'costOfRevenue',
         'grossProfit',
@@ -105,3 +104,82 @@ class IncomeStatement:
             existing_records = cursor.fetchall()
 
         return {row[0].strftime('%Y-%m-%d') for row in existing_records}
+
+    @classmethod
+    def fetch_all_for_company(cls, connection, company_id: int):
+        """
+        Fetch all income statements for a specific company.
+
+        Parameters:
+        connection: The database connection object.
+        company_id (int): The ID of the company.
+
+        Returns:
+        List[IncomeStatement]: List of IncomeStatement instances.
+        """
+        query = """
+        SELECT * FROM income_statements
+        WHERE company_id = %s
+        ORDER BY fiscal_date DESC
+        """
+
+        try:
+            cursor = connection.cursor(dictionary=True)
+            cursor.execute(query, (company_id,))
+            records = cursor.fetchall()
+
+            income_statements = []
+            for record in records:
+                # Convert datetime to date for fiscal_date
+                if 'fiscal_date' in record and record['fiscal_date']:
+                    if isinstance(record['fiscal_date'], datetime):
+                        record['fiscal_date'] = record['fiscal_date'].date()
+                income_statements.append(cls(**record))
+
+            return income_statements
+
+        except Exception as e:
+            print(f"Error fetching income statements for company {company_id}: {e}")
+            return []
+        finally:
+            cursor.close()
+
+    @classmethod
+    def fetch_all_for_company_and_period(cls, connection, company_id: int, period: str):
+        """
+        Fetch all income statements for a specific company and period.
+
+        Parameters:
+        connection: The database connection object.
+        company_id (int): The ID of the company.
+        period (str): The period (annual or quarter).
+
+        Returns:
+        List[IncomeStatement]: List of IncomeStatement instances.
+        """
+        query = """
+        SELECT * FROM income_statements
+        WHERE company_id = %s AND period = %s
+        ORDER BY fiscal_date ASC
+        """
+
+        try:
+            cursor = connection.cursor(dictionary=True)
+            cursor.execute(query, (company_id, period))
+            records = cursor.fetchall()
+
+            income_statements = []
+            for record in records:
+                # Convert datetime to date for fiscal_date
+                if 'fiscal_date' in record and record['fiscal_date']:
+                    if isinstance(record['fiscal_date'], datetime):
+                        record['fiscal_date'] = record['fiscal_date'].date()
+                income_statements.append(cls(**record))
+
+            return income_statements
+
+        except Exception as e:
+            print(f"Error fetching income statements for company {company_id} and period {period}: {e}")
+            return []
+        finally:
+            cursor.close()

@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard - Financial Analysis Admin{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between flex-wrap flex-md-nowrap align-items-center pt-3 pb-2 mb-3 border-bottom">
+    <h1 class="h2">Dashboard</h1>
+</div>
+
+<div class="row">
+    <div class="col-md-6 col-lg-4 mb-4">
+        <div class="card metric-card h-100">
+            <div class="card-body text-center">
+                <i class="fas fa-terminal fa-3x text-primary mb-3"></i>
+                <h5 class="card-title">Execute Commands</h5>
+                <p class="card-text">Run populate scripts for specific tickers and periods.</p>
+                <a href="{{ url_for('admin_commands') }}" class="btn btn-primary">
+                    <i class="fas fa-play"></i> Execute Commands
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-6 col-lg-4 mb-4">
+        <div class="card metric-card h-100">
+            <div class="card-body text-center">
+                <i class="fas fa-chart-bar fa-3x text-success mb-3"></i>
+                <h5 class="card-title">View Metrics</h5>
+                <p class="card-text">Browse financial metrics and statements for companies.</p>
+                <a href="{{ url_for('admin_metrics') }}" class="btn btn-success">
+                    <i class="fas fa-eye"></i> View Metrics
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-6 col-lg-4 mb-4">
+        <div class="card metric-card h-100">
+            <div class="card-body text-center">
+                <i class="fas fa-table fa-3x text-warning mb-3"></i>
+                <h5 class="card-title">Consolidated Analysis</h5>
+                <p class="card-text">Comprehensive financial analysis combining all statements.</p>
+                <a href="{{ url_for('consolidated_analysis') }}" class="btn btn-warning">
+                    <i class="fas fa-chart-line"></i> View Analysis
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-6 col-lg-4 mb-4">
+        <div class="card metric-card h-100">
+            <div class="card-body text-center">
+                <i class="fas fa-database fa-3x text-info mb-3"></i>
+                <h5 class="card-title">Database Status</h5>
+                <p class="card-text">Check database connection and system status.</p>
+                <button class="btn btn-info" onclick="checkDatabaseStatus()">
+                    <i class="fas fa-check"></i> Check Status
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row mt-4">
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-info-circle"></i> System Information</h5>
+            </div>
+            <div class="card-body">
+                <div class="row">
+                    <div class="col-md-6">
+                        <h6>Available Commands:</h6>
+                        <ul class="list-unstyled">
+                            <li><i class="fas fa-check text-success"></i> Populate Financial Statements</li>
+                            <li><i class="fas fa-check text-success"></i> Create/Update Companies</li>
+                            <li><i class="fas fa-check text-success"></i> Fetch Balance Sheets</li>
+                            <li><i class="fas fa-check text-success"></i> Fetch Income Statements</li>
+                            <li><i class="fas fa-check text-success"></i> Fetch Cash Flow Statements</li>
+                            <li><i class="fas fa-check text-success"></i> Calculate Financial Metrics</li>
+                        </ul>
+                    </div>
+                    <div class="col-md-6">
+                        <h6>Available Data:</h6>
+                        <ul class="list-unstyled">
+                            <li><i class="fas fa-chart-line text-primary"></i> Financial Metrics</li>
+                            <li><i class="fas fa-balance-scale text-primary"></i> Balance Sheets</li>
+                            <li><i class="fas fa-chart-area text-primary"></i> Income Statements</li>
+                            <li><i class="fas fa-money-bill-wave text-primary"></i> Cash Flow Statements</li>
+                            <li><i class="fas fa-building text-primary"></i> Company Information</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function checkDatabaseStatus() {
+    // This would typically make an AJAX call to check database status
+    alert('Database status check would be implemented here.');
+}
+</script>
+{% endblock %}
