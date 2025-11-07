@@ -1,6 +1,6 @@
 from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, session
 from flask_wtf import FlaskForm
-from wtforms import StringField, SelectField, SubmitField, DateField
+from wtforms import StringField, SelectField, SubmitField, DateField, IntegerField, DecimalField
 from wtforms.validators import DataRequired, Optional
 import mysql.connector
 import os
@@ -15,12 +15,24 @@ from models.financial_metrics import FinancialMetrics
 from models.balance_sheet import BalanceSheet
 from models.income_statement import IncomeStatement
 from models.cash_flow_statement import CashFlowStatement
+from financial_modeling_prep_api import FinancialModelingPrepAPI
 
 # Load environment variables
 load_dotenv()
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = os.getenv('FLASK_SECRET_KEY', 'dev-secret-key-change-in-production')
+
+# Custom Jinja2 filter for formatting numbers with commas
+@app.template_filter('format_number')
+def format_number_filter(value):
+    """Format a number with comma separators"""
+    if value is None:
+        return 'N/A'
+    try:
+        return f"{value:,.0f}"
+    except (ValueError, TypeError):
+        return 'N/A'
 
 # Custom logging class to capture print statements
 class LogCapture:
@@ -382,6 +394,164 @@ def get_db_connection():
         database=os.getenv('DB_NAME')
     )
 
+def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, ev_oi_min=None, ev_oi_max=None,
+                     stock_exchange_short_name=None, market_cap_min=None, market_cap_max=None,
+                     roce_min=None, roce_max=None, net_profit_margin_min=None, net_profit_margin_max=None,
+                     sort_by='ticker', sort_order='asc'):
+    """
+    Filter and sort companies based on financial metrics.
+
+    Returns a list of dictionaries with company and financial data.
+    """
+    try:
+        # Get latest fiscal date for each company
+        # We'll use a subquery to get the most recent fiscal_date for each company
+        base_query = """
+        SELECT
+            c.id as company_id,
+            c.ticker,
+            c.name,
+            c.industry,
+            c.stock_exchange_short_name,
+            i.fiscal_date,
+            i.revenue,
+            i.operating_income,
+            i.net_income,
+            i.weighted_average_shs_out_dil,
+            bs.total_assets,
+            bs.total_current_liabilities,
+            fm.pe_ratio,
+            fm.market_cap,
+            fm.enterprise_value,
+            CASE
+                WHEN i.operating_income IS NOT NULL
+                     AND bs.total_assets IS NOT NULL
+                     AND bs.total_current_liabilities IS NOT NULL
+                     AND (bs.total_assets - bs.total_current_liabilities) > 0
+                THEN (i.operating_income / (bs.total_assets - bs.total_current_liabilities)) * 100
+                ELSE NULL
+            END as roce,
+            CASE
+                WHEN fm.enterprise_value IS NOT NULL
+                     AND i.operating_income IS NOT NULL
+                     AND i.operating_income > 0
+                THEN fm.enterprise_value / i.operating_income
+                ELSE NULL
+            END as ev_oi,
+            CASE
+                WHEN i.net_income IS NOT NULL
+                     AND i.revenue IS NOT NULL
+                     AND i.revenue > 0
+                THEN (i.net_income / i.revenue) * 100
+                ELSE NULL
+            END as net_profit_margin
+        FROM companies c
+        INNER JOIN income_statements i ON i.company_id = c.id
+        INNER JOIN balance_sheets bs ON bs.company_id = c.id
+            AND bs.fiscal_date = i.fiscal_date
+            AND bs.period = i.period
+        INNER JOIN financial_metrics fm ON fm.company_id = c.id
+            AND fm.fiscal_date = i.fiscal_date
+            AND fm.period = i.period
+        INNER JOIN (
+            SELECT company_id, MAX(fiscal_date) as max_fiscal_date
+            FROM income_statements
+            WHERE period = %s
+            GROUP BY company_id
+        ) latest ON latest.company_id = c.id AND latest.max_fiscal_date = i.fiscal_date
+        WHERE i.period = %s
+        """
+
+        # Initialize params with period for subquery and main WHERE clause
+        params = [period, period]
+
+        # Build additional WHERE conditions
+        where_conditions = []
+
+        # Add filter conditions
+        if pe_ratio_min is not None:
+            where_conditions.append("fm.pe_ratio >= %s")
+            params.append(float(pe_ratio_min))
+
+        if pe_ratio_max is not None:
+            where_conditions.append("fm.pe_ratio <= %s")
+            params.append(float(pe_ratio_max))
+
+        if ev_oi_min is not None:
+            where_conditions.append("(fm.enterprise_value / NULLIF(i.operating_income, 0)) >= %s")
+            params.append(float(ev_oi_min))
+
+        if ev_oi_max is not None:
+            where_conditions.append("(fm.enterprise_value / NULLIF(i.operating_income, 0)) <= %s")
+            params.append(float(ev_oi_max))
+
+        if stock_exchange_short_name:
+            where_conditions.append("c.stock_exchange_short_name = %s")
+            params.append(stock_exchange_short_name)
+
+        if market_cap_min is not None:
+            where_conditions.append("fm.market_cap >= %s")
+            params.append(int(market_cap_min))
+
+        if market_cap_max is not None:
+            where_conditions.append("fm.market_cap <= %s")
+            params.append(int(market_cap_max))
+
+        if roce_min is not None:
+            where_conditions.append("((i.operating_income / NULLIF((bs.total_assets - bs.total_current_liabilities), 0)) * 100) >= %s")
+            params.append(float(roce_min))
+
+        if roce_max is not None:
+            where_conditions.append("((i.operating_income / NULLIF((bs.total_assets - bs.total_current_liabilities), 0)) * 100) <= %s")
+            params.append(float(roce_max))
+
+        if net_profit_margin_min is not None:
+            where_conditions.append("((i.net_income / NULLIF(i.revenue, 0)) * 100) >= %s")
+            params.append(float(net_profit_margin_min))
+
+        if net_profit_margin_max is not None:
+            where_conditions.append("((i.net_income / NULLIF(i.revenue, 0)) * 100) <= %s")
+            params.append(float(net_profit_margin_max))
+
+        # Add WHERE conditions to query
+        if where_conditions:
+            where_clause = " AND " + " AND ".join(where_conditions)
+            query = base_query + where_clause
+        else:
+            query = base_query
+
+        # Add sorting
+        sort_column_map = {
+            'ticker': 'c.ticker',
+            'pe_ratio': 'fm.pe_ratio',
+            'ev_oi': 'ev_oi',
+            'market_cap': 'fm.market_cap',
+            'roce': 'roce',
+            'net_profit_margin': 'net_profit_margin',
+            'revenue': 'i.revenue',
+            'operating_income': 'i.operating_income'
+        }
+
+        sort_column = sort_column_map.get(sort_by, 'c.ticker')
+        order_direction = 'ASC' if sort_order == 'asc' else 'DESC'
+
+        # Handle NULL values in sorting - put them last (MySQL doesn't support NULLS LAST, so we use ISNULL)
+        if sort_by in ['pe_ratio', 'ev_oi', 'roce', 'net_profit_margin']:
+            query += f" ORDER BY ISNULL({sort_column}), {sort_column} {order_direction}"
+        else:
+            query += f" ORDER BY {sort_column} {order_direction}"
+
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute(query, params)
+        results = cursor.fetchall()
+        cursor.close()
+
+        return results
+
+    except Exception as e:
+        print(f"Error filtering companies: {e}")
+        return []
+
 # Forms
 class TickerForm(FlaskForm):
     ticker = StringField('Ticker Symbol', validators=[DataRequired()])
@@ -405,6 +575,40 @@ class ConsolidatedAnalysisForm(FlaskForm):
     from_date = SelectField('From Fiscal Date', validators=[Optional()], coerce=str, choices=[('', 'None')])
     to_date = SelectField('To Fiscal Date', validators=[Optional()], coerce=str, choices=[('', 'None')])
     submit = SubmitField('View Consolidated Analysis')
+
+class PopulateCompaniesForm(FlaskForm):
+    country = StringField('Country Code', validators=[Optional()], description='e.g., US, CA, UK')
+    marketCapLowerLimit = IntegerField('Market Cap Lower Limit', validators=[Optional()], description='Minimum market capitalization')
+    marketCapUpperLimit = IntegerField('Market Cap Upper Limit', validators=[Optional()], description='Maximum market capitalization')
+    limit = IntegerField('Limit', validators=[Optional()], description='Maximum number of stocks to process')
+    period = SelectField('Period', choices=[('annual', 'Annual'), ('quarter', 'Quarterly')], default='annual', validators=[DataRequired()])
+    submit = SubmitField('Populate Companies')
+
+class CompanyScreenerForm(FlaskForm):
+    period = SelectField('Period', choices=[('annual', 'Annual'), ('quarter', 'Quarterly')], default='annual', validators=[DataRequired()])
+    pe_ratio_min = DecimalField('PE Ratio Min', validators=[Optional()], places=2)
+    pe_ratio_max = DecimalField('PE Ratio Max', validators=[Optional()], places=2)
+    ev_oi_min = DecimalField('EV/OI Min', validators=[Optional()], places=2)
+    ev_oi_max = DecimalField('EV/OI Max', validators=[Optional()], places=2)
+    stock_exchange_short_name = StringField('Stock Exchange', validators=[Optional()], description='e.g., NASDAQ, NYSE')
+    market_cap_min = IntegerField('Market Cap Min', validators=[Optional()])
+    market_cap_max = IntegerField('Market Cap Max', validators=[Optional()])
+    roce_min = DecimalField('ROCE Min (%)', validators=[Optional()], places=2)
+    roce_max = DecimalField('ROCE Max (%)', validators=[Optional()], places=2)
+    net_profit_margin_min = DecimalField('Net Profit Margin Min (%)', validators=[Optional()], places=2)
+    net_profit_margin_max = DecimalField('Net Profit Margin Max (%)', validators=[Optional()], places=2)
+    sort_by = SelectField('Sort By', choices=[
+        ('ticker', 'Ticker'),
+        ('pe_ratio', 'PE Ratio'),
+        ('ev_oi', 'EV/OI'),
+        ('market_cap', 'Market Cap'),
+        ('roce', 'ROCE'),
+        ('net_profit_margin', 'Net Profit Margin'),
+        ('revenue', 'Revenue'),
+        ('operating_income', 'Operating Income')
+    ], default='ticker', validators=[DataRequired()])
+    sort_order = SelectField('Sort Order', choices=[('asc', 'Ascending'), ('desc', 'Descending')], default='asc', validators=[DataRequired()])
+    submit = SubmitField('Search Companies')
 
 # Routes
 @app.route('/')
@@ -657,6 +861,224 @@ def consolidated_analysis():
                          form=form,
                          analysis_data=analysis_data,
                          company=company,
+                         error=error)
+
+@app.route('/admin/populate-companies', methods=['GET', 'POST'])
+def populate_companies():
+    form = PopulateCompaniesForm()
+    message = None
+    error = None
+    summary = None
+
+    if form.validate_on_submit():
+        try:
+            log_capture.start_capture()
+
+            # Validate market cap limits
+            if form.marketCapLowerLimit.data and form.marketCapUpperLimit.data:
+                if form.marketCapLowerLimit.data >= form.marketCapUpperLimit.data:
+                    error = "Market Cap Lower Limit must be less than Market Cap Upper Limit"
+                    logs = log_capture.stop_capture()
+                    if logs:
+                        session['recent_logs'] = logs
+                    return render_template('populate_companies.html', form=form, message=message, error=error, summary=summary, recent_logs=session.get('recent_logs', []))
+
+            connection = get_db_connection()
+            api_key = os.getenv('FINANCIAL_MODELING_PREP_API_KEY')
+
+            # Prepare parameters for screen_stocks
+            country = form.country.data if form.country.data else None
+            marketCapLowerLimit = form.marketCapLowerLimit.data if form.marketCapLowerLimit.data else None
+            marketCapUpperLimit = form.marketCapUpperLimit.data if form.marketCapUpperLimit.data else None
+            limit = form.limit.data if form.limit.data else None
+
+            # Call screen_stocks with the form parameters
+            print(f"Screening stocks with parameters: country={country}, marketCapLowerLimit={marketCapLowerLimit}, marketCapUpperLimit={marketCapUpperLimit}, limit={limit}")
+            stocks = FinancialModelingPrepAPI.screen_stocks(
+                api_key=api_key,
+                country=country,
+                marketCapLowerLimit=marketCapLowerLimit,
+                marketCapUpperLimit=marketCapUpperLimit,
+                limit=limit
+            )
+
+            print(f"Found {len(stocks)} stocks from screener")
+
+            if not stocks:
+                error = "No stocks found matching the specified criteria"
+                connection.close()
+                logs = log_capture.stop_capture()
+                if logs:
+                    session['recent_logs'] = logs
+                return render_template('populate_companies.html', form=form, message=message, error=error, summary=summary, recent_logs=session.get('recent_logs', []))
+
+            # Fetch existing ticker symbols from the companies table
+            existing_tickers = Company.fetch_all_tickers(connection)
+
+            # Filter out existing stocks
+            new_stocks = [item for item in stocks if item['symbol'] not in existing_tickers]
+            print(f"Found {len(new_stocks)} new stocks (excluding {len(stocks) - len(new_stocks)} existing)")
+
+            # Initialize summary counters
+            summary = {
+                'total_screened': len(stocks),
+                'new_stocks': len(new_stocks),
+                'existing_stocks': len(stocks) - len(new_stocks),
+                'processed': 0,
+                'skipped_etf_fund': 0,
+                'failed': 0,
+                'errors': []
+            }
+
+            # Process each new stock
+            for stock in new_stocks:
+                # Skip ETFs and funds
+                if stock.get('isEtf') or stock.get('isFund'):
+                    summary['skipped_etf_fund'] += 1
+                    continue
+
+                ticker = stock.get('symbol')
+                if not ticker:
+                    continue
+
+                try:
+                    # Create the company
+                    company = FinancialStatementsController.create_company(connection, ticker, api_key)
+                    if isinstance(company, Company):
+                        print(f"Successfully created company with ticker {ticker}")
+
+                        # Create all financial statements with the selected period
+                        FinancialStatementsController.create_all_financial_statements(
+                            connection,
+                            api_key,
+                            company,
+                            form.period.data
+                        )
+                        print(f"Successfully populated {form.period.data} financial statements for {ticker}")
+                        summary['processed'] += 1
+                    else:
+                        error_msg = f"Could not create company with ticker {ticker}"
+                        print(error_msg)
+                        summary['failed'] += 1
+                        summary['errors'].append(error_msg)
+
+                except Exception as e:
+                    error_msg = f"Error processing {ticker}: {str(e)}"
+                    print(error_msg)
+                    summary['failed'] += 1
+                    summary['errors'].append(error_msg)
+                    # Continue with next stock instead of exiting
+
+            connection.close()
+
+            # Build success message
+            if summary['processed'] > 0:
+                message = f"Successfully processed {summary['processed']} companies"
+                if summary['skipped_etf_fund'] > 0:
+                    message += f", skipped {summary['skipped_etf_fund']} ETFs/funds"
+                if summary['failed'] > 0:
+                    message += f", {summary['failed']} failed"
+                message += f" (Period: {form.period.data})"
+            else:
+                if summary['skipped_etf_fund'] > 0 and summary['new_stocks'] == summary['skipped_etf_fund']:
+                    error = f"All {summary['new_stocks']} new stocks were ETFs or funds and were skipped"
+                elif summary['failed'] > 0:
+                    error = f"Failed to process all {summary['new_stocks']} new stocks"
+                else:
+                    error = "No new companies were processed"
+
+            # Stop capturing and get logs
+            logs = log_capture.stop_capture()
+            if logs:
+                session['recent_logs'] = logs
+
+        except Exception as e:
+            error = f"Error executing populate companies: {str(e)}"
+            if 'connection' in locals():
+                connection.close()
+
+            # Stop capturing and get logs even if there's an error
+            logs = log_capture.stop_capture()
+            if logs:
+                session['recent_logs'] = logs
+
+    # Get recent logs from session
+    recent_logs = session.get('recent_logs', [])
+
+    return render_template('populate_companies.html',
+                         form=form,
+                         message=message,
+                         error=error,
+                         summary=summary,
+                         recent_logs=recent_logs)
+
+@app.route('/admin/company-screener', methods=['GET', 'POST'])
+def company_screener():
+    form = CompanyScreenerForm()
+    companies = None
+    error = None
+    result_count = 0
+
+    if form.validate_on_submit():
+        try:
+            connection = get_db_connection()
+
+            # Get filter values from form
+            pe_ratio_min = form.pe_ratio_min.data if form.pe_ratio_min.data is not None else None
+            pe_ratio_max = form.pe_ratio_max.data if form.pe_ratio_max.data is not None else None
+            ev_oi_min = form.ev_oi_min.data if form.ev_oi_min.data is not None else None
+            ev_oi_max = form.ev_oi_max.data if form.ev_oi_max.data is not None else None
+            stock_exchange_short_name = form.stock_exchange_short_name.data if form.stock_exchange_short_name.data else None
+            market_cap_min = form.market_cap_min.data if form.market_cap_min.data is not None else None
+            market_cap_max = form.market_cap_max.data if form.market_cap_max.data is not None else None
+            roce_min = form.roce_min.data if form.roce_min.data is not None else None
+            roce_max = form.roce_max.data if form.roce_max.data is not None else None
+            net_profit_margin_min = form.net_profit_margin_min.data if form.net_profit_margin_min.data is not None else None
+            net_profit_margin_max = form.net_profit_margin_max.data if form.net_profit_margin_max.data is not None else None
+
+            # Validate min/max ranges
+            if pe_ratio_min is not None and pe_ratio_max is not None and pe_ratio_min > pe_ratio_max:
+                error = "PE Ratio Min must be less than or equal to PE Ratio Max"
+            elif ev_oi_min is not None and ev_oi_max is not None and ev_oi_min > ev_oi_max:
+                error = "EV/OI Min must be less than or equal to EV/OI Max"
+            elif market_cap_min is not None and market_cap_max is not None and market_cap_min > market_cap_max:
+                error = "Market Cap Min must be less than or equal to Market Cap Max"
+            elif roce_min is not None and roce_max is not None and roce_min > roce_max:
+                error = "ROCE Min must be less than or equal to ROCE Max"
+            elif net_profit_margin_min is not None and net_profit_margin_max is not None and net_profit_margin_min > net_profit_margin_max:
+                error = "Net Profit Margin Min must be less than or equal to Net Profit Margin Max"
+            else:
+                # Filter companies
+                companies = filter_companies(
+                    connection,
+                    form.period.data,
+                    pe_ratio_min=pe_ratio_min,
+                    pe_ratio_max=pe_ratio_max,
+                    ev_oi_min=ev_oi_min,
+                    ev_oi_max=ev_oi_max,
+                    stock_exchange_short_name=stock_exchange_short_name,
+                    market_cap_min=market_cap_min,
+                    market_cap_max=market_cap_max,
+                    roce_min=roce_min,
+                    roce_max=roce_max,
+                    net_profit_margin_min=net_profit_margin_min,
+                    net_profit_margin_max=net_profit_margin_max,
+                    sort_by=form.sort_by.data,
+                    sort_order=form.sort_order.data
+                )
+                result_count = len(companies) if companies else 0
+
+            connection.close()
+
+        except Exception as e:
+            error = f"Error filtering companies: {str(e)}"
+            if 'connection' in locals():
+                connection.close()
+
+    return render_template('company_screener.html',
+                         form=form,
+                         companies=companies,
+                         result_count=result_count,
                          error=error)
 
 @app.route('/admin/get-available-dates', methods=['POST'])
