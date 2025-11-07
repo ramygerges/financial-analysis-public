@@ -20,7 +20,7 @@ from models.cash_flow_statement import CashFlowStatement
 load_dotenv()
 
 app = Flask(__name__)
-app.config['SECRET_KEY'] = os.getenv('SECRET_KEY', 'dev-secret-key-change-in-production')
+app.config['SECRET_KEY'] = os.getenv('FLASK_SECRET_KEY', 'dev-secret-key-change-in-production')
 
 # Custom logging class to capture print statements
 class LogCapture:
@@ -199,8 +199,6 @@ def get_consolidated_financial_data(connection, company_id, period, from_date=No
         # Create a dictionary to match data by fiscal date
         data_by_date = {}
 
-        print("ADEEK0")
-
         # Combine all data by fiscal date
         for is_data in income_statements:
             date = is_data.fiscal_date
@@ -211,31 +209,24 @@ def get_consolidated_financial_data(connection, company_id, period, from_date=No
                 'financial_metrics': None
             }
 
-        print("ADEEK1")
-
         for bs_data in balance_sheets:
             date = bs_data.fiscal_date
             if date in data_by_date:
                 data_by_date[date]['balance_sheet'] = bs_data
-
-        print("ADEEK2")
 
         for cf_data in cash_flow_statements:
             date = cf_data.fiscal_date
             if date in data_by_date:
                 data_by_date[date]['cash_flow'] = cf_data
 
-        print("ADEEK3")
-
         for fm_data in financial_metrics:
             date = fm_data.fiscal_date
             if date in data_by_date:
                 data_by_date[date]['financial_metrics'] = fm_data
 
-        print("ADEEK4")
-
         # Calculate metrics for each date
         results = []
+        temp_data = []
         for date, data in sorted(data_by_date.items()):
             # Apply date filtering if specified
             if from_date and date < from_date:
@@ -243,20 +234,21 @@ def get_consolidated_financial_data(connection, company_id, period, from_date=No
             if to_date and date > to_date:
                 continue
 
+            temp_data = data
+
             if all(data.values()):
-                print("ADEEK6")
                 # Only include dates with all data
                 result = calculate_financial_metrics(data, results)
-                print("ADEEK7")
                 results.append(result)
-                print("ADEEK8")
 
-        print("ADEEK5")
+
+
 
         return results
 
     except Exception as e:
         print(f"Error calculating consolidated financial data: {e}")
+        print(temp_data)
         return []
 
 def calculate_financial_metrics(data, previous_results):
@@ -331,7 +323,10 @@ def calculate_financial_metrics(data, previous_results):
         'PE': fm_data.pe_ratio if fm_data.pe_ratio else "N/A",
         'Price': format_decimal(fm_data.market_cap / is_data.weighted_average_shs_out_dil if fm_data.market_cap and is_data.weighted_average_shs_out_dil else None),
         'Limit Price FCF DAxCapex': format_decimal((8 * (cf_data.operating_cash_flow - (abs(cf_data.depreciation_and_amortization or 0) + abs(cf_data.capital_expenditure or 0)) / 2)) / is_data.weighted_average_shs_out_dil if cf_data.operating_cash_flow and is_data.weighted_average_shs_out_dil else None),
-        'Limit Price OI': format_decimal((fm_data.market_cap / is_data.weighted_average_shs_out_dil) * (7 / (fm_data.market_cap / is_data.operating_income)) if fm_data.market_cap and is_data.weighted_average_shs_out_dil and is_data.operating_income else None),
+        'Limit Price OI MCAP': format_decimal((fm_data.market_cap / is_data.weighted_average_shs_out_dil) * (7 / (fm_data.market_cap / is_data.operating_income)) if fm_data.market_cap and is_data.weighted_average_shs_out_dil and is_data.operating_income else None),
+        'Limit Price OI EV': format_decimal((fm_data.market_cap / is_data.weighted_average_shs_out_dil) * (7 / (fm_data.enterprise_value / is_data.operating_income)) if fm_data.market_cap and is_data.weighted_average_shs_out_dil and is_data.operating_income else None),
+        'Limit Market Cap MC/OI': format_large_number((fm_data.market_cap) * (7 / (fm_data.market_cap / is_data.operating_income)) if fm_data.market_cap and is_data.weighted_average_shs_out_dil and is_data.operating_income else None),
+        'Limit Market Cap EV/OI': format_large_number((fm_data.market_cap) * (7 / (fm_data.enterprise_value / is_data.operating_income)) if fm_data.market_cap and is_data.weighted_average_shs_out_dil and is_data.operating_income else None),
         'MCAP/FCF <= 8': format_decimal(fm_data.market_cap / (cf_data.operating_cash_flow - abs(cf_data.capital_expenditure or 0)) if fm_data.market_cap and cf_data.operating_cash_flow else None),
         'EV/OI <= 7': format_decimal(fm_data.enterprise_value / is_data.operating_income if fm_data.enterprise_value and is_data.operating_income else None),
         'Market Cap': format_large_number(fm_data.market_cap),
@@ -365,6 +360,7 @@ def calculate_financial_metrics(data, previous_results):
         'Operating Cash Flow': format_large_number(cf_data.operating_cash_flow),
         'Tangible Book Per Share': fm_data.tangible_book_value_per_share if fm_data.tangible_book_value_per_share else "N/A",
         'Cash & Invest': format_large_number(bs_data.cash_and_short_term_investments),
+        'Cash & Equivalents': format_large_number(bs_data.cash_and_cash_equivalents),
         'Net Cash per Share': format_decimal((bs_data.cash_and_short_term_investments - bs_data.total_liabilities) / is_data.weighted_average_shs_out_dil if bs_data.cash_and_short_term_investments and bs_data.total_liabilities and is_data.weighted_average_shs_out_dil else None),
         'FCF Yield': f"{fm_data.free_cash_flow_yield * 100:.2f}%" if fm_data.free_cash_flow_yield else "N/A",
         'Shares Outstanding': format_large_number(is_data.weighted_average_shs_out_dil),

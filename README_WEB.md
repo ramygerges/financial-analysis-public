@@ -40,7 +40,7 @@ DB_USER=your_database_user
 DB_PASSWORD=your_database_password
 DB_NAME=your_database_name
 FINANCIAL_MODELING_PREP_API_KEY=your_api_key
-SECRET_KEY=your_secret_key_for_flask
+FLASK_SECRET_KEY=your_secret_key_for_flask
 FLASK_PORT=5001
 ```
 
@@ -49,7 +49,7 @@ FLASK_PORT=5001
 python app.py
 ```
 
-The application will be available at `http://localhost:5000`
+The application will be available at `http://localhost:5001`
 
 ## Usage
 

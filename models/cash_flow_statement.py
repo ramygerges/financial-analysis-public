@@ -44,11 +44,7 @@ class CashFlowStatement:
     # The list of fields required by the financial modeling prep API in order to create a cash flow statement record.
     FMP_REQUIRED_FIELDS = [
         'date',
-        'reportedCurrency',
         'netIncome',
-        'operatingCashFlow',
-        'capitalExpenditure',
-        'freeCashFlow',
         'depreciationAndAmortization'
     ]
 

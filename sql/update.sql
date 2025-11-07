@@ -4,7 +4,7 @@ CREATE TABLE companies (
     name VARCHAR(255) NOT NULL,
     ticker VARCHAR(50) NOT NULL,
     market_cap BIGINT,
-    currency VARCHAR(20),
+    currency VARCHAR(20) DEFAULT 'USD',
     industry VARCHAR(100),
     description TEXT,
     stock_exchange VARCHAR(255) NOT NULL,
@@ -18,7 +18,7 @@ CREATE TABLE companies (
 CREATE TABLE income_statements (
     id INT AUTO_INCREMENT PRIMARY KEY,
     company_id INT NOT NULL,
-    currency VARCHAR(10) NOT NULL,
+    currency VARCHAR(10) NOT NULL DEFAULT 'USD',
     period VARCHAR(10) NOT NULL,
     fiscal_date DATE NOT NULL,
     revenue BIGINT NOT NULL,
@@ -60,7 +60,7 @@ CREATE TABLE income_statements (
 CREATE TABLE balance_sheets (
     id INT AUTO_INCREMENT PRIMARY KEY,
     company_id INT NOT NULL,
-    currency VARCHAR(10) NOT NULL,
+    currency VARCHAR(10) NOT NULL DEFAULT 'USD',
     period VARCHAR(10) NOT NULL,
     fiscal_date DATE NOT NULL,
     cash_and_cash_equivalents BIGINT,
@@ -117,7 +117,7 @@ CREATE TABLE balance_sheets (
 CREATE TABLE cash_flow_statements (
     id INT AUTO_INCREMENT PRIMARY KEY,
     company_id INT NOT NULL,
-    currency VARCHAR(10) NOT NULL,
+    currency VARCHAR(10) NOT NULL DEFAULT 'USD',
     period VARCHAR(10) NOT NULL,
     fiscal_date DATE NOT NULL,
     net_income BIGINT NOT NULL,
@@ -147,9 +147,9 @@ CREATE TABLE cash_flow_statements (
     net_change_in_cash BIGINT,
     cash_at_end_of_period BIGINT,
     cash_at_beginning_of_period BIGINT,
-    operating_cash_flow BIGINT NOT NULL,
-    capital_expenditure BIGINT NOT NULL,
-    free_cash_flow BIGINT NOT NULL,
+    operating_cash_flow BIGINT,
+    capital_expenditure BIGINT,
+    free_cash_flow BIGINT,
     created TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE,
     UNIQUE (company_id, fiscal_date, period)

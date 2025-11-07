@@ -44,7 +44,6 @@ class IncomeStatement:
     # The list of fields required by the financial modeling prep API in order to create an income statement record.
     FMP_REQUIRED_FIELDS = [
         'date',
-        'reportedCurrency',
         'revenue',
         'costOfRevenue',
         'grossProfit',

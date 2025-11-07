@@ -59,7 +59,6 @@ class BalanceSheet:
     # The list of fields required by the financial modeling prep API in order to create a balance sheet record.
     FMP_REQUIRED_FIELDS = [
         'date',
-        'reportedCurrency',
         'totalCurrentAssets',
         'propertyPlantEquipmentNet',
         'totalNonCurrentAssets',
