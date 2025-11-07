@@ -16,7 +16,9 @@ api_key = os.getenv('FINANCIAL_MODELING_PREP_API_KEY')
 STOCKS_TO_SCREEN_LIMIT = 0
 
 # Get the list of stocks that we screened for.
-stocks = FinancialModelingPrepAPI.screen_stocks(api_key=api_key)
+stocks = FinancialModelingPrepAPI.screen_stocks(
+    api_key=api_key
+)
 
 try:
 

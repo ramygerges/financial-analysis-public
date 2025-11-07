@@ -41,13 +41,17 @@ class FinancialModelingPrepAPI():
 
 ### NEW METHODS
     @staticmethod
-    def screen_stocks(api_key: str, marketCapLowerLimit: int=None, marketCapUpperLimit: int=None, limit: int=None)->List[object]:
+    def screen_stocks(api_key: str, country: str=None, marketCapLowerLimit: int=None, marketCapUpperLimit: int=None, limit: int=None)->List[object]:
 
         # Define the required query parameters.
         query_parameters = [
             ('apikey', api_key),
             ('isActivelyTrading', True)
         ]
+
+        # Add the country query parameter if it is set.
+        if country is not None:
+            query_parameters.append(('country', country))
 
         # Add the market cap lower limit query parameter if it is set.
         if marketCapLowerLimit is not None:
