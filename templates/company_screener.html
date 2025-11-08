@@ -78,8 +78,8 @@
 
                     <div class="mb-3">
                         {{ form.stock_exchange_short_name.label(class="form-label") }}
-                        {{ form.stock_exchange_short_name(class="form-control", placeholder="e.g., NASDAQ, NYSE") }}
-                        <small class="form-text text-muted">Leave empty for all exchanges</small>
+                        {{ form.stock_exchange_short_name(class="form-control", placeholder="e.g., NASDAQ, NYSE or NASDAQ; NYSE") }}
+                        <small class="form-text text-muted">Enter one or more exchanges separated by commas or semicolons (e.g., NASDAQ, NYSE, AMEX). Leave empty for all exchanges.</small>
                     </div>
 
                     <h6 class="mb-3">Market Cap</h6>

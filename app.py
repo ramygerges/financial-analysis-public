@@ -401,6 +401,9 @@ def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, e
     """
     Filter and sort companies based on financial metrics.
 
+    Args:
+        stock_exchange_short_name: Can be a single string or a list of strings for multiple exchanges
+
     Returns a list of dictionaries with company and financial data.
     """
     try:
@@ -487,8 +490,17 @@ def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, e
             params.append(float(ev_oi_max))
 
         if stock_exchange_short_name:
-            where_conditions.append("c.stock_exchange_short_name = %s")
-            params.append(stock_exchange_short_name)
+            # Handle both single string and list of exchanges
+            if isinstance(stock_exchange_short_name, str):
+                exchanges = [stock_exchange_short_name]
+            else:
+                exchanges = stock_exchange_short_name
+
+            if exchanges:
+                # Create placeholders for IN clause
+                placeholders = ','.join(['%s'] * len(exchanges))
+                where_conditions.append(f"c.stock_exchange_short_name IN ({placeholders})")
+                params.extend(exchanges)
 
         if market_cap_min is not None:
             where_conditions.append("fm.market_cap >= %s")
@@ -1034,7 +1046,13 @@ def company_screener():
             pe_ratio_max = form.pe_ratio_max.data if form.pe_ratio_max.data is not None else None
             ev_oi_min = form.ev_oi_min.data if form.ev_oi_min.data is not None else None
             ev_oi_max = form.ev_oi_max.data if form.ev_oi_max.data is not None else None
-            stock_exchange_short_name = form.stock_exchange_short_name.data if form.stock_exchange_short_name.data else None
+            # Parse stock exchange input - support multiple exchanges separated by comma or semicolon
+            stock_exchange_short_name = None
+            if form.stock_exchange_short_name.data:
+                # Split by both comma and semicolon, strip whitespace, filter empty strings
+                exchanges = [e.strip() for e in form.stock_exchange_short_name.data.replace(';', ',').split(',') if e.strip()]
+                if exchanges:
+                    stock_exchange_short_name = exchanges
             market_cap_min = form.market_cap_min.data if form.market_cap_min.data is not None else None
             market_cap_max = form.market_cap_max.data if form.market_cap_max.data is not None else None
             roce_min = form.roce_min.data if form.roce_min.data is not None else None
