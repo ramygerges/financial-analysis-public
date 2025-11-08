@@ -29,6 +29,19 @@
                         {% endif %}
                     </div>
 
+                    <div class="mb-3">
+                        {{ form.exclude_seen.label(class="form-label") }}
+                        {{ form.exclude_seen(class="form-select") }}
+                        <small class="form-text text-muted">Hide companies you've already marked as seen</small>
+                        {% if form.exclude_seen.errors %}
+                            <div class="text-danger">
+                                {% for error in form.exclude_seen.errors %}
+                                    <small>{{ error }}</small>
+                                {% endfor %}
+                            </div>
+                        {% endif %}
+                    </div>
+
                     <hr>
 
                     <h6 class="mb-3">PE Ratio</h6>
@@ -162,6 +175,7 @@
                         <table class="table table-striped table-hover">
                             <thead class="table-light" style="position: sticky; top: 0; z-index: 10; background-color: #f8f9fa; box-shadow: 0 2px 2px -1px rgba(0, 0, 0, 0.1);">
                                 <tr>
+                                    <th style="background-color: #f8f9fa; border-bottom: 2px solid #dee2e6; width: 50px;"></th>
                                     <th style="background-color: #f8f9fa; border-bottom: 2px solid #dee2e6;">Ticker</th>
                                     <th style="background-color: #f8f9fa; border-bottom: 2px solid #dee2e6;">Name</th>
                                     <th style="background-color: #f8f9fa; border-bottom: 2px solid #dee2e6;">Industry</th>
@@ -179,7 +193,21 @@
                             </thead>
                             <tbody>
                                 {% for company in companies %}
-                                <tr>
+                                <tr id="company-row-{{ company.company_id }}">
+                                    <td style="text-align: center;">
+                                        <button
+                                            type="button"
+                                            class="btn btn-sm mark-seen-btn"
+                                            data-company-id="{{ company.company_id }}"
+                                            style="border: none; background: none; padding: 0; cursor: pointer;"
+                                            title="{% if company.seen %}Mark as unseen{% else %}Mark as seen{% endif %}">
+                                            {% if company.seen %}
+                                                <i class="fas fa-check-circle text-success"></i>
+                                            {% else %}
+                                                <i class="far fa-eye text-primary"></i>
+                                            {% endif %}
+                                        </button>
+                                    </td>
                                     <td><strong>{{ company.ticker }}</strong></td>
                                     <td>{{ company.name }}</td>
                                     <td>{{ company.industry if company.industry else 'N/A' }}</td>
@@ -259,5 +287,57 @@
         {% endif %}
     </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    // Handle mark as seen button clicks
+    document.querySelectorAll('.mark-seen-btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            const companyId = this.getAttribute('data-company-id');
+            const row = document.getElementById('company-row-' + companyId);
+            const icon = this.querySelector('i');
+
+            // Disable button during request
+            this.disabled = true;
+
+            // Make AJAX request
+            fetch('/admin/mark-company-seen/' + companyId, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                }
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    // Fade out and remove the row
+                    row.style.transition = 'opacity 0.3s';
+                    row.style.opacity = '0';
+                    setTimeout(function() {
+                        row.remove();
+                        // Update result count if displayed
+                        const resultCountElement = document.querySelector('.card-header h5');
+                        if (resultCountElement) {
+                            const currentCount = parseInt(resultCountElement.textContent.match(/\d+/)[0]);
+                            const newCount = Math.max(0, currentCount - 1);
+                            resultCountElement.textContent = resultCountElement.textContent.replace(/\d+/, newCount);
+                        }
+                    }, 300);
+                } else {
+                    alert('Error: ' + (data.error || 'Failed to mark company as seen'));
+                    this.disabled = false;
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                alert('Error marking company as seen');
+                this.disabled = false;
+            });
+        });
+    });
+});
+</script>
 {% endblock %}
 

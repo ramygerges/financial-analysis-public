@@ -397,7 +397,7 @@ def get_db_connection():
 def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, ev_oi_min=None, ev_oi_max=None,
                      stock_exchange_short_name=None, market_cap_min=None, market_cap_max=None,
                      roce_min=None, roce_max=None, net_profit_margin_min=None, net_profit_margin_max=None,
-                     sort_by='ticker', sort_order='asc'):
+                     exclude_seen=False, sort_by='ticker', sort_order='asc'):
     """
     Filter and sort companies based on financial metrics.
 
@@ -412,6 +412,7 @@ def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, e
             c.ticker,
             c.name,
             c.industry,
+            c.seen,
             c.stock_exchange_short_name,
             i.fiscal_date,
             i.revenue,
@@ -513,6 +514,10 @@ def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, e
             where_conditions.append("((i.net_income / NULLIF(i.revenue, 0)) * 100) <= %s")
             params.append(float(net_profit_margin_max))
 
+        # Add exclude_seen filter
+        if exclude_seen:
+            where_conditions.append("(c.seen IS NULL OR c.seen = 0 OR c.seen = FALSE)")
+
         # Add WHERE conditions to query
         if where_conditions:
             where_clause = " AND " + " AND ".join(where_conditions)
@@ -586,6 +591,7 @@ class PopulateCompaniesForm(FlaskForm):
 
 class CompanyScreenerForm(FlaskForm):
     period = SelectField('Period', choices=[('annual', 'Annual'), ('quarter', 'Quarterly')], default='annual', validators=[DataRequired()])
+    exclude_seen = SelectField('Exclude Seen Companies', choices=[('false', 'No'), ('true', 'Yes')], default='true', validators=[DataRequired()])
     pe_ratio_min = DecimalField('PE Ratio Min', validators=[Optional()], places=2)
     pe_ratio_max = DecimalField('PE Ratio Max', validators=[Optional()], places=2)
     ev_oi_min = DecimalField('EV/OI Min', validators=[Optional()], places=2)
@@ -1035,6 +1041,7 @@ def company_screener():
             roce_max = form.roce_max.data if form.roce_max.data is not None else None
             net_profit_margin_min = form.net_profit_margin_min.data if form.net_profit_margin_min.data is not None else None
             net_profit_margin_max = form.net_profit_margin_max.data if form.net_profit_margin_max.data is not None else None
+            exclude_seen = form.exclude_seen.data == 'true' if hasattr(form, 'exclude_seen') and form.exclude_seen.data else True
 
             # Validate min/max ranges
             if pe_ratio_min is not None and pe_ratio_max is not None and pe_ratio_min > pe_ratio_max:
@@ -1063,6 +1070,7 @@ def company_screener():
                     roce_max=roce_max,
                     net_profit_margin_min=net_profit_margin_min,
                     net_profit_margin_max=net_profit_margin_max,
+                    exclude_seen=exclude_seen,
                     sort_by=form.sort_by.data,
                     sort_order=form.sort_order.data
                 )
@@ -1080,6 +1088,28 @@ def company_screener():
                          companies=companies,
                          result_count=result_count,
                          error=error)
+
+@app.route('/admin/mark-company-seen/<int:company_id>', methods=['POST'])
+def mark_company_seen(company_id):
+    """Mark a company as seen"""
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor()
+
+        # Update the seen column to 1
+        update_query = "UPDATE companies SET seen = 1 WHERE id = %s"
+        cursor.execute(update_query, (company_id,))
+        connection.commit()
+
+        cursor.close()
+        connection.close()
+
+        return jsonify({'success': True, 'message': 'Company marked as seen'})
+
+    except Exception as e:
+        if 'connection' in locals():
+            connection.close()
+        return jsonify({'success': False, 'error': str(e)}), 500
 
 @app.route('/admin/get-available-dates', methods=['POST'])
 def get_available_dates_ajax():
