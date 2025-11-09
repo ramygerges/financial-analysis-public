@@ -2,7 +2,10 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Optional, List
 import pandas as pd
+import logging
 from mysql.connector import Error
+
+logger = logging.getLogger(__name__)
 
 @dataclass
 class Company:
@@ -125,7 +128,7 @@ class Company:
             records = cursor.fetchall()
             return records
         except Error as e:
-            print(f"Error fetching records: {e}")
+            logger.error(f"Error fetching records: {e}")
             return []
         finally:
             cursor.close()
@@ -143,7 +146,7 @@ class Company:
             # Convert the list of tuples to a set of ticker symbols
             return set(record[0] for record in records)
         except Error as e:
-            print(f"Error: {e}")
+            logger.error(f"Error: {e}")
             return set()
         finally:
             cursor.close()
@@ -169,11 +172,11 @@ class Company:
 
             if record:
                 return cls.from_dict(record)
-            print(f"Company with ticker '{ticker}' not found.")
+            logger.debug(f"Company with ticker '{ticker}' not found.")
             return None
 
         except Error as e:
-            print(f"Error fetching company with ticker {ticker}: {e}")
+            logger.error(f"Error fetching company with ticker {ticker}: {e}")
             return None
         finally:
             cursor.close()
@@ -202,7 +205,7 @@ class Company:
             return None
 
         except Error as e:
-            print(f"Error fetching company with ID {company_id}: {e}")
+            logger.error(f"Error fetching company with ID {company_id}: {e}")
             return None
         finally:
             cursor.close()
@@ -243,7 +246,7 @@ class Company:
             self.id = cursor.lastrowid
 
         except Error as e:
-            print(f'Error: {e}')
+            logger.error(f'Error: {e}')
             connection.rollback()
         finally:
             cursor.close()

@@ -1,6 +1,9 @@
 from dataclasses import dataclass, field, asdict
 from datetime import date, datetime
 from typing import Optional
+import logging
+
+logger = logging.getLogger(__name__)
 
 @dataclass
 class BalanceSheet:
@@ -69,9 +72,6 @@ class BalanceSheet:
         'totalStockholdersEquity',
     ]
 
-    # TODO: Create a list of FMP balance sheet fields to this class's properties?
-    # TODO: Create the list of require balance sheet fields?
-
     def insert_into_db(self, connection):
         query = """
         INSERT INTO balance_sheets (
@@ -119,7 +119,7 @@ class BalanceSheet:
             self.id = cursor.lastrowid
         except Exception as e:
             connection.rollback()
-            print(f"Error inserting into database: {e}")
+            logger.error(f"Error inserting into database: {e}")
 
     def fetch_fiscal_dates_for_company_and_period(connection, company_id: int, period: str):
             query = """
@@ -170,7 +170,7 @@ class BalanceSheet:
             return balance_sheets
 
         except Exception as e:
-            print(f"Error fetching balance sheets for company {company_id}: {e}")
+            logger.error(f"Error fetching balance sheets for company {company_id}: {e}")
             return []
         finally:
             cursor.close()
@@ -210,7 +210,7 @@ class BalanceSheet:
             return balance_sheets
 
         except Exception as e:
-            print(f"Error fetching balance sheets for company {company_id} and period {period}: {e}")
+            logger.error(f"Error fetching balance sheets for company {company_id} and period {period}: {e}")
             return []
         finally:
             cursor.close()

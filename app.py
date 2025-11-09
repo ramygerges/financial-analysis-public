@@ -7,6 +7,8 @@ import os
 import sys
 import io
 import numbers
+import logging
+from logging.handlers import RotatingFileHandler
 from datetime import datetime
 from dotenv import load_dotenv
 from financial_statements_controller import FinancialStatementsController
@@ -19,6 +21,51 @@ from financial_modeling_prep_api import FinancialModelingPrepAPI
 
 # Load environment variables
 load_dotenv()
+
+def setup_logging():
+    """Configure logging to both file and console"""
+    # Create logs directory if it doesn't exist
+    log_dir = '.logs'
+    os.makedirs(log_dir, exist_ok=True)
+
+    # Configure logging format
+    log_format = '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    date_format = '%Y-%m-%d %H:%M:%S'
+
+    # File handler with rotation (10MB max, keep 5 backup files)
+    file_handler = RotatingFileHandler(
+        os.path.join(log_dir, 'app.log'),
+        maxBytes=10*1024*1024,  # 10MB
+        backupCount=5
+    )
+    file_handler.setLevel(logging.DEBUG)
+    file_handler.setFormatter(logging.Formatter(log_format, date_format))
+
+    # Console handler (for development)
+    console_handler = logging.StreamHandler()
+    console_handler.setLevel(logging.INFO)
+    console_handler.setFormatter(logging.Formatter(log_format, date_format))
+
+    # Root logger configuration
+    root_logger = logging.getLogger()
+    root_logger.setLevel(logging.DEBUG)
+
+    # Remove existing handlers to avoid duplicates
+    root_logger.handlers.clear()
+
+    root_logger.addHandler(file_handler)
+    root_logger.addHandler(console_handler)
+
+    # Suppress verbose logging from third-party libraries
+    logging.getLogger('urllib3').setLevel(logging.WARNING)
+    logging.getLogger('urllib3.connectionpool').setLevel(logging.WARNING)
+    logging.getLogger('requests').setLevel(logging.WARNING)
+    logging.getLogger('requests.packages.urllib3').setLevel(logging.WARNING)
+
+    return root_logger
+
+# Setup logging
+logger = setup_logging()
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = os.getenv('FLASK_SECRET_KEY', 'dev-secret-key-change-in-production')
@@ -34,22 +81,36 @@ def format_number_filter(value):
     except (ValueError, TypeError):
         return 'N/A'
 
-# Custom logging class to capture print statements
+# Custom logging class to capture print statements and log messages for web UI
 class LogCapture:
     def __init__(self):
         self.logs = []
         self.original_stdout = sys.stdout
         self.string_buffer = io.StringIO()
+        self.log_handler = None
 
     def start_capture(self):
-        """Start capturing print statements"""
+        """Start capturing print statements and log messages"""
         self.logs = []
         self.string_buffer = io.StringIO()
         sys.stdout = self.string_buffer
 
+        # Also capture logging output
+        self.log_handler = logging.StreamHandler(self.string_buffer)
+        self.log_handler.setLevel(logging.DEBUG)
+        formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s', '%H:%M:%S')
+        self.log_handler.setFormatter(formatter)
+        logging.getLogger().addHandler(self.log_handler)
+
     def stop_capture(self):
         """Stop capturing and return the captured logs"""
         sys.stdout = self.original_stdout
+
+        # Remove log handler
+        if self.log_handler:
+            logging.getLogger().removeHandler(self.log_handler)
+            self.log_handler = None
+
         captured_output = self.string_buffer.getvalue()
         self.string_buffer.close()
 
@@ -59,8 +120,12 @@ class LogCapture:
 
         for line in lines:
             if line.strip():  # Only add non-empty lines
-                timestamp = datetime.now().strftime('%H:%M:%S')
-                timestamped_logs.append(f"[{timestamp}] {line}")
+                # If line already has a timestamp, use it; otherwise add one
+                if ' - ' in line and ':' in line.split(' - ')[0]:
+                    timestamped_logs.append(line)
+                else:
+                    timestamp = datetime.now().strftime('%H:%M:%S')
+                    timestamped_logs.append(f"[{timestamp}] {line}")
 
         return timestamped_logs
 
@@ -108,7 +173,7 @@ def delete_financial_statements(connection, company_id, period, from_date=None, 
         """
         cursor.execute(delete_income_sql, (company_id, period))
         deleted_counts['income_statements'] = cursor.rowcount
-        print(f"Deleted {cursor.rowcount} income statements")
+        logging.info(f"Deleted {cursor.rowcount} income statements")
 
         # Delete balance sheets
         delete_balance_sql = f"""
@@ -117,7 +182,7 @@ def delete_financial_statements(connection, company_id, period, from_date=None, 
         """
         cursor.execute(delete_balance_sql, (company_id, period))
         deleted_counts['balance_sheets'] = cursor.rowcount
-        print(f"Deleted {cursor.rowcount} balance sheets")
+        logging.info(f"Deleted {cursor.rowcount} balance sheets")
 
         # Delete cash flow statements
         delete_cash_flow_sql = f"""
@@ -126,7 +191,7 @@ def delete_financial_statements(connection, company_id, period, from_date=None, 
         """
         cursor.execute(delete_cash_flow_sql, (company_id, period))
         deleted_counts['cash_flow_statements'] = cursor.rowcount
-        print(f"Deleted {cursor.rowcount} cash flow statements")
+        logging.info(f"Deleted {cursor.rowcount} cash flow statements")
 
         # Delete financial metrics
         delete_metrics_sql = f"""
@@ -135,7 +200,7 @@ def delete_financial_statements(connection, company_id, period, from_date=None, 
         """
         cursor.execute(delete_metrics_sql, (company_id, period))
         deleted_counts['financial_metrics'] = cursor.rowcount
-        print(f"Deleted {cursor.rowcount} financial metrics")
+        logging.info(f"Deleted {cursor.rowcount} financial metrics")
 
         connection.commit()
         cursor.close()
@@ -143,7 +208,7 @@ def delete_financial_statements(connection, company_id, period, from_date=None, 
         return deleted_counts
 
     except Exception as e:
-        print(f"Error deleting financial statements: {e}")
+        logging.error(f"Error deleting financial statements: {e}")
         connection.rollback()
         raise e
 
@@ -180,7 +245,7 @@ def get_available_dates(connection, company_id, period):
         return date_choices
 
     except Exception as e:
-        print(f"Error getting available dates: {e}")
+        logging.error(f"Error getting available dates: {e}")
         return [('', 'None')]
 
 def get_consolidated_financial_data(connection, company_id, period, from_date=None, to_date=None):
@@ -259,8 +324,8 @@ def get_consolidated_financial_data(connection, company_id, period, from_date=No
         return results
 
     except Exception as e:
-        print(f"Error calculating consolidated financial data: {e}")
-        print(temp_data)
+        logging.error(f"Error calculating consolidated financial data: {e}")
+        logging.debug(f"Temp data: {temp_data}")
         return []
 
 def calculate_financial_metrics(data, previous_results):
@@ -314,10 +379,10 @@ def calculate_financial_metrics(data, previous_results):
         prev_revenue_raw = previous_results[-1].get('_revenue_raw', 0)
         prev_operating_income_raw = previous_results[-1].get('_operating_income_raw', 0)
 
-        print(f"DEBUG: Current revenue: {is_data.revenue} (type: {type(is_data.revenue)})")
-        print(f"DEBUG: Previous revenue: {prev_revenue_raw} (type: {type(prev_revenue_raw)})")
-        print(f"DEBUG: Current operating income: {is_data.operating_income} (type: {type(is_data.operating_income)})")
-        print(f"DEBUG: Previous operating income: {prev_operating_income_raw} (type: {type(prev_operating_income_raw)})")
+        logging.debug(f"Current revenue: {is_data.revenue} (type: {type(is_data.revenue)})")
+        logging.debug(f"Previous revenue: {prev_revenue_raw} (type: {type(prev_revenue_raw)})")
+        logging.debug(f"Current operating income: {is_data.operating_income} (type: {type(is_data.operating_income)})")
+        logging.debug(f"Previous operating income: {prev_operating_income_raw} (type: {type(prev_operating_income_raw)})")
 
         if prev_revenue_raw and prev_revenue_raw != 0 and is_data.revenue:
             revenue_growth_rate = ((is_data.revenue - prev_revenue_raw) / prev_revenue_raw) * 100
@@ -566,7 +631,7 @@ def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, e
         return results
 
     except Exception as e:
-        print(f"Error filtering companies: {e}")
+        logging.error(f"Error filtering companies: {e}")
         return []
 
 # Forms
@@ -728,7 +793,7 @@ def delete_statements():
                     form.to_date.data = selected_to_date
             connection.close()
         except Exception as e:
-            print(f"Error populating date choices: {e}")
+            logging.error(f"Error populating date choices: {e}")
 
     if form.validate_on_submit():
         try:
@@ -838,7 +903,7 @@ def consolidated_analysis():
                     form.to_date.data = selected_to_date
             connection.close()
         except Exception as e:
-            print(f"Error populating date choices: {e}")
+            logging.error(f"Error populating date choices: {e}")
 
     if form.validate_on_submit():
         try:
@@ -911,7 +976,7 @@ def populate_companies():
             limit = form.limit.data if form.limit.data else None
 
             # Call screen_stocks with the form parameters
-            print(f"Screening stocks with parameters: country={country}, marketCapLowerLimit={marketCapLowerLimit}, marketCapUpperLimit={marketCapUpperLimit}, limit={limit}")
+            logging.info(f"Screening stocks with parameters: country={country}, marketCapLowerLimit={marketCapLowerLimit}, marketCapUpperLimit={marketCapUpperLimit}, limit={limit}")
             stocks = FinancialModelingPrepAPI.screen_stocks(
                 api_key=api_key,
                 country=country,
@@ -920,7 +985,7 @@ def populate_companies():
                 limit=limit
             )
 
-            print(f"Found {len(stocks)} stocks from screener")
+            logging.info(f"Found {len(stocks)} stocks from screener")
 
             if not stocks:
                 error = "No stocks found matching the specified criteria"
@@ -935,7 +1000,7 @@ def populate_companies():
 
             # Filter out existing stocks
             new_stocks = [item for item in stocks if item['symbol'] not in existing_tickers]
-            print(f"Found {len(new_stocks)} new stocks (excluding {len(stocks) - len(new_stocks)} existing)")
+            logging.info(f"Found {len(new_stocks)} new stocks (excluding {len(stocks) - len(new_stocks)} existing)")
 
             # Initialize summary counters
             summary = {
@@ -963,7 +1028,7 @@ def populate_companies():
                     # Create the company
                     company = FinancialStatementsController.create_company(connection, ticker, api_key)
                     if isinstance(company, Company):
-                        print(f"Successfully created company with ticker {ticker}")
+                        logging.info(f"Successfully created company with ticker {ticker}")
 
                         # Create all financial statements with the selected period
                         FinancialStatementsController.create_all_financial_statements(
@@ -972,17 +1037,17 @@ def populate_companies():
                             company,
                             form.period.data
                         )
-                        print(f"Successfully populated {form.period.data} financial statements for {ticker}")
+                        logging.info(f"Successfully populated {form.period.data} financial statements for {ticker}")
                         summary['processed'] += 1
                     else:
                         error_msg = f"Could not create company with ticker {ticker}"
-                        print(error_msg)
+                        logging.warning(error_msg)
                         summary['failed'] += 1
                         summary['errors'].append(error_msg)
 
                 except Exception as e:
                     error_msg = f"Error processing {ticker}: {str(e)}"
-                    print(error_msg)
+                    logging.error(error_msg)
                     summary['failed'] += 1
                     summary['errors'].append(error_msg)
                     # Continue with next stock instead of exiting

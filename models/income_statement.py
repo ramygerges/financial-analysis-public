@@ -1,6 +1,9 @@
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Optional
+import logging
+
+logger = logging.getLogger(__name__)
 
 @dataclass
 class IncomeStatement:
@@ -88,7 +91,7 @@ class IncomeStatement:
             self.id = cursor.lastrowid
         except Exception as e:
             connection.rollback()
-            print(f"Error inserting into database: {e}")
+            logger.error(f"Error inserting into database: {e}")
 
     def fetch_fiscal_dates_for_company_and_period(connection, company_id: int, period: str):
         query = """
@@ -139,7 +142,7 @@ class IncomeStatement:
             return income_statements
 
         except Exception as e:
-            print(f"Error fetching income statements for company {company_id}: {e}")
+            logger.error(f"Error fetching income statements for company {company_id}: {e}")
             return []
         finally:
             cursor.close()
@@ -179,7 +182,7 @@ class IncomeStatement:
             return income_statements
 
         except Exception as e:
-            print(f"Error fetching income statements for company {company_id} and period {period}: {e}")
+            logger.error(f"Error fetching income statements for company {company_id} and period {period}: {e}")
             return []
         finally:
             cursor.close()
