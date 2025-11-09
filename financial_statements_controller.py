@@ -29,13 +29,25 @@ class FinancialStatementsController():
         # If the company profile was found...
         if company_profile is not None:
 
+            # Handle exchange field - use exchangeShortName as fallback if exchange is None
+            exchange = company_profile.get('exchange')
+            if not exchange or len(str(exchange).strip()) == 0:
+                # Fallback to exchangeShortName if exchange is missing
+                exchange = company_profile.get('exchangeShortName', '')
+
             # Confirm that all the required fields are present.
             required_fields_valid = True
             for required_field in Company.FMP_REQUIRED_FIELDS:
-                if required_field not in company_profile or company_profile[required_field] is None or len(company_profile[required_field]) == 0:
+                field_value = company_profile.get(required_field)
+                # Special handling for 'exchange' field - use fallback value
+                if required_field == 'exchange':
+                    field_value = exchange
+
+                if field_value is None or len(str(field_value).strip()) == 0:
                     print(f'The required field "{required_field}" is either missing or not valid for the company:')
                     print(company_profile)
                     required_fields_valid = False
+                    break
 
             # If the required fields are set and valid...
             if required_fields_valid:
@@ -48,7 +60,7 @@ class FinancialStatementsController():
                     currency = company_profile['currency'] if 'currency' in company_profile and isinstance(company_profile['currency'], str) and len(company_profile['currency']) > 0 else None,
                     industry = company_profile['industry'] if 'industry' in company_profile and isinstance(company_profile['industry'], str) and len(company_profile['industry']) > 0 else None,
                     description = company_profile['description'] if 'description' in company_profile and isinstance(company_profile['description'], str) and len(company_profile['description']) > 0 else None,
-                    stock_exchange = company_profile['exchange'],
+                    stock_exchange = exchange,
                     stock_exchange_short_name = company_profile['exchangeShortName'],
                     full_time_employees = int(company_profile['fullTimeEmployees']) if 'fullTimeEmployees' in company_profile and company_profile['fullTimeEmployees'] is not None and company_profile['fullTimeEmployees'].isdigit() and int(company_profile['fullTimeEmployees']) > 0 else None
                 )

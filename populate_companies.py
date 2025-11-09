@@ -49,20 +49,27 @@ try:
             # Get the stock's ticker.
             ticker = stock.get('symbol')
 
-            # Create the company
-            company = FinancialStatementsController.create_company(connection, ticker, api_key)
-            if isinstance(company, Company):
-                print(f"Successfully created company with ticker {ticker}")
-            else:
-                print(f"Could not add company with ticker {ticker}")
-                sys.exit()
+            try:
+                # Create the company
+                company = FinancialStatementsController.create_company(connection, ticker, api_key)
+                if isinstance(company, Company):
+                    print(f"Successfully created company with ticker {ticker}")
 
-            FinancialStatementsController.create_all_financial_statements(
-                connection,
-                api_key,
-                company,
-                'annual'
-            )
+                    # Create all financial statements
+                    FinancialStatementsController.create_all_financial_statements(
+                        connection,
+                        api_key,
+                        company,
+                        'annual'
+                    )
+                    print(f"Successfully populated annual financial statements for {ticker}")
+                else:
+                    print(f"Could not add company with ticker {ticker} - skipping")
+                    continue
+
+            except Exception as e:
+                print(f"Error processing {ticker}: {str(e)} - skipping")
+                continue
 
     # If the connection was unsuccessful, let the user know.
     else:
