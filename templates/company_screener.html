@@ -42,6 +42,38 @@
                         {% endif %}
                     </div>
 
+                    <h6 class="mb-3">Fiscal Year Range</h6>
+                    <div class="row">
+                        <div class="col-6">
+                            <div class="mb-3">
+                                {{ form.fiscal_year_min.label(class="form-label") }}
+                                {{ form.fiscal_year_min(class="form-control", placeholder="e.g., 2020", type="number", min="1900", max="2100") }}
+                                <small class="form-text text-muted">Minimum fiscal year (inclusive). Leave empty for no minimum.</small>
+                                {% if form.fiscal_year_min.errors %}
+                                    <div class="text-danger">
+                                        {% for error in form.fiscal_year_min.errors %}
+                                            <small>{{ error }}</small>
+                                        {% endfor %}
+                                    </div>
+                                {% endif %}
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <div class="mb-3">
+                                {{ form.fiscal_year_max.label(class="form-label") }}
+                                {{ form.fiscal_year_max(class="form-control", placeholder="e.g., 2023", type="number", min="1900", max="2100") }}
+                                <small class="form-text text-muted">Maximum fiscal year (inclusive). Leave empty for no maximum.</small>
+                                {% if form.fiscal_year_max.errors %}
+                                    <div class="text-danger">
+                                        {% for error in form.fiscal_year_max.errors %}
+                                            <small>{{ error }}</small>
+                                        {% endfor %}
+                                    </div>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+
                     <hr>
 
                     <h6 class="mb-3">PE Ratio</h6>

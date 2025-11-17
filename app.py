@@ -248,6 +248,49 @@ def get_available_dates(connection, company_id, period):
         logging.error(f"Error getting available dates: {e}")
         return [('', 'None')]
 
+def get_all_available_fiscal_dates(connection, period):
+    """
+    Get all unique fiscal dates across all companies for a given period.
+    Returns a list of tuples (date_str, date_str) for use in SelectField choices.
+    """
+    try:
+        cursor = connection.cursor()
+        query = """
+            SELECT DISTINCT fiscal_date
+            FROM income_statements
+            WHERE period = %s
+            ORDER BY fiscal_date DESC
+        """
+        cursor.execute(query, (period,))
+        results = cursor.fetchall()
+        cursor.close()
+
+        # Convert to list of tuples with "None" as default
+        date_choices = [('', 'None')]
+        for row in results:
+            date = row[0]  # Get the first (and only) column
+            # Handle different date formats
+            if isinstance(date, datetime.date):
+                date_str = date.strftime('%Y-%m-%d')
+            elif isinstance(date, datetime.datetime):
+                date_str = date.date().strftime('%Y-%m-%d')
+            elif isinstance(date, str):
+                # If it's already a string, use it as-is (should be YYYY-MM-DD format)
+                date_str = date
+            else:
+                # Try to convert to string
+                date_str = str(date)
+            date_choices.append((date_str, date_str))
+
+        logging.debug(f"Found {len(date_choices) - 1} fiscal dates for period {period}")
+        return date_choices
+
+    except Exception as e:
+        logging.error(f"Error getting all available fiscal dates: {e}")
+        import traceback
+        logging.error(traceback.format_exc())
+        return [('', 'None')]
+
 def get_consolidated_financial_data(connection, company_id, period, from_date=None, to_date=None):
     """
     Calculate consolidated financial data similar to the SQL query.
@@ -415,7 +458,7 @@ def calculate_financial_metrics(data, previous_results):
         'Revenue Growth Rate': f"{revenue_growth_rate:.2f}%" if revenue_growth_rate is not None else "N/A",
         'ROE': f"{fm_data.return_on_equity * 100:.2f}%" if fm_data.return_on_equity else "N/A",
         'ROA': f"{fm_data.return_on_tangible_assets * 100:.2f}%" if fm_data.return_on_tangible_assets else "N/A",
-        'ROCE': format_percentage(is_data.operating_income / (bs_data.total_assets - bs_data.total_current_liabilities) * 100) if is_data.operating_income and bs_data.total_assets and bs_data.total_current_liabilities else "N/A",
+        'ROCE': format_percentage(is_data.operating_income / (bs_data.total_assets - bs_data.total_current_liabilities) * 100) if is_data.operating_income is not None and bs_data.total_assets is not None and bs_data.total_current_liabilities is not None else "N/A",
         'FCFROCE D&A & capex': format_percentage((cf_data.operating_cash_flow - (abs(cf_data.depreciation_and_amortization or 0) + abs(cf_data.capital_expenditure or 0)) / 2) / (bs_data.total_assets - bs_data.total_current_liabilities) * 100) if cf_data.operating_cash_flow and bs_data.total_assets and bs_data.total_current_liabilities else "N/A",
         'Operating Income': format_large_number(is_data.operating_income),
         'Net Income': format_large_number(is_data.net_income),
@@ -462,7 +505,7 @@ def get_db_connection():
 def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, ev_oi_min=None, ev_oi_max=None,
                      stock_exchange_short_name=None, market_cap_min=None, market_cap_max=None,
                      roce_min=None, roce_max=None, net_profit_margin_min=None, net_profit_margin_max=None,
-                     exclude_seen=False, sort_by='ticker', sort_order='asc'):
+                     exclude_seen=False, fiscal_year_min=None, fiscal_year_max=None, sort_by='ticker', sort_order='asc'):
     """
     Filter and sort companies based on financial metrics.
 
@@ -595,6 +638,14 @@ def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, e
         if exclude_seen:
             where_conditions.append("(c.seen IS NULL OR c.seen = 0 OR c.seen = FALSE)")
 
+        # Add fiscal year filters
+        if fiscal_year_min is not None:
+            where_conditions.append("YEAR(i.fiscal_date) >= %s")
+            params.append(int(fiscal_year_min))
+        if fiscal_year_max is not None:
+            where_conditions.append("YEAR(i.fiscal_date) <= %s")
+            params.append(int(fiscal_year_max))
+
         # Add WHERE conditions to query
         if where_conditions:
             where_clause = " AND " + " AND ".join(where_conditions)
@@ -669,6 +720,8 @@ class PopulateCompaniesForm(FlaskForm):
 class CompanyScreenerForm(FlaskForm):
     period = SelectField('Period', choices=[('annual', 'Annual'), ('quarter', 'Quarterly')], default='annual', validators=[DataRequired()])
     exclude_seen = SelectField('Exclude Seen Companies', choices=[('false', 'No'), ('true', 'Yes')], default='true', validators=[DataRequired()])
+    fiscal_year_min = IntegerField('Minimum Fiscal Year', validators=[Optional()])
+    fiscal_year_max = IntegerField('Maximum Fiscal Year', validators=[Optional()])
     pe_ratio_min = DecimalField('PE Ratio Min', validators=[Optional()], places=2)
     pe_ratio_max = DecimalField('PE Ratio Max', validators=[Optional()], places=2)
     ev_oi_min = DecimalField('EV/OI Min', validators=[Optional()], places=2)
@@ -1125,6 +1178,8 @@ def company_screener():
             net_profit_margin_min = form.net_profit_margin_min.data if form.net_profit_margin_min.data is not None else None
             net_profit_margin_max = form.net_profit_margin_max.data if form.net_profit_margin_max.data is not None else None
             exclude_seen = form.exclude_seen.data == 'true' if hasattr(form, 'exclude_seen') and form.exclude_seen.data else True
+            fiscal_year_min = form.fiscal_year_min.data if form.fiscal_year_min.data is not None else None
+            fiscal_year_max = form.fiscal_year_max.data if form.fiscal_year_max.data is not None else None
 
             # Validate min/max ranges
             if pe_ratio_min is not None and pe_ratio_max is not None and pe_ratio_min > pe_ratio_max:
@@ -1137,6 +1192,8 @@ def company_screener():
                 error = "ROCE Min must be less than or equal to ROCE Max"
             elif net_profit_margin_min is not None and net_profit_margin_max is not None and net_profit_margin_min > net_profit_margin_max:
                 error = "Net Profit Margin Min must be less than or equal to Net Profit Margin Max"
+            elif fiscal_year_min is not None and fiscal_year_max is not None and fiscal_year_min > fiscal_year_max:
+                error = "Minimum Fiscal Year must be less than or equal to Maximum Fiscal Year"
             else:
                 # Filter companies
                 companies = filter_companies(
@@ -1154,6 +1211,8 @@ def company_screener():
                     net_profit_margin_min=net_profit_margin_min,
                     net_profit_margin_max=net_profit_margin_max,
                     exclude_seen=exclude_seen,
+                    fiscal_year_min=fiscal_year_min,
+                    fiscal_year_max=fiscal_year_max,
                     sort_by=form.sort_by.data,
                     sort_order=form.sort_order.data
                 )
