@@ -74,6 +74,38 @@
                         </div>
                     </div>
 
+                    <h6 class="mb-3">Market Cap vs Cash</h6>
+                    <div class="row">
+                        <div class="col-6">
+                            <div class="mb-3">
+                                {{ form.market_cap_less_than_cash.label(class="form-label") }}
+                                {{ form.market_cap_less_than_cash(class="form-select") }}
+                                <small class="form-text text-muted">Filter companies where market cap is less than cash and short-term investments</small>
+                                {% if form.market_cap_less_than_cash.errors %}
+                                    <div class="text-danger">
+                                        {% for error in form.market_cap_less_than_cash.errors %}
+                                            <small>{{ error }}</small>
+                                        {% endfor %}
+                                    </div>
+                                {% endif %}
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <div class="mb-3">
+                                {{ form.market_cap_less_than_net_cash.label(class="form-label") }}
+                                {{ form.market_cap_less_than_net_cash(class="form-select") }}
+                                <small class="form-text text-muted">Filter companies where market cap is less than net cash (cash - long term debt)</small>
+                                {% if form.market_cap_less_than_net_cash.errors %}
+                                    <div class="text-danger">
+                                        {% for error in form.market_cap_less_than_net_cash.errors %}
+                                            <small>{{ error }}</small>
+                                        {% endfor %}
+                                    </div>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+
                     <hr>
 
                     <h6 class="mb-3">PE Ratio</h6>

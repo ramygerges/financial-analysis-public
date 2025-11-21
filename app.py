@@ -505,7 +505,9 @@ def get_db_connection():
 def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, ev_oi_min=None, ev_oi_max=None,
                      stock_exchange_short_name=None, market_cap_min=None, market_cap_max=None,
                      roce_min=None, roce_max=None, net_profit_margin_min=None, net_profit_margin_max=None,
-                     exclude_seen=False, fiscal_year_min=None, fiscal_year_max=None, sort_by='ticker', sort_order='asc'):
+                     exclude_seen=False, fiscal_year_min=None, fiscal_year_max=None,
+                     market_cap_less_than_cash=None, market_cap_less_than_net_cash=None,
+                     sort_by='ticker', sort_order='asc'):
     """
     Filter and sort companies based on financial metrics.
 
@@ -646,6 +648,19 @@ def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, e
             where_conditions.append("YEAR(i.fiscal_date) <= %s")
             params.append(int(fiscal_year_max))
 
+        # Add market cap vs cash filters
+        if market_cap_less_than_cash == 'true':
+            where_conditions.append("fm.market_cap < bs.cash_and_short_term_investments")
+            where_conditions.append("bs.cash_and_short_term_investments IS NOT NULL")
+        elif market_cap_less_than_cash == 'false':
+            where_conditions.append("(fm.market_cap >= bs.cash_and_short_term_investments OR bs.cash_and_short_term_investments IS NULL)")
+
+        if market_cap_less_than_net_cash == 'true':
+            where_conditions.append("fm.market_cap < (bs.cash_and_short_term_investments - COALESCE(bs.long_term_debt, 0))")
+            where_conditions.append("bs.cash_and_short_term_investments IS NOT NULL")
+        elif market_cap_less_than_net_cash == 'false':
+            where_conditions.append("(fm.market_cap >= (bs.cash_and_short_term_investments - COALESCE(bs.long_term_debt, 0)) OR bs.cash_and_short_term_investments IS NULL)")
+
         # Add WHERE conditions to query
         if where_conditions:
             where_clause = " AND " + " AND ".join(where_conditions)
@@ -722,6 +737,8 @@ class CompanyScreenerForm(FlaskForm):
     exclude_seen = SelectField('Exclude Seen Companies', choices=[('false', 'No'), ('true', 'Yes')], default='true', validators=[DataRequired()])
     fiscal_year_min = IntegerField('Minimum Fiscal Year', validators=[Optional()])
     fiscal_year_max = IntegerField('Maximum Fiscal Year', validators=[Optional()])
+    market_cap_less_than_cash = SelectField('Market Cap < Cash', choices=[('', 'Any'), ('true', 'Yes'), ('false', 'No')], default='', validators=[Optional()])
+    market_cap_less_than_net_cash = SelectField('Market Cap < Net Cash', choices=[('', 'Any'), ('true', 'Yes'), ('false', 'No')], default='', validators=[Optional()])
     pe_ratio_min = DecimalField('PE Ratio Min', validators=[Optional()], places=2)
     pe_ratio_max = DecimalField('PE Ratio Max', validators=[Optional()], places=2)
     ev_oi_min = DecimalField('EV/OI Min', validators=[Optional()], places=2)
@@ -1180,6 +1197,8 @@ def company_screener():
             exclude_seen = form.exclude_seen.data == 'true' if hasattr(form, 'exclude_seen') and form.exclude_seen.data else True
             fiscal_year_min = form.fiscal_year_min.data if form.fiscal_year_min.data is not None else None
             fiscal_year_max = form.fiscal_year_max.data if form.fiscal_year_max.data is not None else None
+            market_cap_less_than_cash = form.market_cap_less_than_cash.data if form.market_cap_less_than_cash.data else None
+            market_cap_less_than_net_cash = form.market_cap_less_than_net_cash.data if form.market_cap_less_than_net_cash.data else None
 
             # Validate min/max ranges
             if pe_ratio_min is not None and pe_ratio_max is not None and pe_ratio_min > pe_ratio_max:
@@ -1213,6 +1232,8 @@ def company_screener():
                     exclude_seen=exclude_seen,
                     fiscal_year_min=fiscal_year_min,
                     fiscal_year_max=fiscal_year_max,
+                    market_cap_less_than_cash=market_cap_less_than_cash,
+                    market_cap_less_than_net_cash=market_cap_less_than_net_cash,
                     sort_by=form.sort_by.data,
                     sort_order=form.sort_order.data
                 )
