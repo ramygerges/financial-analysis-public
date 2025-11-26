@@ -72,6 +72,19 @@
                         </div>
                     </div>
 
+                    <div class="mb-3">
+                        {{ form.conversion_multiplier.label(class="form-label") }}
+                        {{ form.conversion_multiplier(class="form-control", placeholder="e.g., 1.25 for EUR to USD") }}
+                        {% if form.conversion_multiplier.errors %}
+                            <div class="text-danger">
+                                {% for error in form.conversion_multiplier.errors %}
+                                    <small>{{ error }}</small>
+                                {% endfor %}
+                            </div>
+                        {% endif %}
+                        <small class="form-text text-muted">{{ form.conversion_multiplier.description }}</small>
+                    </div>
+
                     <div class="d-grid">
                         {{ form.submit(class="btn btn-primary") }}
                     </div>
