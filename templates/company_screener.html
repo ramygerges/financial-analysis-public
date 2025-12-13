@@ -106,6 +106,22 @@
                         </div>
                     </div>
 
+                    <h6 class="mb-3">Book Value vs Price</h6>
+                    <div class="mb-3">
+                        <div class="form-check">
+                            {{ form.tangible_book_greater_than_price(class="form-check-input") }}
+                            {{ form.tangible_book_greater_than_price.label(class="form-check-label") }}
+                        </div>
+                        <small class="form-text text-muted">Filter companies where tangible book value per share is greater than price per share</small>
+                        {% if form.tangible_book_greater_than_price.errors %}
+                            <div class="text-danger">
+                                {% for error in form.tangible_book_greater_than_price.errors %}
+                                    <small>{{ error }}</small>
+                                {% endfor %}
+                            </div>
+                        {% endif %}
+                    </div>
+
                     <hr>
 
                     <h6 class="mb-3">PE Ratio</h6>

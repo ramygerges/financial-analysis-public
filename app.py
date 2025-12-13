@@ -1,6 +1,6 @@
 from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, session
 from flask_wtf import FlaskForm
-from wtforms import StringField, SelectField, SubmitField, DateField, IntegerField, DecimalField
+from wtforms import StringField, SelectField, SubmitField, DateField, IntegerField, DecimalField, BooleanField
 from wtforms.validators import DataRequired, Optional
 import mysql.connector
 import os
@@ -570,6 +570,7 @@ def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, e
                      roce_min=None, roce_max=None, net_profit_margin_min=None, net_profit_margin_max=None,
                      exclude_seen=False, fiscal_year_min=None, fiscal_year_max=None,
                      market_cap_less_than_cash=None, market_cap_less_than_net_cash=None,
+                     tangible_book_greater_than_price=False,
                      sort_by='ticker', sort_order='asc'):
     """
     Filter and sort companies based on financial metrics.
@@ -724,6 +725,14 @@ def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, e
         elif market_cap_less_than_net_cash == 'false':
             where_conditions.append("(fm.market_cap >= (bs.cash_and_short_term_investments - COALESCE(bs.long_term_debt, 0)) OR bs.cash_and_short_term_investments IS NULL)")
 
+        # Add tangible book per share > price per share filter
+        if tangible_book_greater_than_price:
+            where_conditions.append("fm.tangible_book_value_per_share > (fm.market_cap / NULLIF(i.weighted_average_shs_out_dil, 0))")
+            where_conditions.append("fm.tangible_book_value_per_share IS NOT NULL")
+            where_conditions.append("fm.market_cap IS NOT NULL")
+            where_conditions.append("i.weighted_average_shs_out_dil IS NOT NULL")
+            where_conditions.append("i.weighted_average_shs_out_dil > 0")
+
         # Add WHERE conditions to query
         if where_conditions:
             where_clause = " AND " + " AND ".join(where_conditions)
@@ -803,6 +812,7 @@ class CompanyScreenerForm(FlaskForm):
     fiscal_year_max = IntegerField('Maximum Fiscal Year', validators=[Optional()])
     market_cap_less_than_cash = SelectField('Market Cap < Cash', choices=[('', 'Any'), ('true', 'Yes'), ('false', 'No')], default='', validators=[Optional()])
     market_cap_less_than_net_cash = SelectField('Market Cap < Net Cash', choices=[('', 'Any'), ('true', 'Yes'), ('false', 'No')], default='', validators=[Optional()])
+    tangible_book_greater_than_price = BooleanField('Tangible Book Per Share > Price Per Share', validators=[Optional()], default=False)
     pe_ratio_min = DecimalField('PE Ratio Min', validators=[Optional()], places=2)
     pe_ratio_max = DecimalField('PE Ratio Max', validators=[Optional()], places=2)
     ev_oi_min = DecimalField('EV/OI Min', validators=[Optional()], places=2)
@@ -1276,6 +1286,7 @@ def company_screener():
             fiscal_year_max = form.fiscal_year_max.data if form.fiscal_year_max.data is not None else None
             market_cap_less_than_cash = form.market_cap_less_than_cash.data if form.market_cap_less_than_cash.data else None
             market_cap_less_than_net_cash = form.market_cap_less_than_net_cash.data if form.market_cap_less_than_net_cash.data else None
+            tangible_book_greater_than_price = form.tangible_book_greater_than_price.data if form.tangible_book_greater_than_price.data else False
 
             # Validate min/max ranges
             if pe_ratio_min is not None and pe_ratio_max is not None and pe_ratio_min > pe_ratio_max:
@@ -1311,6 +1322,7 @@ def company_screener():
                     fiscal_year_max=fiscal_year_max,
                     market_cap_less_than_cash=market_cap_less_than_cash,
                     market_cap_less_than_net_cash=market_cap_less_than_net_cash,
+                    tangible_book_greater_than_price=tangible_book_greater_than_price,
                     sort_by=form.sort_by.data,
                     sort_order=form.sort_order.data
                 )
