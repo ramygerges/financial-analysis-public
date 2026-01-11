@@ -122,6 +122,38 @@
                         {% endif %}
                     </div>
 
+                    <h6 class="mb-3">Operating Income vs Market Cap</h6>
+                    <div class="mb-3">
+                        <div class="form-check">
+                            {{ form.operating_income_greater_than_market_cap(class="form-check-input") }}
+                            {{ form.operating_income_greater_than_market_cap.label(class="form-check-label") }}
+                        </div>
+                        <small class="form-text text-muted">Filter companies where operating income is greater than market cap</small>
+                        {% if form.operating_income_greater_than_market_cap.errors %}
+                            <div class="text-danger">
+                                {% for error in form.operating_income_greater_than_market_cap.errors %}
+                                    <small>{{ error }}</small>
+                                {% endfor %}
+                            </div>
+                        {% endif %}
+                    </div>
+
+                    <h6 class="mb-3">Market Cap vs Working Capital</h6>
+                    <div class="mb-3">
+                        <div class="form-check">
+                            {{ form.market_cap_less_than_working_capital(class="form-check-input") }}
+                            {{ form.market_cap_less_than_working_capital.label(class="form-check-label") }}
+                        </div>
+                        <small class="form-text text-muted">Filter companies where market cap is less than working capital (current assets - current liabilities)</small>
+                        {% if form.market_cap_less_than_working_capital.errors %}
+                            <div class="text-danger">
+                                {% for error in form.market_cap_less_than_working_capital.errors %}
+                                    <small>{{ error }}</small>
+                                {% endfor %}
+                            </div>
+                        {% endif %}
+                    </div>
+
                     <hr>
 
                     <h6 class="mb-3">PE Ratio</h6>

@@ -539,6 +539,7 @@ def calculate_financial_metrics(data, previous_results, conversion_multiplier=No
         'D&A': format_large_number(safe_multiply(cf_data.depreciation_and_amortization or 0, conversion_multiplier)),
         'Retained Earnings': format_large_number(safe_multiply(bs_data.retained_earnings or 0, conversion_multiplier)),
         'Cap Empl': format_large_number(safe_multiply(bs_data.total_assets, conversion_multiplier) - safe_multiply(bs_data.total_current_liabilities, conversion_multiplier)),
+        'Working Capital': format_large_number(safe_multiply(bs_data.total_current_assets - bs_data.total_current_liabilities, conversion_multiplier)),
         'Total Assets': format_large_number(safe_multiply(bs_data.total_assets, conversion_multiplier)),
         'Current Assets': format_large_number(safe_multiply(bs_data.total_current_assets, conversion_multiplier)),
         'Cash & Invest': format_large_number(safe_multiply(bs_data.cash_and_short_term_investments or 0, conversion_multiplier)),
@@ -818,6 +819,8 @@ class CompanyScreenerForm(FlaskForm):
     market_cap_less_than_cash = SelectField('Market Cap < Cash', choices=[('', 'Any'), ('true', 'Yes'), ('false', 'No')], default='', validators=[Optional()])
     market_cap_less_than_net_cash = SelectField('Market Cap < Net Cash', choices=[('', 'Any'), ('true', 'Yes'), ('false', 'No')], default='', validators=[Optional()])
     tangible_book_greater_than_price = BooleanField('Tangible Book Per Share > Price Per Share', validators=[Optional()], default=False)
+    operating_income_greater_than_market_cap = BooleanField('Operating Income > Market Cap', validators=[Optional()], default=False)
+    market_cap_less_than_working_capital = BooleanField('Market Cap < Working Capital', validators=[Optional()], default=False)
     pe_ratio_min = DecimalField('PE Ratio Min', validators=[Optional()], places=2)
     pe_ratio_max = DecimalField('PE Ratio Max', validators=[Optional()], places=2)
     ev_oi_min = DecimalField('EV/OI Min', validators=[Optional()], places=2)
@@ -1292,6 +1295,8 @@ def company_screener():
             market_cap_less_than_cash = form.market_cap_less_than_cash.data if form.market_cap_less_than_cash.data else None
             market_cap_less_than_net_cash = form.market_cap_less_than_net_cash.data if form.market_cap_less_than_net_cash.data else None
             tangible_book_greater_than_price = form.tangible_book_greater_than_price.data if form.tangible_book_greater_than_price.data else False
+            operating_income_greater_than_market_cap = form.operating_income_greater_than_market_cap.data if form.operating_income_greater_than_market_cap.data else False
+            market_cap_less_than_working_capital = form.market_cap_less_than_working_capital.data if form.market_cap_less_than_working_capital.data else False
 
             # Validate min/max ranges
             if pe_ratio_min is not None and pe_ratio_max is not None and pe_ratio_min > pe_ratio_max:
@@ -1328,6 +1333,8 @@ def company_screener():
                     market_cap_less_than_cash=market_cap_less_than_cash,
                     market_cap_less_than_net_cash=market_cap_less_than_net_cash,
                     tangible_book_greater_than_price=tangible_book_greater_than_price,
+                    operating_income_greater_than_market_cap=operating_income_greater_than_market_cap,
+                    market_cap_less_than_working_capital=market_cap_less_than_working_capital,
                     sort_by=form.sort_by.data,
                     sort_order=form.sort_order.data
                 )
