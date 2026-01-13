@@ -631,7 +631,18 @@ def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, e
                      AND i.revenue > 0
                 THEN (i.net_income / i.revenue) * 100
                 ELSE NULL
-            END as net_profit_margin
+            END as net_profit_margin,
+            CASE
+                WHEN i.weighted_average_shs_out_dil IS NOT NULL
+                     AND i.weighted_average_shs_out_dil > 0
+                     AND i5.weighted_average_shs_out_dil IS NOT NULL
+                     AND i5.weighted_average_shs_out_dil > 0
+                     AND DATEDIFF(i.fiscal_date, i5.fiscal_date) >= 365 * 4.5
+                     AND DATEDIFF(i.fiscal_date, i5.fiscal_date) <= 365 * 5.5
+                THEN (POW(i.weighted_average_shs_out_dil / i5.weighted_average_shs_out_dil,
+                          1.0 / (DATEDIFF(i.fiscal_date, i5.fiscal_date) / 365.0)) - 1.0) * 100
+                ELSE NULL
+            END as shares_buyback_cagr_5y
         FROM companies c
         INNER JOIN income_statements i ON i.company_id = c.id
         INNER JOIN balance_sheets bs ON bs.company_id = c.id
@@ -646,11 +657,30 @@ def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, e
             WHERE period = %s
             GROUP BY company_id
         ) latest ON latest.company_id = c.id AND latest.max_fiscal_date = i.fiscal_date
+        LEFT JOIN (
+            SELECT i2.company_id, i2.fiscal_date, i2.weighted_average_shs_out_dil,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY i2.company_id
+                       ORDER BY ABS(DATEDIFF(i2.fiscal_date, DATE_SUB(max_dates.max_fiscal_date, INTERVAL 5 YEAR)))
+                   ) as rn
+            FROM income_statements i2
+            INNER JOIN (
+                SELECT company_id, MAX(fiscal_date) as max_fiscal_date
+                FROM income_statements
+                WHERE period = %s
+                GROUP BY company_id
+            ) max_dates ON max_dates.company_id = i2.company_id
+            WHERE i2.period = %s
+              AND i2.weighted_average_shs_out_dil IS NOT NULL
+              AND DATEDIFF(max_dates.max_fiscal_date, i2.fiscal_date) >= 365 * 4.5
+              AND DATEDIFF(max_dates.max_fiscal_date, i2.fiscal_date) <= 365 * 5.5
+        ) i5 ON i5.company_id = c.id AND i5.rn = 1
         WHERE i.period = %s
         """
 
         # Initialize params with period for subquery and main WHERE clause
-        params = [period, period]
+        # Additional periods for the 5-year-ago income statement subquery
+        params = [period, period, period, period, period]  # latest subquery, i5 max_dates subquery, i5 main WHERE, main WHERE
 
         # Build additional WHERE conditions
         where_conditions = []

@@ -315,6 +315,7 @@
                                     <th style="background-color: #f8f9fa; border-bottom: 2px solid #dee2e6;">Market Cap</th>
                                     <th style="background-color: #f8f9fa; border-bottom: 2px solid #dee2e6;">ROCE (%)</th>
                                     <th style="background-color: #f8f9fa; border-bottom: 2px solid #dee2e6;">Net Profit Margin (%)</th>
+                                    <th style="background-color: #f8f9fa; border-bottom: 2px solid #dee2e6;">5Y Share buyback CAGR</th>
                                     <th style="background-color: #f8f9fa; border-bottom: 2px solid #dee2e6;">Revenue</th>
                                     <th style="background-color: #f8f9fa; border-bottom: 2px solid #dee2e6;">Operating Income</th>
                                 </tr>
@@ -367,6 +368,13 @@
                                     </td>
                                     <td>{{ "%.2f"|format(company.roce) if company.roce else 'N/A' }}</td>
                                     <td>{{ "%.2f"|format(company.net_profit_margin) if company.net_profit_margin else 'N/A' }}</td>
+                                    <td>
+                                        {% if company.shares_buyback_cagr_5y is not none %}
+                                            {{ "%.2f"|format(company.shares_buyback_cagr_5y) }}%
+                                        {% else %}
+                                            N/A
+                                        {% endif %}
+                                    </td>
                                     <td>
                                         {% if company.revenue %}
                                             {% if company.revenue >= 1000000000000 %}
