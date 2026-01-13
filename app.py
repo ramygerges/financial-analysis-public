@@ -759,7 +759,7 @@ def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, e
         # Add shares dropping at 5% CAGR filter
         if shares_dropping_cagr_5pct:
             # Filter for companies where shares CAGR <= -0.05 (dropping at 5% or more)
-            # This checks if there exists an income statement from 2.5-3.5 years ago
+            # This checks if there exists an income statement from 4.5-5.5 years ago
             # where the CAGR calculation shows a drop of 5% or more
             where_conditions.append("""
                 EXISTS (
@@ -771,8 +771,8 @@ def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, e
                       AND i3.weighted_average_shs_out_dil > 0
                       AND i.weighted_average_shs_out_dil IS NOT NULL
                       AND i.weighted_average_shs_out_dil > 0
-                      AND DATEDIFF(i.fiscal_date, i3.fiscal_date) >= 365 * 2.5
-                      AND DATEDIFF(i.fiscal_date, i3.fiscal_date) <= 365 * 3.5
+                      AND DATEDIFF(i.fiscal_date, i3.fiscal_date) >= 365 * 4.5
+                      AND DATEDIFF(i.fiscal_date, i3.fiscal_date) <= 365 * 5.5
                       AND POW(i.weighted_average_shs_out_dil / i3.weighted_average_shs_out_dil,
                               1.0 / (DATEDIFF(i.fiscal_date, i3.fiscal_date) / 365.0)) - 1.0 <= -0.05
                 )
@@ -861,7 +861,7 @@ class CompanyScreenerForm(FlaskForm):
     tangible_book_greater_than_price = BooleanField('Tangible Book Per Share > Price Per Share', validators=[Optional()], default=False)
     operating_income_greater_than_market_cap = BooleanField('Operating Income > Market Cap', validators=[Optional()], default=False)
     market_cap_less_than_working_capital = BooleanField('Market Cap < Working Capital', validators=[Optional()], default=False)
-    shares_dropping_cagr_5pct = BooleanField('Shares Dropping at 5% CAGR (3 years)', validators=[Optional()], default=False)
+    shares_dropping_cagr_5pct = BooleanField('Shares Dropping at 5% CAGR (5 years)', validators=[Optional()], default=False)
     pe_ratio_min = DecimalField('PE Ratio Min', validators=[Optional()], places=2)
     pe_ratio_max = DecimalField('PE Ratio Max', validators=[Optional()], places=2)
     ev_oi_min = DecimalField('EV/OI Min', validators=[Optional()], places=2)
