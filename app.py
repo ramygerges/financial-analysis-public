@@ -679,8 +679,8 @@ def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, e
         """
 
         # Initialize params with period for subquery and main WHERE clause
-        # Additional periods for the 5-year-ago income statement subquery
-        params = [period, period, period, period, period]  # latest subquery, i5 max_dates subquery, i5 main WHERE, main WHERE
+        # Base query needs 4 periods: latest subquery, i5 max_dates subquery, i5 main WHERE, main WHERE
+        params = [period, period, period, period]
 
         # Build additional WHERE conditions
         where_conditions = []
