@@ -577,6 +577,9 @@ def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, e
                      exclude_seen=False, fiscal_year_min=None, fiscal_year_max=None,
                      market_cap_less_than_cash=None, market_cap_less_than_net_cash=None,
                      tangible_book_greater_than_price=False,
+                     operating_income_greater_than_market_cap=False,
+                     market_cap_less_than_working_capital=False,
+                     shares_dropping_cagr_5pct=False,
                      sort_by='ticker', sort_order='asc'):
     """
     Filter and sort companies based on financial metrics.
@@ -739,6 +742,43 @@ def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, e
             where_conditions.append("i.weighted_average_shs_out_dil IS NOT NULL")
             where_conditions.append("i.weighted_average_shs_out_dil > 0")
 
+        # Add operating income > market cap filter
+        if operating_income_greater_than_market_cap:
+            where_conditions.append("i.operating_income > fm.market_cap")
+            where_conditions.append("i.operating_income IS NOT NULL")
+            where_conditions.append("fm.market_cap IS NOT NULL")
+
+        # Add market cap < working capital filter
+        if market_cap_less_than_working_capital:
+            where_conditions.append("fm.market_cap < (bs.total_current_assets - bs.total_current_liabilities)")
+            where_conditions.append("fm.market_cap IS NOT NULL")
+            where_conditions.append("bs.total_current_assets IS NOT NULL")
+            where_conditions.append("bs.total_current_liabilities IS NOT NULL")
+            where_conditions.append("(bs.total_current_assets - bs.total_current_liabilities) > 0")
+
+        # Add shares dropping at 5% CAGR filter
+        if shares_dropping_cagr_5pct:
+            # Filter for companies where shares CAGR <= -0.05 (dropping at 5% or more)
+            # This checks if there exists an income statement from 2.5-3.5 years ago
+            # where the CAGR calculation shows a drop of 5% or more
+            where_conditions.append("""
+                EXISTS (
+                    SELECT 1
+                    FROM income_statements i3
+                    WHERE i3.company_id = c.id
+                      AND i3.period = %s
+                      AND i3.weighted_average_shs_out_dil IS NOT NULL
+                      AND i3.weighted_average_shs_out_dil > 0
+                      AND i.weighted_average_shs_out_dil IS NOT NULL
+                      AND i.weighted_average_shs_out_dil > 0
+                      AND DATEDIFF(i.fiscal_date, i3.fiscal_date) >= 365 * 2.5
+                      AND DATEDIFF(i.fiscal_date, i3.fiscal_date) <= 365 * 3.5
+                      AND POW(i.weighted_average_shs_out_dil / i3.weighted_average_shs_out_dil,
+                              1.0 / (DATEDIFF(i.fiscal_date, i3.fiscal_date) / 365.0)) - 1.0 <= -0.05
+                )
+            """)
+            params.append(period)
+
         # Add WHERE conditions to query
         if where_conditions:
             where_clause = " AND " + " AND ".join(where_conditions)
@@ -821,6 +861,7 @@ class CompanyScreenerForm(FlaskForm):
     tangible_book_greater_than_price = BooleanField('Tangible Book Per Share > Price Per Share', validators=[Optional()], default=False)
     operating_income_greater_than_market_cap = BooleanField('Operating Income > Market Cap', validators=[Optional()], default=False)
     market_cap_less_than_working_capital = BooleanField('Market Cap < Working Capital', validators=[Optional()], default=False)
+    shares_dropping_cagr_5pct = BooleanField('Shares Dropping at 5% CAGR (3 years)', validators=[Optional()], default=False)
     pe_ratio_min = DecimalField('PE Ratio Min', validators=[Optional()], places=2)
     pe_ratio_max = DecimalField('PE Ratio Max', validators=[Optional()], places=2)
     ev_oi_min = DecimalField('EV/OI Min', validators=[Optional()], places=2)
@@ -1297,6 +1338,7 @@ def company_screener():
             tangible_book_greater_than_price = form.tangible_book_greater_than_price.data if form.tangible_book_greater_than_price.data else False
             operating_income_greater_than_market_cap = form.operating_income_greater_than_market_cap.data if form.operating_income_greater_than_market_cap.data else False
             market_cap_less_than_working_capital = form.market_cap_less_than_working_capital.data if form.market_cap_less_than_working_capital.data else False
+            shares_dropping_cagr_5pct = form.shares_dropping_cagr_5pct.data if form.shares_dropping_cagr_5pct.data else False
 
             # Validate min/max ranges
             if pe_ratio_min is not None and pe_ratio_max is not None and pe_ratio_min > pe_ratio_max:
@@ -1335,6 +1377,7 @@ def company_screener():
                     tangible_book_greater_than_price=tangible_book_greater_than_price,
                     operating_income_greater_than_market_cap=operating_income_greater_than_market_cap,
                     market_cap_less_than_working_capital=market_cap_less_than_working_capital,
+                    shares_dropping_cagr_5pct=shares_dropping_cagr_5pct,
                     sort_by=form.sort_by.data,
                     sort_order=form.sort_order.data
                 )

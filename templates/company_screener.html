@@ -154,6 +154,22 @@
                         {% endif %}
                     </div>
 
+                    <h6 class="mb-3">Shares Outstanding Trend</h6>
+                    <div class="mb-3">
+                        <div class="form-check">
+                            {{ form.shares_dropping_cagr_5pct(class="form-check-input") }}
+                            {{ form.shares_dropping_cagr_5pct.label(class="form-check-label") }}
+                        </div>
+                        <small class="form-text text-muted">Filter companies where weighted average shares outstanding (diluted) has been dropping at a CAGR of 5% or more over the past 3 years</small>
+                        {% if form.shares_dropping_cagr_5pct.errors %}
+                            <div class="text-danger">
+                                {% for error in form.shares_dropping_cagr_5pct.errors %}
+                                    <small>{{ error }}</small>
+                                {% endfor %}
+                            </div>
+                        {% endif %}
+                    </div>
+
                     <hr>
 
                     <h6 class="mb-3">PE Ratio</h6>
