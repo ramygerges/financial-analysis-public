@@ -824,6 +824,7 @@ def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, e
             'market_cap': 'fm.market_cap',
             'roce': 'roce',
             'net_profit_margin': 'net_profit_margin',
+            'shares_buyback_cagr_5y': 'shares_buyback_cagr_5y',
             'revenue': 'i.revenue',
             'operating_income': 'i.operating_income'
         }
@@ -832,7 +833,7 @@ def filter_companies(connection, period, pe_ratio_min=None, pe_ratio_max=None, e
         order_direction = 'ASC' if sort_order == 'asc' else 'DESC'
 
         # Handle NULL values in sorting - put them last (MySQL doesn't support NULLS LAST, so we use ISNULL)
-        if sort_by in ['pe_ratio', 'ev_oi', 'roce', 'net_profit_margin']:
+        if sort_by in ['pe_ratio', 'ev_oi', 'roce', 'net_profit_margin', 'shares_buyback_cagr_5y']:
             query += f" ORDER BY ISNULL({sort_column}), {sort_column} {order_direction}"
         else:
             query += f" ORDER BY {sort_column} {order_direction}"
@@ -910,6 +911,7 @@ class CompanyScreenerForm(FlaskForm):
         ('market_cap', 'Market Cap'),
         ('roce', 'ROCE'),
         ('net_profit_margin', 'Net Profit Margin'),
+        ('shares_buyback_cagr_5y', '5Y Share buyback CAGR'),
         ('revenue', 'Revenue'),
         ('operating_income', 'Operating Income')
     ], default='ticker', validators=[DataRequired()])
