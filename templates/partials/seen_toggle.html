@@ -1,0 +1,16 @@
+{% import "_macros.html" as m %}
+<form hx-post="{{ url_for('mark_company_seen', company_id=row.company_id) }}"
+      hx-target="this" hx-swap="outerHTML" class="inline">
+  <input type="hidden" name="seen" value="{{ 'false' if row.seen else 'true' }}">
+  {% if row.seen %}
+  <button type="submit" title="Mark as not seen"
+          class="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-300 dark:hover:bg-slate-600">
+    {{ m.icon("check-circle", "h-3.5 w-3.5") }} Seen
+  </button>
+  {% else %}
+  <button type="submit" title="Mark as seen"
+          class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium text-slate-400 ring-1 ring-inset ring-slate-200 hover:bg-slate-50 hover:text-slate-600 dark:ring-slate-600 dark:hover:bg-slate-700">
+    {{ m.icon("plus", "h-3.5 w-3.5") }} Mark seen
+  </button>
+  {% endif %}
+</form>

@@ -19,10 +19,19 @@ import pytest
 import sqlalchemy as sa
 
 from app.config import get_settings
-from app.db.repositories import balance_sheets, cash_flow_statements, companies, financial_metrics, income_statements
+from app.db.repositories import (
+    balance_sheets,
+    cash_flow_statements,
+    companies,
+    financial_metrics,
+    income_statements,
+    screener,
+)
+from app.db.repositories.screener import ScreenerFilters
 from app.db.tables import metadata
-from app.services.consolidated_analysis import StatementBundle, build_consolidated_rows, calculate_row
+from app.services.consolidated_analysis import build_consolidated_rows
 from tests.reference.legacy_consolidated import calculate_financial_metrics as legacy_calculate
+from tests.reference.legacy_screener import filter_companies as legacy_filter
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("VERIFY_REAL_DB") != "1",
@@ -111,6 +120,46 @@ def test_rewritten_engine_matches_legacy_on_real_companies(real_conn, period):
 
     assert compared_rows > 0, "no rows were actually compared"
     print(f"\ncompared {compared_rows} real {period} rows across {len(company_ids)} companies")
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        ScreenerFilters(exclude_seen=False),
+        ScreenerFilters(exclude_seen=True),
+        ScreenerFilters(exclude_seen=False, pe_ratio_min=5, pe_ratio_max=25),
+        ScreenerFilters(exclude_seen=False, roce_min=10),
+        ScreenerFilters(exclude_seen=False, market_cap_less_than_cash="true"),
+        ScreenerFilters(exclude_seen=False, market_cap_less_than_net_cash="true"),
+        ScreenerFilters(exclude_seen=False, tangible_book_greater_than_price=True),
+        ScreenerFilters(exclude_seen=False, operating_income_greater_than_market_cap=True),
+        ScreenerFilters(exclude_seen=False, market_cap_less_than_working_capital=True),
+        ScreenerFilters(exclude_seen=False, shares_dropping_cagr_5pct=True),
+        ScreenerFilters(exclude_seen=False, net_profit_margin_min=5, fiscal_year_min=2020),
+    ],
+)
+def test_screener_matches_legacy_on_real_data(real_conn, filters):
+    """The rewritten query builder must select exactly the same real companies."""
+    legacy_kwargs = {
+        "exclude_seen": filters.exclude_seen,
+        "pe_ratio_min": filters.pe_ratio_min,
+        "pe_ratio_max": filters.pe_ratio_max,
+        "roce_min": filters.roce_min,
+        "net_profit_margin_min": filters.net_profit_margin_min,
+        "fiscal_year_min": filters.fiscal_year_min,
+        "market_cap_less_than_cash": filters.market_cap_less_than_cash,
+        "market_cap_less_than_net_cash": filters.market_cap_less_than_net_cash,
+        "tangible_book_greater_than_price": filters.tangible_book_greater_than_price,
+        "operating_income_greater_than_market_cap": filters.operating_income_greater_than_market_cap,
+        "market_cap_less_than_working_capital": filters.market_cap_less_than_working_capital,
+        "shares_dropping_cagr_5pct": filters.shares_dropping_cagr_5pct,
+    }
+    new_rows = screener.search(real_conn, filters)
+    legacy_rows = legacy_filter(real_conn, filters.period, **legacy_kwargs)
+
+    assert {r["ticker"] for r in new_rows} == {r["ticker"] for r in legacy_rows}
+    assert len(new_rows) == len(legacy_rows)
+    print(f"\n{len(new_rows)} real companies matched identically")
 
 
 def test_repositories_read_real_companies(real_conn):

@@ -1,4 +1,5 @@
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fastapi.templating import Jinja2Templates
 
@@ -40,6 +41,21 @@ def format_percent(value, places: int = 2) -> str:
 def format_field(value, fmt: str) -> str:
     """Dispatch to the right formatter by the `format` string used in app/display_specs.py."""
     return {"number": format_number, "ratio": format_ratio, "percent": format_percent}.get(fmt, format_ratio)(value)
+
+
+def query_string_with(request, **overrides) -> str:
+    """
+    The current query string with some parameters replaced - used to build
+    sort/pagination links that preserve every active filter. A value of None
+    drops the parameter.
+    """
+    params = dict(request.query_params)
+    for key, value in overrides.items():
+        if value is None:
+            params.pop(key, None)
+        else:
+            params[key] = value
+    return urlencode(params)
 
 
 templates.env.filters["format_number"] = format_number
