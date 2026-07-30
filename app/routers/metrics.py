@@ -8,6 +8,7 @@ from app.display_specs import (
     FINANCIAL_METRICS_FIELDS,
     INCOME_STATEMENT_FIELDS,
 )
+from app.query_types import OptionalFloat, OptionalInt
 from app.services.dcf_valuation import DCFInputs, value
 from app.templating import templates
 
@@ -92,15 +93,20 @@ def metrics_trends_json(company_id: int, period: str = Query(default="annual"), 
 def metrics_valuation_fragment(
     request: Request,
     company_id: int,
-    growth_rate: float = Query(default=5.0),
-    discount_rate: float = Query(default=0.10),
-    years_projected: int = Query(default=10, ge=1, le=50),
+    growth_rate: OptionalFloat = None,
+    discount_rate: OptionalFloat = None,
+    years_projected: OptionalInt = None,
     conn=Depends(get_connection),
 ):
     """
     DCF valuation, seeded from the company's most recent annual statements.
-    Recomputed via htmx whenever an assumption changes.
+    Recomputed via htmx whenever an assumption changes; a cleared input falls
+    back to its default rather than erroring.
     """
+    growth_rate = 5.0 if growth_rate is None else growth_rate
+    discount_rate = 0.10 if discount_rate is None else discount_rate
+    years_projected = 10 if years_projected is None else min(max(years_projected, 1), 50)
+
     company = companies.fetch_by_id(conn, company_id)
     context = {
         "company": company,

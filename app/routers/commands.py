@@ -76,7 +76,7 @@ async def _run_ingestion(job: jobs.Job, ticker: str, period: str) -> None:
 
 
 @router.post("/commands", name="commands_run")
-async def commands_run(request: Request, ticker: str = Form(...), period: str = Form(default="annual")):
+async def commands_run(request: Request, ticker: str = Form(default=""), period: str = Form(default="annual")):
     ticker = ticker.strip().upper()
     period = period if period in ("annual", "quarter") else "annual"
 

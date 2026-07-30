@@ -14,6 +14,7 @@ from app.db.repositories import (
     fiscal_dates,
     income_statements,
 )
+from app.query_types import OptionalDate, OptionalFloat
 from app.services.consolidated_analysis import COLUMN_ORDER, NON_MONETARY_COLUMNS, build_consolidated_rows
 from app.templating import templates
 
@@ -37,9 +38,9 @@ def consolidated_analysis_page(
     request: Request,
     ticker: str | None = Query(default=None),
     period: str = Query(default="annual"),
-    from_date: date | None = Query(default=None),
-    to_date: date | None = Query(default=None),
-    conversion_multiplier: float | None = Query(default=None),
+    from_date: OptionalDate = None,
+    to_date: OptionalDate = None,
+    conversion_multiplier: OptionalFloat = None,
     conn=Depends(get_connection),
 ):
     context = {
@@ -82,9 +83,9 @@ def consolidated_analysis_page(
 def consolidated_analysis_csv(
     ticker: str = Query(...),
     period: str = Query(default="annual"),
-    from_date: date | None = Query(default=None),
-    to_date: date | None = Query(default=None),
-    conversion_multiplier: float | None = Query(default=None),
+    from_date: OptionalDate = None,
+    to_date: OptionalDate = None,
+    conversion_multiplier: OptionalFloat = None,
     conn=Depends(get_connection),
 ):
     ticker = ticker.strip().upper()
