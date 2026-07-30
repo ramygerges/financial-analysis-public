@@ -171,3 +171,7 @@ cython_debug/
 
 # Local files/folders
 home/*
+
+# Logs
+*.log
+.logs/*

@@ -5,9 +5,48 @@ from models.company import Company
 import mysql.connector
 import os
 import sys
+import logging
+from logging.handlers import RotatingFileHandler
 
 # Load the .env variables
 load_dotenv()
+
+# Setup logging
+def setup_logging():
+    """Configure logging to both file and console"""
+    log_dir = '.logs'
+    os.makedirs(log_dir, exist_ok=True)
+
+    log_format = '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    date_format = '%Y-%m-%d %H:%M:%S'
+
+    file_handler = RotatingFileHandler(
+        os.path.join(log_dir, 'populate_companies.log'),
+        maxBytes=10*1024*1024,  # 10MB
+        backupCount=5
+    )
+    file_handler.setLevel(logging.DEBUG)
+    file_handler.setFormatter(logging.Formatter(log_format, date_format))
+
+    console_handler = logging.StreamHandler()
+    console_handler.setLevel(logging.INFO)
+    console_handler.setFormatter(logging.Formatter(log_format, date_format))
+
+    root_logger = logging.getLogger()
+    root_logger.setLevel(logging.DEBUG)
+    root_logger.handlers.clear()
+    root_logger.addHandler(file_handler)
+    root_logger.addHandler(console_handler)
+
+    # Suppress verbose logging from third-party libraries
+    logging.getLogger('urllib3').setLevel(logging.WARNING)
+    logging.getLogger('urllib3.connectionpool').setLevel(logging.WARNING)
+    logging.getLogger('requests').setLevel(logging.WARNING)
+    logging.getLogger('requests.packages.urllib3').setLevel(logging.WARNING)
+
+    return root_logger
+
+logger = setup_logging()
 
 # Get the key for the financial modeling prep API.
 api_key = os.getenv('FINANCIAL_MODELING_PREP_API_KEY')
@@ -16,7 +55,9 @@ api_key = os.getenv('FINANCIAL_MODELING_PREP_API_KEY')
 STOCKS_TO_SCREEN_LIMIT = 0
 
 # Get the list of stocks that we screened for.
-stocks = FinancialModelingPrepAPI.screen_stocks(api_key=api_key)
+stocks = FinancialModelingPrepAPI.screen_stocks(
+    api_key=api_key
+)
 
 try:
 
@@ -47,29 +88,36 @@ try:
             # Get the stock's ticker.
             ticker = stock.get('symbol')
 
-            # Create the company
-            company = FinancialStatementsController.create_company(connection, ticker, api_key)
-            if isinstance(company, Company):
-                print(f"Successfully created company with ticker {ticker}")
-            else:
-                print(f"Could not add company with ticker {ticker}")
-                sys.exit()
+            try:
+                # Create the company
+                company = FinancialStatementsController.create_company(connection, ticker, api_key)
+                if isinstance(company, Company):
+                    logging.info(f"Successfully created company with ticker {ticker}")
 
-            FinancialStatementsController.create_all_financial_statements(
-                connection,
-                api_key,
-                company,
-                'annual'
-            )
+                    # Create all financial statements
+                    FinancialStatementsController.create_all_financial_statements(
+                        connection,
+                        api_key,
+                        company,
+                        'annual'
+                    )
+                    logging.info(f"Successfully populated annual financial statements for {ticker}")
+                else:
+                    logging.warning(f"Could not add company with ticker {ticker} - skipping")
+                    continue
+
+            except Exception as e:
+                logging.error(f"Error processing {ticker}: {str(e)} - skipping")
+                continue
 
     # If the connection was unsuccessful, let the user know.
     else:
-        print('A database connection could not be established.')
+        logging.error('A database connection could not be established.')
 
 # Close the connection at the end.
 finally:
     if connection.is_connected():
         connection.close()
-        print('Database connection closed')
+        logging.info('Database connection closed')
 
-print('Done creating companies for stocks.')
+logging.info('Done creating companies for stocks.')

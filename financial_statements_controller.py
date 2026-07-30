@@ -10,6 +10,9 @@ from mysql.connector.connection import MySQLConnection
 import pandas as pd
 from typing import Optional
 
+# Get logger for this module
+logger = logging.getLogger(__name__)
+
 class FinancialStatementsController():
 
     # Create a company record for the supplied ticker.
@@ -29,13 +32,25 @@ class FinancialStatementsController():
         # If the company profile was found...
         if company_profile is not None:
 
+            # Handle exchange field - use exchangeShortName as fallback if exchange is None
+            exchange = company_profile.get('exchange')
+            if not exchange or len(str(exchange).strip()) == 0:
+                # Fallback to exchangeShortName if exchange is missing
+                exchange = company_profile.get('exchangeShortName', '')
+
             # Confirm that all the required fields are present.
             required_fields_valid = True
             for required_field in Company.FMP_REQUIRED_FIELDS:
-                if required_field not in company_profile or company_profile[required_field] is None or len(company_profile[required_field]) == 0:
-                    print(f'The required field "{required_field}" is either missing or not valid for the company:')
-                    print(company_profile)
+                field_value = company_profile.get(required_field)
+                # Special handling for 'exchange' field - use fallback value
+                if required_field == 'exchange':
+                    field_value = exchange
+
+                if field_value is None or len(str(field_value).strip()) == 0:
+                    logging.warning(f'The required field "{required_field}" is either missing or not valid for the company:')
+                    logging.debug(f"Company profile: {company_profile}")
                     required_fields_valid = False
+                    break
 
             # If the required fields are set and valid...
             if required_fields_valid:
@@ -48,12 +63,12 @@ class FinancialStatementsController():
                     currency = company_profile['currency'] if 'currency' in company_profile and isinstance(company_profile['currency'], str) and len(company_profile['currency']) > 0 else None,
                     industry = company_profile['industry'] if 'industry' in company_profile and isinstance(company_profile['industry'], str) and len(company_profile['industry']) > 0 else None,
                     description = company_profile['description'] if 'description' in company_profile and isinstance(company_profile['description'], str) and len(company_profile['description']) > 0 else None,
-                    stock_exchange = company_profile['exchange'],
+                    stock_exchange = exchange,
                     stock_exchange_short_name = company_profile['exchangeShortName'],
                     full_time_employees = int(company_profile['fullTimeEmployees']) if 'fullTimeEmployees' in company_profile and company_profile['fullTimeEmployees'] is not None and company_profile['fullTimeEmployees'].isdigit() and int(company_profile['fullTimeEmployees']) > 0 else None
                 )
                 company.insert_into_db(connection)
-                print(f"Created new company: {company.ticker}")
+                logging.info(f"Created new company: {company.ticker}")
 
         # Return the created company.
         return company
@@ -81,7 +96,7 @@ class FinancialStatementsController():
 
         fmp_new_balance_sheets = cls.filter_new_records(fmp_balance_sheets, company_existing_fiscal_dates)
         if len(fmp_new_balance_sheets) <= 0:
-            print(f"No new {period} balance sheets to create for ticker '{company.ticker}'.")
+            logging.info(f"No new {period} balance sheets to create for ticker '{company.ticker}'.")
             return None
 
         # For each of the fmp_balance_sheet records...
@@ -96,7 +111,7 @@ class FinancialStatementsController():
             )
             if isinstance(balance_sheet, BalanceSheet):
                 balance_sheet.insert_into_db(connection)
-                print(f"Created balance sheet for ticker {company.ticker} and fiscal date {fmp_balance_sheet.get('date')}")
+                logging.info(f"Created balance sheet for ticker {company.ticker} and fiscal date {fmp_balance_sheet.get('date')}")
 
     # Create a balance sheet object from the supplied financial modeling prep balance sheet object, and other parameters.
     @classmethod
@@ -112,8 +127,8 @@ class FinancialStatementsController():
         required_fields_valid = True
         for required_field in BalanceSheet.FMP_REQUIRED_FIELDS:
             if required_field not in fmp_balance_sheet or fmp_balance_sheet[required_field] is None:
-                print(f'The required field "{required_field}" is either missing or not valid for the company:')
-                print(fmp_balance_sheet)
+                logging.warning(f'The required field "{required_field}" is either missing or not valid for the balance sheet:')
+                logging.debug(f"Balance sheet data: {fmp_balance_sheet}")
                 required_fields_valid = False
 
         if not required_fields_valid:
@@ -201,7 +216,7 @@ class FinancialStatementsController():
         fmp_new_cash_flow_statements = cls.filter_new_records(fmp_cash_flow_statements, company_existing_fiscal_dates)
 
         if len(fmp_new_cash_flow_statements) <= 0:
-            print(f"No new {period} cash flow statements to create for ticker '{company.ticker}'.")
+            logging.info(f"No new {period} cash flow statements to create for ticker '{company.ticker}'.")
             return None
 
         # For each of the fmp_cash_flow_statements records...
@@ -215,7 +230,7 @@ class FinancialStatementsController():
 
             if isinstance(cash_flow_statement, CashFlowStatement):
                 cash_flow_statement.insert_into_db(connection)
-                print(f"Created cash flow statement for ticker {company.ticker} and fiscal date {fmp_cash_flow_statement.get('date')}")
+                logging.info(f"Created cash flow statement for ticker {company.ticker} and fiscal date {fmp_cash_flow_statement.get('date')}")
 
     # Create a cash flow statement record for the provided company, from the financial modeling prep cash flow statement object.
     @classmethod
@@ -230,8 +245,8 @@ class FinancialStatementsController():
         required_fields_valid = True
         for required_field in CashFlowStatement.FMP_REQUIRED_FIELDS:
             if required_field not in fmp_cash_flow_statement or fmp_cash_flow_statement[required_field] is None:
-                print(f'The required field "{required_field}" is either missing or not valid for the company:')
-                print(fmp_cash_flow_statement)
+                logging.warning(f'The required field "{required_field}" is either missing or not valid for the cash flow statement:')
+                logging.debug(f"Cash flow statement data: {fmp_cash_flow_statement}")
                 required_fields_valid = False
 
         if not required_fields_valid:
@@ -303,7 +318,7 @@ class FinancialStatementsController():
         fmp_new_financial_metrics_statements = cls.filter_new_records(fmp_financial_metrics, company_existing_fiscal_dates)
 
         if len(fmp_new_financial_metrics_statements) <= 0:
-            print(f"No new {period} financial metrics statements to create for ticker '{company.ticker}'.")
+            logging.info(f"No new {period} financial metrics statements to create for ticker '{company.ticker}'.")
             return None
 
         # For each of the fmp_financial_metrics records...
@@ -318,7 +333,7 @@ class FinancialStatementsController():
 
             if isinstance(financial_metrics, FinancialMetrics):
                 financial_metrics.insert_into_db(connection)
-                print(f"Created financial metrics for ticker {company.ticker} and fiscal date {fmp_financial_metrics_statement.get('date')}")
+                logging.info(f"Created financial metrics for ticker {company.ticker} and fiscal date {fmp_financial_metrics_statement.get('date')}")
 
     # Create a financial metrics statement for the company using the financial modeling prep's financial metric statement object.
     @classmethod
@@ -416,7 +431,7 @@ class FinancialStatementsController():
         fmp_new_income_statements = cls.filter_new_records(fmp_income_statements, company_existing_fiscal_dates)
 
         if len(fmp_new_income_statements) <= 0:
-            print(f"No new {period} income statements to create for ticker '{company.ticker}'.")
+            logging.info(f"No new {period} income statements to create for ticker '{company.ticker}'.")
             return None
 
         # For each of the fmp_income_statement records...
@@ -428,7 +443,7 @@ class FinancialStatementsController():
             )
             if isinstance(income_statement, IncomeStatement):
                 income_statement.insert_into_db(connection)
-                print(f"Created income statement for ticker {company.ticker} and fiscal date {fmp_income_statement.get('date')}")
+                logging.info(f"Created income statement for ticker {company.ticker} and fiscal date {fmp_income_statement.get('date')}")
 
     # Create an income statement for the company using the financial modeling prep's income statement object.
     @classmethod
@@ -443,8 +458,8 @@ class FinancialStatementsController():
         required_fields_valid = True
         for required_field in IncomeStatement.FMP_REQUIRED_FIELDS:
             if required_field not in fmp_income_statement or fmp_income_statement[required_field] is None:
-                print(f'The required field "{required_field}" is either missing or not valid for the company:')
-                print(fmp_income_statement)
+                logging.warning(f'The required field "{required_field}" is either missing or not valid for the income statement:')
+                logging.debug(f"Income statement data: {fmp_income_statement}")
                 required_fields_valid = False
 
         if not required_fields_valid:

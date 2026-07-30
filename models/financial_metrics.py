@@ -1,6 +1,9 @@
 from dataclasses import dataclass, field, asdict
 from datetime import date, datetime
 from typing import Optional
+import logging
+
+logger = logging.getLogger(__name__)
 
 @dataclass
 class FinancialMetrics:
@@ -114,7 +117,7 @@ class FinancialMetrics:
             self.id = cursor.lastrowid
         except Exception as e:
             connection.rollback()
-            print(f"Error inserting into database: {e}")
+            logger.error(f"Error inserting into database: {e}")
 
     def fetch_fiscal_dates_for_company_and_period(connection, company_id: int, period: str):
         query = """
@@ -165,7 +168,7 @@ class FinancialMetrics:
             return metrics_list
 
         except Exception as e:
-            print(f"Error fetching financial metrics for company {company_id}: {e}")
+            logger.error(f"Error fetching financial metrics for company {company_id}: {e}")
             return []
         finally:
             cursor.close()
@@ -205,7 +208,7 @@ class FinancialMetrics:
             return metrics_list
 
         except Exception as e:
-            print(f"Error fetching financial metrics for company {company_id} and period {period}: {e}")
+            logger.error(f"Error fetching financial metrics for company {company_id} and period {period}: {e}")
             return []
         finally:
             cursor.close()

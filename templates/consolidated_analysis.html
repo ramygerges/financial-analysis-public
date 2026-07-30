@@ -72,6 +72,19 @@
                         </div>
                     </div>
 
+                    <div class="mb-3">
+                        {{ form.conversion_multiplier.label(class="form-label") }}
+                        {{ form.conversion_multiplier(class="form-control", placeholder="e.g., 1.25 for EUR to USD") }}
+                        {% if form.conversion_multiplier.errors %}
+                            <div class="text-danger">
+                                {% for error in form.conversion_multiplier.errors %}
+                                    <small>{{ error }}</small>
+                                {% endfor %}
+                            </div>
+                        {% endif %}
+                        <small class="form-text text-muted">{{ form.conversion_multiplier.description }}</small>
+                    </div>
+
                     <div class="d-grid">
                         {{ form.submit(class="btn btn-primary") }}
                     </div>
@@ -166,12 +179,33 @@
             </div>
             <div class="card-body">
                 <div class="table-responsive" style="overflow-x: auto;">
+                    <style>
+                        .sticky-fiscal-date {
+                            position: sticky;
+                            left: 0;
+                            background-color: inherit;
+                            z-index: 10;
+                        }
+                        thead .sticky-fiscal-date {
+                            background-color: #212529 !important; /* Bootstrap table-dark background */
+                            z-index: 11;
+                        }
+                        tbody tr:nth-child(odd) .sticky-fiscal-date {
+                            background-color: rgba(0, 0, 0, 0.05); /* Bootstrap table-striped odd row */
+                        }
+                        tbody tr:nth-child(even) .sticky-fiscal-date {
+                            background-color: rgba(0, 0, 0, 0); /* Bootstrap table-striped even row */
+                        }
+                        tbody tr:hover .sticky-fiscal-date {
+                            background-color: rgba(0, 0, 0, 0.075) !important; /* Bootstrap table-hover */
+                        }
+                    </style>
                     <table class="table table-striped table-hover table-sm">
                         <thead class="table-dark sticky-top">
                             <tr>
                                 {% for column, value in analysis_data[0].items() %}
                                     {% if not column.startswith('_') %}
-                                    <th class="text-nowrap">{{ column }}</th>
+                                    <th class="text-nowrap {% if column == 'Fiscal Date' %}sticky-fiscal-date{% endif %}">{{ column }}</th>
                                     {% endif %}
                                 {% endfor %}
                             </tr>
@@ -181,7 +215,7 @@
                             <tr>
                                 {% for column, value in row.items() %}
                                     {% if not column.startswith('_') %}
-                                    <td class="text-nowrap">
+                                    <td class="text-nowrap {% if column == 'Fiscal Date' %}sticky-fiscal-date{% endif %}">
                                         {% if value == "N/A" %}
                                             <span class="text-muted">{{ value }}</span>
                                         {% elif value is string and "%" in value %}

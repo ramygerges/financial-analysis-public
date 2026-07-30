@@ -24,6 +24,19 @@
     <div class="col-md-6 col-lg-4 mb-4">
         <div class="card metric-card h-100">
             <div class="card-body text-center">
+                <i class="fas fa-database fa-3x text-info mb-3"></i>
+                <h5 class="card-title">Populate Companies</h5>
+                <p class="card-text">Screen stocks and bulk populate companies with financial data.</p>
+                <a href="{{ url_for('populate_companies') }}" class="btn btn-info">
+                    <i class="fas fa-download"></i> Populate Companies
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-6 col-lg-4 mb-4">
+        <div class="card metric-card h-100">
+            <div class="card-body text-center">
                 <i class="fas fa-chart-bar fa-3x text-success mb-3"></i>
                 <h5 class="card-title">View Metrics</h5>
                 <p class="card-text">Browse financial metrics and statements for companies.</p>
@@ -42,6 +55,19 @@
                 <p class="card-text">Comprehensive financial analysis combining all statements.</p>
                 <a href="{{ url_for('consolidated_analysis') }}" class="btn btn-warning">
                     <i class="fas fa-chart-line"></i> View Analysis
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-6 col-lg-4 mb-4">
+        <div class="card metric-card h-100">
+            <div class="card-body text-center">
+                <i class="fas fa-filter fa-3x text-purple mb-3"></i>
+                <h5 class="card-title">Company Screener</h5>
+                <p class="card-text">Filter and sort companies by financial metrics.</p>
+                <a href="{{ url_for('company_screener') }}" class="btn btn-purple" style="background-color: #6f42c1; color: white;">
+                    <i class="fas fa-search"></i> Screen Companies
                 </a>
             </div>
         </div>
