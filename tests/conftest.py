@@ -1,0 +1,86 @@
+"""
+Test fixtures. Connect exclusively to the throwaway local MySQL instance under
+`.devdb/` (see scripts/devdb.sh) - NEVER to the real database.
+
+This matters concretely here: the real `financial_analysis` database lives on
+the same machine, on MySQL's default port, and the fixtures below truncate
+tables between tests. The throwaway instance is deliberately isolated by port
+(3307, not 3306) and database name (`financial_analysis_test`), and
+`_assert_throwaway_target` below hard-fails if either of those is ever pointed
+somewhere else. The app's own .env is not consulted by the test suite at all.
+"""
+
+import os
+
+import pytest
+import sqlalchemy as sa
+
+TEST_DB_HOST = os.environ.get("TEST_DB_HOST", "127.0.0.1")
+TEST_DB_PORT = int(os.environ.get("TEST_DB_PORT", "3307"))
+TEST_DB_USER = os.environ.get("TEST_DB_USER", "fadev")
+TEST_DB_PASSWORD = os.environ.get("TEST_DB_PASSWORD", "fadev_local_only")
+TEST_DB_NAME = os.environ.get("TEST_DB_NAME", "financial_analysis_test")
+
+TEST_DATABASE_URL = (
+    f"mysql+pymysql://{TEST_DB_USER}:{TEST_DB_PASSWORD}"
+    f"@{TEST_DB_HOST}:{TEST_DB_PORT}/{TEST_DB_NAME}?charset=utf8mb4"
+)
+
+# The only (port, database) pair these destructive fixtures may ever target.
+THROWAWAY_PORT = 3307
+THROWAWAY_DB_NAME = "financial_analysis_test"
+
+
+def _assert_throwaway_target() -> None:
+    if TEST_DB_PORT != THROWAWAY_PORT or TEST_DB_NAME != THROWAWAY_DB_NAME:
+        pytest.exit(
+            "Refusing to run: the test suite truncates tables and may only target the "
+            f"throwaway instance (port {THROWAWAY_PORT}, database '{THROWAWAY_DB_NAME}'). "
+            f"Got port {TEST_DB_PORT}, database '{TEST_DB_NAME}'.",
+            returncode=1,
+        )
+
+
+@pytest.fixture(scope="session")
+def test_engine():
+    _assert_throwaway_target()
+    engine = sa.create_engine(TEST_DATABASE_URL, pool_pre_ping=True)
+    try:
+        with engine.connect() as conn:
+            conn.execute(sa.text("SELECT 1"))
+    except Exception as exc:  # pragma: no cover - environment/setup guard
+        pytest.exit(
+            "Cannot reach the throwaway test MySQL instance at "
+            f"{TEST_DB_HOST}:{TEST_DB_PORT} ({exc}). Start it with "
+            "`./scripts/devdb.sh start` - see README.md."
+        )
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _clean_database(request):
+    """
+    Every test starts from an empty database. Deleting `companies` cascades
+    (ON DELETE CASCADE) to the 4 statement tables, so one statement clears
+    everything. Skipped for tests that never touch the database (e.g.
+    pure-function unit tests) to avoid an unnecessary connection - note this
+    fixture deliberately does NOT take `test_engine` as a parameter, since
+    that would itself add it to `request.fixturenames` below and defeat the
+    check for every test.
+    """
+    needs_db = "test_engine" in request.fixturenames or "conn" in request.fixturenames
+    if not needs_db:
+        yield
+        return
+    engine = request.getfixturevalue("test_engine")
+    with engine.connect() as conn:
+        conn.execute(sa.text("DELETE FROM companies"))
+        conn.commit()
+    yield
+
+
+@pytest.fixture
+def conn(test_engine):
+    with test_engine.connect() as connection:
+        yield connection

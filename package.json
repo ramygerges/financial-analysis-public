@@ -1,0 +1,19 @@
+{
+  "name": "financial-analysis-web",
+  "private": true,
+  "version": "2.0.0",
+  "description": "Tailwind CSS build for the financial-analysis app (no JS bundler - htmx/Alpine/Chart.js are vendored static files).",
+  "scripts": {
+    "build:css": "tailwindcss -i ./static/css/input.css -o ./static/css/app.css --minify",
+    "watch:css": "tailwindcss -i ./static/css/input.css -o ./static/css/app.css --watch"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4",
+    "tailwindcss": "^4"
+  },
+  "dependencies": {
+    "alpinejs": "^3.15.12",
+    "chart.js": "^4.5.1",
+    "htmx.org": "^2.0.10"
+  }
+}

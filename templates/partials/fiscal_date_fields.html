@@ -1,0 +1,19 @@
+{# Both fiscal-date selects, swapped together by htmx when ticker/period changes. #}
+<div>
+  <label for="from_date" class="field-label">From fiscal date</label>
+  <select id="from_date" name="from_date" class="field-input">
+    <option value="">Any</option>
+    {% for d in dates %}
+    <option value="{{ d }}" {% if selected_from and selected_from|string == d|string %}selected{% endif %}>{{ d }}</option>
+    {% endfor %}
+  </select>
+</div>
+<div>
+  <label for="to_date" class="field-label">To fiscal date</label>
+  <select id="to_date" name="to_date" class="field-input">
+    <option value="">Any</option>
+    {% for d in dates %}
+    <option value="{{ d }}" {% if selected_to and selected_to|string == d|string %}selected{% endif %}>{{ d }}</option>
+    {% endfor %}
+  </select>
+</div>

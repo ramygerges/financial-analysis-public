@@ -1,101 +1,76 @@
-<!DOCTYPE html>
+{% import "_macros.html" as m %}<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}Financial Analysis Admin{% endblock %}</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
-    <style>
-        .sidebar {
-            min-height: 100vh;
-            background-color: #f8f9fa;
-        }
-        .main-content {
-            padding: 20px;
-        }
-        .metric-card {
-            transition: transform 0.2s;
-        }
-        .metric-card:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 4px 8px rgba(0,0,0,0.1);
-        }
-        .table-responsive {
-            max-height: 600px;
-            overflow-y: auto;
-        }
-    </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}Financial Analysis{% endblock %}</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+  <script>
+    // Applied before paint to avoid a flash of the wrong theme.
+    (function () {
+      const stored = localStorage.getItem("theme");
+      const dark = stored ? stored === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+      document.documentElement.classList.toggle("dark", dark);
+    })();
+  </script>
+  <script src="/static/js/vendor/htmx.min.js" defer></script>
+  <script src="/static/js/vendor/alpine.min.js" defer></script>
+  {% block extra_head %}{% endblock %}
 </head>
-<body>
-    <div class="container-fluid">
-        <div class="row">
-            <!-- Sidebar -->
-            <nav class="col-md-3 col-lg-2 d-md-block sidebar collapse">
-                <div class="position-sticky pt-3">
-                    <div class="text-center mb-4">
-                        <h4><i class="fas fa-chart-line text-primary"></i> Financial Analysis</h4>
-                        <p class="text-muted">Admin Interface</p>
-                    </div>
-                    <ul class="nav flex-column">
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('index') }}">
-                                <i class="fas fa-home"></i> Dashboard
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('admin_commands') }}">
-                                <i class="fas fa-terminal"></i> Execute Commands
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('populate_companies') }}">
-                                <i class="fas fa-database"></i> Populate Companies
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('delete_statements') }}">
-                                <i class="fas fa-trash-alt text-danger"></i> Delete Statements
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('admin_metrics') }}">
-                                <i class="fas fa-chart-bar"></i> View Metrics
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('consolidated_analysis') }}">
-                                <i class="fas fa-table"></i> Consolidated Analysis
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('company_screener') }}">
-                                <i class="fas fa-filter"></i> Company Screener
-                            </a>
-                        </li>
-                    </ul>
-                </div>
-            </nav>
+<body class="min-h-screen bg-slate-50 text-slate-900 antialiased dark:bg-slate-900 dark:text-slate-100"
+      hx-headers='{"X-Requested-With": "htmx"}'>
+  <div x-data="{ sidebarOpen: false, dark: document.documentElement.classList.contains('dark') }"
+       x-init="$watch('dark', v => { document.documentElement.classList.toggle('dark', v); localStorage.setItem('theme', v ? 'dark' : 'light') })"
+       class="flex min-h-screen">
 
-            <!-- Main content -->
-            <main class="col-md-9 ms-sm-auto col-lg-10 px-md-4 main-content">
-                {% with messages = get_flashed_messages(with_categories=true) %}
-                    {% if messages %}
-                        {% for category, message in messages %}
-                            <div class="alert alert-{{ 'danger' if category == 'error' else category }} alert-dismissible fade show" role="alert">
-                                {{ message }}
-                                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-                            </div>
-                        {% endfor %}
-                    {% endif %}
-                {% endwith %}
-
-                {% block content %}{% endblock %}
-            </main>
-        </div>
+    <!-- Mobile top bar -->
+    <div class="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur md:hidden dark:border-slate-700 dark:bg-slate-900/90">
+      <span class="text-base font-semibold">Financial Analysis</span>
+      <button @click="sidebarOpen = !sidebarOpen" class="rounded-md p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Toggle navigation">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="h-6 w-6"><path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round"/></svg>
+      </button>
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-    {% block scripts %}{% endblock %}
+    <!-- Sidebar -->
+    <aside :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'"
+           class="fixed inset-y-0 left-0 z-40 w-64 shrink-0 transform border-r border-slate-200 bg-white transition-transform duration-200 ease-in-out md:static md:translate-x-0 dark:border-slate-700 dark:bg-slate-800">
+      <div class="flex h-full flex-col">
+        <div class="hidden items-center gap-2 border-b border-slate-200 px-5 py-5 md:flex dark:border-slate-700">
+          {{ m.icon("trending-up", "h-7 w-7 text-brand-600 dark:text-brand-400") }}
+          <div>
+            <p class="text-sm font-semibold leading-tight">Financial Analysis</p>
+            <p class="text-xs text-slate-400">Admin console</p>
+          </div>
+        </div>
+        <nav class="flex-1 space-y-1 overflow-y-auto px-3 py-4 mt-14 md:mt-0">
+          {{ m.nav_link(url_for('dashboard'), "Dashboard", "home", active=(active_page == "dashboard")) }}
+          {{ m.nav_link(url_for('commands_page'), "Execute Commands", "terminal", active=(active_page == "commands")) }}
+          {{ m.nav_link(url_for('populate_companies_page'), "Populate Companies", "database", active=(active_page == "populate")) }}
+          {{ m.nav_link(url_for('delete_statements_page'), "Delete Statements", "trash", active=(active_page == "delete")) }}
+          <div class="!mt-4 mb-1 px-3 text-xs font-semibold uppercase tracking-wider text-slate-400">Analyze</div>
+          {{ m.nav_link(url_for('consolidated_analysis_page'), "Consolidated Analysis", "table", active=(active_page == "consolidated")) }}
+          {{ m.nav_link(url_for('screener_page'), "Company Screener", "filter", active=(active_page == "screener")) }}
+          {{ m.nav_link(url_for('metrics_list_page'), "View Metrics", "chart-bar", active=(active_page == "metrics")) }}
+        </nav>
+        <div class="border-t border-slate-200 p-3 dark:border-slate-700">
+          <button @click="dark = !dark" class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700/60">
+            <template x-if="!dark">{{ m.icon("moon", "w-5 h-5 text-slate-400") }}</template>
+            <template x-if="dark">{{ m.icon("sun", "w-5 h-5 text-slate-400") }}</template>
+            <span x-text="dark ? 'Light mode' : 'Dark mode'"></span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <div @click="sidebarOpen = false" x-show="sidebarOpen" x-cloak class="fixed inset-0 z-30 bg-slate-900/40 md:hidden"></div>
+
+    <!-- Main content -->
+    <main class="min-w-0 flex-1 px-4 pb-12 pt-20 md:px-8 md:pt-8">
+      <div class="mx-auto max-w-7xl">
+        {% block content %}{% endblock %}
+      </div>
+    </main>
+  </div>
+  {% block scripts %}{% endblock %}
 </body>
 </html>

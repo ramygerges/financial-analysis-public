@@ -1,0 +1,19 @@
+{% import "_macros.html" as m %}
+<div class="flex items-center gap-3">
+  {% if status.connected %}
+    {{ m.icon("check-circle", "h-8 w-8 text-emerald-500 shrink-0") }}
+    <div>
+      <p class="text-sm font-medium text-slate-900 dark:text-slate-100">Database connected</p>
+      <p class="text-xs text-slate-500 dark:text-slate-400">
+        {{ status.latency_ms }} ms
+        {%- if status.company_count is not none %} &middot; {{ status.company_count | format_number }} companies tracked{% endif -%}
+      </p>
+    </div>
+  {% else %}
+    {{ m.icon("x-circle", "h-8 w-8 text-rose-500 shrink-0") }}
+    <div>
+      <p class="text-sm font-medium text-slate-900 dark:text-slate-100">Database unreachable</p>
+      <p class="text-xs text-rose-500 dark:text-rose-400" title="{{ status.error }}">Check DB_HOST / DB_PORT in .env</p>
+    </div>
+  {% endif %}
+</div>

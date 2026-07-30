@@ -175,3 +175,18 @@ home/*
 # Logs
 *.log
 .logs/*
+
+# Python virtual environment (this project uses .venv)
+.venv/
+
+# Local Claude Code permissions (machine-specific)
+.claude/settings.local.json
+
+# Throwaway local dev/test MySQL instance - never committed, never real data
+.devdb/
+
+# Node (Tailwind CLI only, no bundler)
+node_modules/
+
+# Tailwind build output
+static/css/app.css

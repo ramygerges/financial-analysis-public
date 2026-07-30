@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}{{ company.ticker if company else "Not found" }} - Financial Analysis{% endblock %}
+
+{% block content %}
+{% if not company %}
+<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
+  <h1 class="text-2xl font-semibold tracking-tight">Company not found</h1>
+</div>
+<div class="card flex items-center gap-3 p-6 text-slate-500 dark:text-slate-400">
+  {{ m.icon("x-circle", "h-5 w-5 text-rose-500") }}
+  <span>No company with id {{ company_id }}. <a href="{{ url_for('metrics_list_page') }}" class="font-medium text-brand-600 hover:underline dark:text-brand-400">Back to the company list</a>.</span>
+</div>
+
+{% else %}
+<div class="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-700">
+  <div>
+    <div class="flex items-center gap-2">
+      <h1 class="text-2xl font-semibold tracking-tight">{{ company.name }}</h1>
+      <span class="font-mono text-sm text-slate-400">{{ company.ticker }}</span>
+      {% if company.seen %}{{ m.badge("Seen", "slate") }}{% endif %}
+    </div>
+    <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+      {{ company.industry or "—" }} &middot; {{ company.stock_exchange_short_name }} &middot; {{ company.currency or "USD" }}
+      {%- if company.full_time_employees %} &middot; {{ company.full_time_employees | format_number }} employees{% endif %}
+    </p>
+  </div>
+  <div class="text-right">
+    <p class="text-xs uppercase tracking-wide text-slate-400">Market Cap</p>
+    <p class="text-lg font-semibold">{{ company.market_cap | format_number }}</p>
+  </div>
+</div>
+
+<div x-data="{ tab: 'metrics' }">
+  <div class="mb-4 flex gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1 dark:bg-slate-800" role="tablist">
+    {% for key, label, count in [
+      ('metrics', 'Financial Metrics', metrics | length),
+      ('income', 'Income Statement', income_statements | length),
+      ('balance', 'Balance Sheet', balance_sheets | length),
+      ('cashflow', 'Cash Flow', cash_flow_statements | length),
+    ] %}
+    <button @click="tab = '{{ key }}'"
+            :class="tab === '{{ key }}' ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white' : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'"
+            class="whitespace-nowrap rounded-md px-3.5 py-1.5 text-sm font-medium transition-colors">
+      {{ label }} <span class="text-xs opacity-60">({{ count }})</span>
+    </button>
+    {% endfor %}
+  </div>
+
+  <div class="card overflow-hidden">
+    <div x-show="tab === 'metrics'">
+      {{ m.statement_table(metrics, financial_metrics_fields, "No financial metrics stored yet.") }}
+    </div>
+    <div x-show="tab === 'income'" x-cloak>
+      {{ m.statement_table(income_statements, income_statement_fields, "No income statements stored yet.") }}
+    </div>
+    <div x-show="tab === 'balance'" x-cloak>
+      {{ m.statement_table(balance_sheets, balance_sheet_fields, "No balance sheets stored yet.") }}
+    </div>
+    <div x-show="tab === 'cashflow'" x-cloak>
+      {{ m.statement_table(cash_flow_statements, cash_flow_statement_fields, "No cash flow statements stored yet.") }}
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

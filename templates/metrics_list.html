@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}View Metrics - Financial Analysis{% endblock %}
+
+{% block content %}
+<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
+  <h1 class="text-2xl font-semibold tracking-tight">View Metrics</h1>
+  <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Browse raw statements and trend charts for a tracked company.</p>
+</div>
+
+<div x-data="{ query: '' }" class="card">
+  <div class="border-b border-slate-200 p-4 dark:border-slate-700">
+    <div class="relative max-w-sm">
+      <span class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">{{ m.icon("search", "h-4 w-4 text-slate-400") }}</span>
+      <input x-model="query" type="text" placeholder="Search by ticker or name&hellip;"
+             class="field-input pl-9" autofocus>
+    </div>
+  </div>
+
+  {% if not companies %}
+  <p class="p-6 text-sm text-slate-500 dark:text-slate-400">No companies tracked yet. Use "Execute Commands" or "Populate Companies" to add some.</p>
+  {% else %}
+  <div class="divide-y divide-slate-100 dark:divide-slate-700/60">
+    {% for c in companies %}
+    <a href="{{ url_for('metrics_detail_page', company_id=c.id) }}"
+       data-search="{{ (c.ticker ~ ' ' ~ c.name) | lower }}"
+       x-show="query === '' || $el.dataset.search.includes(query.toLowerCase())"
+       class="flex items-center justify-between gap-4 px-4 py-3 transition hover:bg-slate-50 dark:hover:bg-slate-700/30">
+      <div class="flex items-center gap-3 min-w-0">
+        <span class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 font-mono text-xs font-semibold text-brand-700 dark:bg-brand-900/40 dark:text-brand-300">{{ c.ticker[:4] }}</span>
+        <div class="min-w-0">
+          <p class="truncate font-medium text-slate-900 dark:text-slate-100">{{ c.name }} <span class="font-mono text-xs font-normal text-slate-400">{{ c.ticker }}</span></p>
+          <p class="truncate text-xs text-slate-500 dark:text-slate-400">{{ c.industry or "—" }} &middot; {{ c.stock_exchange_short_name }}</p>
+        </div>
+      </div>
+      <div class="flex shrink-0 items-center gap-3">
+        {% if c.seen %}{{ m.badge("Seen", "slate") }}{% endif %}
+        <span class="text-sm text-slate-500 dark:text-slate-400">{{ c.market_cap | format_number }}</span>
+        {{ m.icon("arrow-right", "h-4 w-4 text-slate-300") }}
+      </div>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
