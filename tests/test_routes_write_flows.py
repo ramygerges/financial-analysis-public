@@ -17,7 +17,7 @@ import app.db.engine as engine_module
 from app.db.repositories import companies, income_statements
 from app.main import app as fastapi_app
 from app.services import jobs
-from tests.test_ingestion import PROFILE, balance_row, cash_flow_row, income_row, metrics_row, mock_fmp
+from tests.test_ingestion import balance_row, cash_flow_row, income_row, metrics_row, mock_fmp
 
 
 @pytest.fixture
@@ -267,3 +267,39 @@ async def test_delete_statements_date_fragment_lists_stored_dates(client, conn):
 
     assert "2024-12-31" in response.text
     assert "2019-12-31" in response.text
+
+
+# --------------------------------------------------------------------------
+# Cross-origin protection
+# --------------------------------------------------------------------------
+
+
+async def test_cross_origin_post_is_rejected(client):
+    """A malicious page shouldn't be able to trigger a delete against localhost."""
+    async with client as ac:
+        response = await ac.post(
+            "/delete-statements",
+            data={"ticker": "ANY", "period": "annual"},
+            headers={"Origin": "https://evil.example"},
+        )
+    assert response.status_code == 403
+    assert "Cross-origin" in response.text
+
+
+async def test_same_origin_post_is_allowed(client, conn):
+    from tests.test_screener import seed_company
+
+    seed_company(conn, "SAMEO")
+    async with client as ac:
+        response = await ac.post(
+            "/delete-statements",
+            data={"ticker": "SAMEO", "period": "annual"},
+            headers={"Origin": "http://test", "Host": "test"},
+        )
+    assert response.status_code == 200
+
+
+async def test_safe_methods_are_never_blocked(client):
+    async with client as ac:
+        response = await ac.get("/screener", headers={"Origin": "https://evil.example"})
+    assert response.status_code == 200

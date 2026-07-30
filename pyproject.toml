@@ -18,7 +18,6 @@ dependencies = [
     "tenacity>=9.0",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
-    "starlette-csrf>=3.0",
     "typer>=0.13",
 ]
 

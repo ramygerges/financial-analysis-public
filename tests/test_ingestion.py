@@ -7,7 +7,7 @@ import httpx
 import pytest
 import respx
 
-from app.db.repositories import balance_sheets, cash_flow_statements, companies, financial_metrics, income_statements
+from app.db.repositories import balance_sheets, companies, income_statements
 from app.services.fmp_client import FMPClient, FMPError
 from app.services.fmp_parsing import wacc_by_year
 from app.services.ingestion import discover_new_tickers, ingest_ticker

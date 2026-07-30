@@ -23,7 +23,6 @@ from dataclasses import dataclass
 from sqlalchemy.engine import Connection
 
 from app.db.repositories import balance_sheets, cash_flow_statements, companies, financial_metrics, income_statements
-from app.models import Company
 from app.services.fmp_client import FMPClient, FMPError
 from app.services.fmp_parsing import (
     parse_balance_sheet,

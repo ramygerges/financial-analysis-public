@@ -13,6 +13,7 @@ from app.routers import (
     populate_companies,
     screener,
 )
+from app.security import SameOriginMiddleware
 
 
 @asynccontextmanager
@@ -24,6 +25,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Financial Analysis", version="2.0.0", lifespan=lifespan)
 
+app.add_middleware(SameOriginMiddleware)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 app.include_router(dashboard.router)
