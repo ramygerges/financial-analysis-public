@@ -366,35 +366,39 @@ def get_consolidated_financial_data(connection, company_id, period, from_date=No
         cash_flow_statements.sort(key=lambda x: x.fiscal_date)
         financial_metrics.sort(key=lambda x: x.fiscal_date)
 
-        # Create a dictionary to match data by fiscal date
+        # Create a dictionary to match data by fiscal date (include dates from any of the 4 sources)
         data_by_date = {}
 
-        # Combine all data by fiscal date
+        def ensure_date_entry(date):
+            if date not in data_by_date:
+                data_by_date[date] = {
+                    'income_statement': None,
+                    'balance_sheet': None,
+                    'cash_flow': None,
+                    'financial_metrics': None
+                }
+
         for is_data in income_statements:
             date = is_data.fiscal_date
-            data_by_date[date] = {
-                'income_statement': is_data,
-                'balance_sheet': None,
-                'cash_flow': None,
-                'financial_metrics': None
-            }
+            ensure_date_entry(date)
+            data_by_date[date]['income_statement'] = is_data
 
         for bs_data in balance_sheets:
             date = bs_data.fiscal_date
-            if date in data_by_date:
-                data_by_date[date]['balance_sheet'] = bs_data
+            ensure_date_entry(date)
+            data_by_date[date]['balance_sheet'] = bs_data
 
         for cf_data in cash_flow_statements:
             date = cf_data.fiscal_date
-            if date in data_by_date:
-                data_by_date[date]['cash_flow'] = cf_data
+            ensure_date_entry(date)
+            data_by_date[date]['cash_flow'] = cf_data
 
         for fm_data in financial_metrics:
             date = fm_data.fiscal_date
-            if date in data_by_date:
-                data_by_date[date]['financial_metrics'] = fm_data
+            ensure_date_entry(date)
+            data_by_date[date]['financial_metrics'] = fm_data
 
-        # Calculate metrics for each date
+        # Calculate metrics for each date (show row even when some statements are missing; N/A for unavailable metrics)
         results = []
         temp_data = []
         for date, data in sorted(data_by_date.items()):
@@ -405,11 +409,8 @@ def get_consolidated_financial_data(connection, company_id, period, from_date=No
                 continue
 
             temp_data = data
-
-            if all(data.values()):
-                # Only include dates with all data
-                result = calculate_financial_metrics(data, results, conversion_multiplier)
-                results.append(result)
+            result = calculate_financial_metrics(data, results, conversion_multiplier)
+            results.append(result)
 
 
 
@@ -424,16 +425,22 @@ def get_consolidated_financial_data(connection, company_id, period, from_date=No
 def calculate_financial_metrics(data, previous_results, conversion_multiplier=None):
     """
     Calculate all financial metrics for a given date.
+    Any of income_statement, balance_sheet, cash_flow, financial_metrics may be None;
+    metrics that cannot be computed due to missing data will show as N/A.
 
     Args:
         data: Dictionary containing income_statement, balance_sheet, cash_flow, financial_metrics
         previous_results: List of previous calculation results for growth rate calculations
         conversion_multiplier: Optional conversion multiplier. If None, no conversion is applied.
     """
-    is_data = data['income_statement']
-    bs_data = data['balance_sheet']
-    cf_data = data['cash_flow']
-    fm_data = data['financial_metrics']
+    is_data = data.get('income_statement')
+    bs_data = data.get('balance_sheet')
+    cf_data = data.get('cash_flow')
+    fm_data = data.get('financial_metrics')
+
+    # At least one statement must be present (we only have dates that appear in at least one source)
+    first_available = is_data or bs_data or cf_data or fm_data
+    fiscal_date = first_available.fiscal_date
 
     # Use provided conversion multiplier, or default to 1.0 (no conversion)
     if conversion_multiplier is None:
@@ -475,89 +482,108 @@ def calculate_financial_metrics(data, previous_results, conversion_multiplier=No
             return "N/A"
         return f"{value:.2f}"
 
-    # Calculate growth rates
+    # Safe attribute access (handles None statement)
+    def _v(stmt, attr, default=None):
+        if stmt is None:
+            return default
+        val = getattr(stmt, attr, default)
+        return val if val is not None else default
+
+    def _cap_employed():
+        """Capital employed (assets - current liabilities); None if missing or zero (avoid ROCE / FCFROCE divide-by-zero)."""
+        ta = safe_multiply(_v(bs_data, 'total_assets'), conversion_multiplier)
+        tcl = safe_multiply(_v(bs_data, 'total_current_liabilities'), conversion_multiplier)
+        if ta is None or tcl is None:
+            return None
+        ce = ta - tcl
+        return ce if ce != 0 else None
+
+    # Calculate growth rates (require income statement)
     revenue_growth_rate = None
     operating_income_growth_rate = None
 
-    if previous_results:
-        # Get raw numeric values from previous results (not formatted strings)
+    if previous_results and is_data:
         prev_revenue_raw = previous_results[-1].get('_revenue_raw', 0)
         prev_operating_income_raw = previous_results[-1].get('_operating_income_raw', 0)
 
-        logging.debug(f"Current revenue: {is_data.revenue} (type: {type(is_data.revenue)})")
+        logging.debug(f"Current revenue: {_v(is_data, 'revenue')} (type: {type(_v(is_data, 'revenue'))})")
         logging.debug(f"Previous revenue: {prev_revenue_raw} (type: {type(prev_revenue_raw)})")
-        logging.debug(f"Current operating income: {is_data.operating_income} (type: {type(is_data.operating_income)})")
+        logging.debug(f"Current operating income: {_v(is_data, 'operating_income')} (type: {type(_v(is_data, 'operating_income'))})")
         logging.debug(f"Previous operating income: {prev_operating_income_raw} (type: {type(prev_operating_income_raw)})")
 
-        if prev_revenue_raw and prev_revenue_raw != 0 and is_data.revenue:
-            current_revenue = safe_multiply(is_data.revenue, conversion_multiplier)
+        if prev_revenue_raw and prev_revenue_raw != 0 and _v(is_data, 'revenue'):
+            current_revenue = safe_multiply(_v(is_data, 'revenue'), conversion_multiplier)
             revenue_growth_rate = ((current_revenue - prev_revenue_raw) / prev_revenue_raw) * 100
 
-        if prev_operating_income_raw and prev_operating_income_raw != 0 and is_data.operating_income:
-            current_operating_income = safe_multiply(is_data.operating_income, conversion_multiplier)
+        if prev_operating_income_raw and prev_operating_income_raw != 0 and _v(is_data, 'operating_income'):
+            current_operating_income = safe_multiply(_v(is_data, 'operating_income'), conversion_multiplier)
             operating_income_growth_rate = ((current_operating_income - prev_operating_income_raw) / prev_operating_income_raw) * 100
 
-    da_capex_avg = (abs(cf_data.depreciation_and_amortization or 0) + abs(cf_data.capital_expenditure or 0)) / 2
-    fcf_da_capex = safe_multiply(cf_data.operating_cash_flow - da_capex_avg, conversion_multiplier)
-    # Calculate all metrics with currency conversion
+    # FCF-related values (require cash flow statement)
+    if cf_data and getattr(cf_data, 'operating_cash_flow', None) is not None:
+        da_capex_avg = (abs(_v(cf_data, 'depreciation_and_amortization') or 0) + abs(_v(cf_data, 'capital_expenditure') or 0)) / 2
+        fcf_da_capex = safe_multiply(getattr(cf_data, 'operating_cash_flow') - da_capex_avg, conversion_multiplier)
+    else:
+        da_capex_avg = None
+        fcf_da_capex = None
+    # Calculate all metrics with currency conversion (use _v for safe access; missing data yields N/A)
     result = {
-        'Fiscal Date': is_data.fiscal_date.strftime('%Y-%m-%d'),
-        # Store raw values for growth calculations (converted to USD)
-        '_revenue_raw': safe_multiply(is_data.revenue, conversion_multiplier),
-        '_operating_income_raw': safe_multiply(is_data.operating_income, conversion_multiplier),
-        # Formatted values for display (converted to USD)
-        'PE': fm_data.pe_ratio if fm_data.pe_ratio else "N/A",
-        'Price': format_decimal(safe_multiply(fm_data.market_cap, conversion_multiplier) / is_data.weighted_average_shs_out_dil if fm_data.market_cap and is_data.weighted_average_shs_out_dil else None),
-        'Limit Price FCF DAxCapex': format_decimal((8 * (safe_multiply(cf_data.operating_cash_flow, conversion_multiplier) - (abs(safe_multiply(cf_data.depreciation_and_amortization or 0, conversion_multiplier)) + abs(safe_multiply(cf_data.capital_expenditure or 0, conversion_multiplier))) / 2)) / is_data.weighted_average_shs_out_dil if cf_data.operating_cash_flow and is_data.weighted_average_shs_out_dil else None),
-        'Limit Price OI MCAP': format_decimal((safe_multiply(fm_data.market_cap, conversion_multiplier) / is_data.weighted_average_shs_out_dil) * (7 / (safe_multiply(fm_data.market_cap, conversion_multiplier) / safe_multiply(is_data.operating_income, conversion_multiplier))) if fm_data.market_cap and is_data.weighted_average_shs_out_dil and is_data.operating_income else None),
-        'Limit Price OI EV': format_decimal((safe_multiply(fm_data.market_cap, conversion_multiplier) / is_data.weighted_average_shs_out_dil) * (7 / (safe_multiply(fm_data.enterprise_value, conversion_multiplier) / safe_multiply(is_data.operating_income, conversion_multiplier))) if fm_data.market_cap and is_data.weighted_average_shs_out_dil and is_data.operating_income else None),
-        'Limit Market Cap MC/OI': format_large_number(safe_multiply(is_data.operating_income * 7, conversion_multiplier) if is_data.operating_income else None),
-        'Limit Market Cap EV/OI': format_large_number(safe_multiply(fm_data.market_cap, conversion_multiplier) * (7 / (safe_multiply(fm_data.enterprise_value, conversion_multiplier) / safe_multiply(is_data.operating_income, conversion_multiplier))) if fm_data.market_cap and is_data.weighted_average_shs_out_dil and is_data.operating_income else None),
+        'Fiscal Date': fiscal_date.strftime('%Y-%m-%d'),
+        '_revenue_raw': safe_multiply(_v(is_data, 'revenue'), conversion_multiplier),
+        '_operating_income_raw': safe_multiply(_v(is_data, 'operating_income'), conversion_multiplier),
+        'PE': _v(fm_data, 'pe_ratio') if _v(fm_data, 'pe_ratio') else "N/A",
+        'Price': format_decimal(safe_multiply(_v(fm_data, 'market_cap'), conversion_multiplier) / _v(is_data, 'weighted_average_shs_out_dil') if _v(fm_data, 'market_cap') and _v(is_data, 'weighted_average_shs_out_dil') else None),
+        'Limit Price FCF DAxCapex': format_decimal((8 * (safe_multiply(_v(cf_data, 'operating_cash_flow'), conversion_multiplier) - (abs(safe_multiply(_v(cf_data, 'depreciation_and_amortization') or 0, conversion_multiplier)) + abs(safe_multiply(_v(cf_data, 'capital_expenditure') or 0, conversion_multiplier))) / 2)) / _v(is_data, 'weighted_average_shs_out_dil') if _v(cf_data, 'operating_cash_flow') and _v(is_data, 'weighted_average_shs_out_dil') else None),
+        'Limit Price OI MCAP': format_decimal((safe_multiply(_v(fm_data, 'market_cap'), conversion_multiplier) / _v(is_data, 'weighted_average_shs_out_dil')) * (7 / (safe_multiply(_v(fm_data, 'market_cap'), conversion_multiplier) / safe_multiply(_v(is_data, 'operating_income'), conversion_multiplier))) if _v(fm_data, 'market_cap') and _v(is_data, 'weighted_average_shs_out_dil') and _v(is_data, 'operating_income') and safe_multiply(_v(fm_data, 'market_cap'), conversion_multiplier) not in (None, 0) else None),
+        'Limit Price OI EV': format_decimal((safe_multiply(_v(fm_data, 'market_cap'), conversion_multiplier) / _v(is_data, 'weighted_average_shs_out_dil')) * (7 / (safe_multiply(_v(fm_data, 'enterprise_value'), conversion_multiplier) / safe_multiply(_v(is_data, 'operating_income'), conversion_multiplier))) if _v(fm_data, 'market_cap') and _v(is_data, 'weighted_average_shs_out_dil') and _v(is_data, 'operating_income') and safe_multiply(_v(fm_data, 'enterprise_value'), conversion_multiplier) not in (None, 0) else None),
+        'Limit Market Cap MC/OI': format_large_number(safe_multiply(_v(is_data, 'operating_income') * 7, conversion_multiplier) if _v(is_data, 'operating_income') else None),
+        'Limit Market Cap EV/OI': format_large_number(safe_multiply(_v(fm_data, 'market_cap'), conversion_multiplier) * (7 / (safe_multiply(_v(fm_data, 'enterprise_value'), conversion_multiplier) / safe_multiply(_v(is_data, 'operating_income'), conversion_multiplier))) if _v(fm_data, 'market_cap') and _v(is_data, 'weighted_average_shs_out_dil') and _v(is_data, 'operating_income') and safe_multiply(_v(fm_data, 'enterprise_value'), conversion_multiplier) not in (None, 0) else None),
         'Limit Market Cap MC/FCF': format_large_number(safe_multiply(fcf_da_capex * 8, conversion_multiplier) if fcf_da_capex else None),
-        'MCAP/FCF <= 8': format_decimal(safe_multiply(fm_data.market_cap, conversion_multiplier) / fcf_da_capex if fm_data.market_cap and cf_data.operating_cash_flow else None),
-        'EV/OI <= 7': format_decimal(safe_multiply(fm_data.enterprise_value, conversion_multiplier) / safe_multiply(is_data.operating_income, conversion_multiplier) if fm_data.enterprise_value and is_data.operating_income else None),
-        'Market Cap': format_large_number(safe_multiply(fm_data.market_cap, conversion_multiplier)),
-        'Enterprise Value': format_large_number(safe_multiply(fm_data.enterprise_value, conversion_multiplier)),
-        'Revenue': format_large_number(safe_multiply(is_data.revenue, conversion_multiplier)),
-        'Gross Profit Ratio': f"{is_data.gross_profit_ratio * 100:.2f}%" if is_data.gross_profit_ratio else "N/A",
-        'Operating Income Ratio': f"{is_data.operating_income_ratio * 100:.2f}%" if is_data.operating_income_ratio else "N/A",
+        'MCAP/FCF <= 8': format_decimal(safe_multiply(_v(fm_data, 'market_cap'), conversion_multiplier) / fcf_da_capex if _v(fm_data, 'market_cap') and fcf_da_capex else None),
+        'EV/OI <= 7': format_decimal(safe_multiply(_v(fm_data, 'enterprise_value'), conversion_multiplier) / safe_multiply(_v(is_data, 'operating_income'), conversion_multiplier) if _v(fm_data, 'enterprise_value') and _v(is_data, 'operating_income') else None),
+        'Market Cap': format_large_number(safe_multiply(_v(fm_data, 'market_cap'), conversion_multiplier)),
+        'Enterprise Value': format_large_number(safe_multiply(_v(fm_data, 'enterprise_value'), conversion_multiplier)),
+        'Revenue': format_large_number(safe_multiply(_v(is_data, 'revenue'), conversion_multiplier)),
+        'Gross Profit Ratio': f"{_v(is_data, 'gross_profit_ratio') * 100:.2f}%" if _v(is_data, 'gross_profit_ratio') is not None else "N/A",
+        'Operating Income Ratio': f"{_v(is_data, 'operating_income_ratio') * 100:.2f}%" if _v(is_data, 'operating_income_ratio') is not None else "N/A",
         'Revenue Growth Rate': f"{revenue_growth_rate:.2f}%" if revenue_growth_rate is not None else "N/A",
-        'ROE': f"{fm_data.return_on_equity * 100:.2f}%" if fm_data.return_on_equity else "N/A",
-        'ROA': f"{fm_data.return_on_tangible_assets * 100:.2f}%" if fm_data.return_on_tangible_assets else "N/A",
-        'ROCE': format_percentage(safe_multiply(is_data.operating_income, conversion_multiplier) / (safe_multiply(bs_data.total_assets, conversion_multiplier) - safe_multiply(bs_data.total_current_liabilities, conversion_multiplier)) * 100) if is_data.operating_income is not None and bs_data.total_assets is not None and bs_data.total_current_liabilities is not None else "N/A",
-        'ROCE (ex cash)': format_percentage(safe_multiply(is_data.operating_income, conversion_multiplier) / ((safe_multiply(bs_data.total_assets, conversion_multiplier) - safe_multiply(bs_data.cash_and_short_term_investments or 0, conversion_multiplier)) - safe_multiply(bs_data.total_current_liabilities, conversion_multiplier)) * 100) if is_data.operating_income is not None and bs_data.total_assets is not None and bs_data.total_current_liabilities is not None and (safe_multiply(bs_data.total_assets, conversion_multiplier) - safe_multiply(bs_data.cash_and_short_term_investments or 0, conversion_multiplier) - safe_multiply(bs_data.total_current_liabilities, conversion_multiplier)) > 0 else "N/A",
-        'FCFROCE D&A & capex': format_percentage((safe_multiply(cf_data.operating_cash_flow, conversion_multiplier) - (abs(safe_multiply(cf_data.depreciation_and_amortization or 0, conversion_multiplier)) + abs(safe_multiply(cf_data.capital_expenditure or 0, conversion_multiplier))) / 2) / (safe_multiply(bs_data.total_assets, conversion_multiplier) - safe_multiply(bs_data.total_current_liabilities, conversion_multiplier)) * 100) if cf_data.operating_cash_flow and bs_data.total_assets and bs_data.total_current_liabilities else "N/A",
-        'FCFROCE D&A & capex (ex cash)': format_percentage((safe_multiply(cf_data.operating_cash_flow, conversion_multiplier) - (abs(safe_multiply(cf_data.depreciation_and_amortization or 0, conversion_multiplier)) + abs(safe_multiply(cf_data.capital_expenditure or 0, conversion_multiplier))) / 2) / ((safe_multiply(bs_data.total_assets, conversion_multiplier) - safe_multiply(bs_data.cash_and_short_term_investments or 0, conversion_multiplier)) - safe_multiply(bs_data.total_current_liabilities, conversion_multiplier)) * 100) if cf_data.operating_cash_flow and bs_data.total_assets and bs_data.total_current_liabilities and ((safe_multiply(bs_data.total_assets, conversion_multiplier) - safe_multiply(bs_data.cash_and_short_term_investments or 0, conversion_multiplier) - safe_multiply(bs_data.total_current_liabilities, conversion_multiplier)) > 0) else "N/A",
-        'Operating Income': format_large_number(safe_multiply(is_data.operating_income, conversion_multiplier)),
-        'Operating Expenses': format_large_number(safe_multiply(is_data.operating_expenses, conversion_multiplier)),
+        'ROE': f"{_v(fm_data, 'return_on_equity') * 100:.2f}%" if _v(fm_data, 'return_on_equity') is not None else "N/A",
+        'ROA': f"{_v(fm_data, 'return_on_tangible_assets') * 100:.2f}%" if _v(fm_data, 'return_on_tangible_assets') is not None else "N/A",
+        'ROCE': format_percentage(safe_multiply(_v(is_data, 'operating_income'), conversion_multiplier) / _cap_employed() * 100) if _v(is_data, 'operating_income') is not None and _cap_employed() is not None else "N/A",
+        'ROCE (ex cash)': format_percentage(safe_multiply(_v(is_data, 'operating_income'), conversion_multiplier) / ((safe_multiply(_v(bs_data, 'total_assets'), conversion_multiplier) - safe_multiply(_v(bs_data, 'cash_and_short_term_investments') or 0, conversion_multiplier)) - safe_multiply(_v(bs_data, 'total_current_liabilities'), conversion_multiplier)) * 100) if _v(is_data, 'operating_income') is not None and _v(bs_data, 'total_assets') is not None and _v(bs_data, 'total_current_liabilities') is not None and (safe_multiply(_v(bs_data, 'total_assets'), conversion_multiplier) - safe_multiply(_v(bs_data, 'cash_and_short_term_investments') or 0, conversion_multiplier) - safe_multiply(_v(bs_data, 'total_current_liabilities'), conversion_multiplier)) > 0 else "N/A",
+        'FCFROCE D&A & capex': format_percentage((safe_multiply(_v(cf_data, 'operating_cash_flow'), conversion_multiplier) - (abs(safe_multiply(_v(cf_data, 'depreciation_and_amortization') or 0, conversion_multiplier)) + abs(safe_multiply(_v(cf_data, 'capital_expenditure') or 0, conversion_multiplier))) / 2) / _cap_employed() * 100) if _v(cf_data, 'operating_cash_flow') and _cap_employed() is not None else "N/A",
+        'FCFROCE D&A & capex (ex cash)': format_percentage((safe_multiply(_v(cf_data, 'operating_cash_flow'), conversion_multiplier) - (abs(safe_multiply(_v(cf_data, 'depreciation_and_amortization') or 0, conversion_multiplier)) + abs(safe_multiply(_v(cf_data, 'capital_expenditure') or 0, conversion_multiplier))) / 2) / ((safe_multiply(_v(bs_data, 'total_assets'), conversion_multiplier) - safe_multiply(_v(bs_data, 'cash_and_short_term_investments') or 0, conversion_multiplier)) - safe_multiply(_v(bs_data, 'total_current_liabilities'), conversion_multiplier)) * 100) if _v(cf_data, 'operating_cash_flow') and _v(bs_data, 'total_assets') and _v(bs_data, 'total_current_liabilities') and ((safe_multiply(_v(bs_data, 'total_assets'), conversion_multiplier) - safe_multiply(_v(bs_data, 'cash_and_short_term_investments') or 0, conversion_multiplier) - safe_multiply(_v(bs_data, 'total_current_liabilities'), conversion_multiplier)) > 0) else "N/A",
+        'Gross Profit': format_large_number(safe_multiply(_v(is_data, 'gross_profit'), conversion_multiplier)),
+        'Operating Income': format_large_number(safe_multiply(_v(is_data, 'operating_income'), conversion_multiplier)),
+        'Operating Expenses': format_large_number(safe_multiply(_v(is_data, 'operating_expenses'), conversion_multiplier)),
         'Oper Inc. growth rate': f"{operating_income_growth_rate:.2f}%" if operating_income_growth_rate is not None else "N/A",
-        'Net Income': format_large_number(safe_multiply(is_data.net_income, conversion_multiplier)),
-        'Ramy FCF D&A': format_large_number(safe_multiply(cf_data.operating_cash_flow, conversion_multiplier) - abs(safe_multiply(cf_data.depreciation_and_amortization or 0, conversion_multiplier))),
-        'Ramy FCF Capex': format_large_number(safe_multiply(cf_data.operating_cash_flow, conversion_multiplier) - abs(safe_multiply(cf_data.capital_expenditure or 0, conversion_multiplier))),
-        'Goodwill': format_large_number(safe_multiply(bs_data.goodwill or 0, conversion_multiplier)),
-        'Capex': format_large_number(safe_multiply(cf_data.capital_expenditure or 0, conversion_multiplier)),
-        'D&A': format_large_number(safe_multiply(cf_data.depreciation_and_amortization or 0, conversion_multiplier)),
-        'Retained Earnings': format_large_number(safe_multiply(bs_data.retained_earnings or 0, conversion_multiplier)),
-        'Cap Empl': format_large_number(safe_multiply(bs_data.total_assets, conversion_multiplier) - safe_multiply(bs_data.total_current_liabilities, conversion_multiplier)),
-        'Working Capital': format_large_number(safe_multiply(bs_data.total_current_assets - bs_data.total_current_liabilities, conversion_multiplier)),
-        'Total Assets': format_large_number(safe_multiply(bs_data.total_assets, conversion_multiplier)),
-        'Current Assets': format_large_number(safe_multiply(bs_data.total_current_assets, conversion_multiplier)),
-        'Cash & Invest': format_large_number(safe_multiply(bs_data.cash_and_short_term_investments or 0, conversion_multiplier)),
-        'Cash & Equivalents': format_large_number(safe_multiply(bs_data.cash_and_cash_equivalents or 0, conversion_multiplier)),
-        'Current Liab': format_large_number(safe_multiply(bs_data.total_current_liabilities, conversion_multiplier)),
-        'Long Term Debt': format_large_number(safe_multiply(bs_data.long_term_debt or 0, conversion_multiplier)),
-        'Total Liab': format_large_number(safe_multiply(bs_data.total_liabilities, conversion_multiplier)),
-        'Dividend Paid': format_large_number(safe_multiply(cf_data.dividends_paid or 0, conversion_multiplier)),
-        'Operating Cash Flow': format_large_number(safe_multiply(cf_data.operating_cash_flow, conversion_multiplier)),
-        'Tangible Book Per Share': safe_multiply(fm_data.tangible_book_value_per_share, conversion_multiplier) if fm_data.tangible_book_value_per_share else "N/A",
-        'Net Cash per Share': format_decimal((safe_multiply(bs_data.cash_and_short_term_investments or 0, conversion_multiplier) - safe_multiply(bs_data.total_liabilities, conversion_multiplier)) / is_data.weighted_average_shs_out_dil if bs_data.cash_and_short_term_investments and bs_data.total_liabilities and is_data.weighted_average_shs_out_dil else None),
-        'FCF Yield': f"{fm_data.free_cash_flow_yield * 100:.2f}%" if fm_data.free_cash_flow_yield else "N/A",
-        'Shares Outstanding': format_large_number(is_data.weighted_average_shs_out_dil),
-        'DE Ratio': fm_data.debt_to_equity if fm_data.debt_to_equity else "N/A",
-        'Interest Coverage': fm_data.interest_coverage if fm_data.interest_coverage else "N/A",
-        'Interest Expense': format_large_number(safe_multiply(is_data.interest_expense or 0, conversion_multiplier)),
-        'Liabilities to Equity': format_decimal(safe_multiply(bs_data.total_liabilities, conversion_multiplier) / safe_multiply(bs_data.total_equity, conversion_multiplier) if bs_data.total_liabilities and bs_data.total_equity else None),
-        'WACC': f"{bs_data.wacc * 100:.2f}%" if bs_data.wacc else "N/A"
+        'Net Income': format_large_number(safe_multiply(_v(is_data, 'net_income'), conversion_multiplier)),
+        'Ramy FCF D&A': format_large_number(safe_multiply(_v(cf_data, 'operating_cash_flow'), conversion_multiplier) - abs(safe_multiply(_v(cf_data, 'depreciation_and_amortization') or 0, conversion_multiplier))) if _v(cf_data, 'operating_cash_flow') is not None else "N/A",
+        'Ramy FCF Capex': format_large_number(safe_multiply(_v(cf_data, 'operating_cash_flow'), conversion_multiplier) - abs(safe_multiply(_v(cf_data, 'capital_expenditure') or 0, conversion_multiplier))) if _v(cf_data, 'operating_cash_flow') is not None else "N/A",
+        'Goodwill': format_large_number(safe_multiply(_v(bs_data, 'goodwill') or 0, conversion_multiplier)),
+        'Capex': format_large_number(safe_multiply(_v(cf_data, 'capital_expenditure') or 0, conversion_multiplier)),
+        'D&A': format_large_number(safe_multiply(_v(cf_data, 'depreciation_and_amortization') or 0, conversion_multiplier)),
+        'Retained Earnings': format_large_number(safe_multiply(_v(bs_data, 'retained_earnings') or 0, conversion_multiplier)),
+        'Cap Empl': format_large_number(safe_multiply(_v(bs_data, 'total_assets'), conversion_multiplier) - safe_multiply(_v(bs_data, 'total_current_liabilities'), conversion_multiplier)) if _v(bs_data, 'total_assets') is not None and _v(bs_data, 'total_current_liabilities') is not None else "N/A",
+        'Working Capital': format_large_number(safe_multiply(_v(bs_data, 'total_current_assets') - _v(bs_data, 'total_current_liabilities') if _v(bs_data, 'total_current_assets') is not None and _v(bs_data, 'total_current_liabilities') is not None else None, conversion_multiplier)),
+        'Total Assets': format_large_number(safe_multiply(_v(bs_data, 'total_assets'), conversion_multiplier)),
+        'Current Assets': format_large_number(safe_multiply(_v(bs_data, 'total_current_assets'), conversion_multiplier)),
+        'Cash & Invest': format_large_number(safe_multiply(_v(bs_data, 'cash_and_short_term_investments') or 0, conversion_multiplier)),
+        'Cash & Equivalents': format_large_number(safe_multiply(_v(bs_data, 'cash_and_cash_equivalents') or 0, conversion_multiplier)),
+        'Current Liab': format_large_number(safe_multiply(_v(bs_data, 'total_current_liabilities'), conversion_multiplier)),
+        'Long Term Debt': format_large_number(safe_multiply(_v(bs_data, 'long_term_debt') or 0, conversion_multiplier)),
+        'Total Liab': format_large_number(safe_multiply(_v(bs_data, 'total_liabilities'), conversion_multiplier)),
+        'Dividend Paid': format_large_number(safe_multiply(_v(cf_data, 'dividends_paid') or 0, conversion_multiplier)),
+        'Operating Cash Flow': format_large_number(safe_multiply(_v(cf_data, 'operating_cash_flow'), conversion_multiplier)),
+        'Tangible Book Per Share': safe_multiply(_v(fm_data, 'tangible_book_value_per_share'), conversion_multiplier) if _v(fm_data, 'tangible_book_value_per_share') else "N/A",
+        'Net Cash per Share': format_decimal((safe_multiply(_v(bs_data, 'cash_and_short_term_investments') or 0, conversion_multiplier) - safe_multiply(_v(bs_data, 'total_liabilities'), conversion_multiplier)) / _v(is_data, 'weighted_average_shs_out_dil') if _v(bs_data, 'cash_and_short_term_investments') and _v(bs_data, 'total_liabilities') and _v(is_data, 'weighted_average_shs_out_dil') else None),
+        'FCF Yield': f"{_v(fm_data, 'free_cash_flow_yield') * 100:.2f}%" if _v(fm_data, 'free_cash_flow_yield') is not None else "N/A",
+        'Shares Outstanding': format_large_number(_v(is_data, 'weighted_average_shs_out_dil')),
+        'DE Ratio': _v(fm_data, 'debt_to_equity') if _v(fm_data, 'debt_to_equity') else "N/A",
+        'Interest Coverage': _v(fm_data, 'interest_coverage') if _v(fm_data, 'interest_coverage') else "N/A",
+        'Interest Expense': format_large_number(safe_multiply(_v(is_data, 'interest_expense') or 0, conversion_multiplier)),
+        'Liabilities to Equity': format_decimal(safe_multiply(_v(bs_data, 'total_liabilities'), conversion_multiplier) / safe_multiply(_v(bs_data, 'total_equity'), conversion_multiplier) if _v(bs_data, 'total_liabilities') and _v(bs_data, 'total_equity') else None),
+        'WACC': f"{_v(bs_data, 'wacc') * 100:.2f}%" if _v(bs_data, 'wacc') is not None else "N/A"
     }
 
     return result
