@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Execute Commands - Financial Analysis{% endblock %}
+
+{% block content %}
+<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
+  <h1 class="text-2xl font-semibold tracking-tight">Execute Commands</h1>
+  <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+    Fetch every statement Financial Modeling Prep has for a ticker and store the ones not already saved.
+  </p>
+</div>
+
+<div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+  <form class="card h-fit p-4 lg:col-span-1"
+        hx-post="{{ url_for('commands_run') }}"
+        hx-target="#job-progress"
+        hx-swap="outerHTML">
+    <div class="space-y-4">
+      <div>
+        <label for="ticker" class="field-label">Ticker</label>
+        <input id="ticker" name="ticker" required placeholder="e.g. AAPL" autocomplete="off"
+               class="field-input uppercase">
+        <p class="mt-1 text-xs text-slate-400">The company is created automatically if it isn't tracked yet.</p>
+      </div>
+      <div>
+        <label for="period" class="field-label">Period</label>
+        <select id="period" name="period" class="field-input">
+          <option value="annual">Annual</option>
+          <option value="quarter">Quarterly</option>
+        </select>
+      </div>
+      <button type="submit" class="btn-primary w-full">
+        {{ m.icon("upload", "h-4 w-4") }} Fetch statements
+      </button>
+    </div>
+  </form>
+
+  <div class="lg:col-span-2">
+    <div id="job-progress">
+      <div class="card flex items-center gap-3 p-6 text-sm text-slate-500 dark:text-slate-400">
+        {{ m.icon("info-circle", "h-5 w-5 shrink-0") }}
+        <span>Enter a ticker and hit fetch. Progress appears here live.</span>
+      </div>
+    </div>
+
+    {% if recent_jobs %}
+    <div class="mt-4">
+      <h2 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Recent runs</h2>
+      <ul class="card divide-y divide-slate-100 text-sm dark:divide-slate-700/60">
+        {% for job in recent_jobs %}
+        <li class="flex items-center justify-between gap-3 px-4 py-2.5">
+          <a href="{{ url_for('job_progress_fragment', job_id=job.id) }}"
+             hx-get="{{ url_for('job_progress_fragment', job_id=job.id) }}"
+             hx-target="#job-progress" hx-swap="outerHTML"
+             class="truncate text-brand-600 hover:underline dark:text-brand-400">{{ job.title }}</a>
+          <span class="shrink-0 text-xs text-slate-400">{{ job.started_at.strftime('%H:%M:%S') }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

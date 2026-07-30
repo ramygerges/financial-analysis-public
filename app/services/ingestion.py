@@ -1,0 +1,172 @@
+"""
+Fetching statements from FMP and storing the ones we don't already have.
+
+Replaces `financial_statements_controller.py`. Same behaviour - find or create
+the company, fetch each statement type, insert only fiscal dates not already
+stored - with three concrete improvements:
+
+1. The advanced-DCF payload (source of the `wacc` column) is fetched ONCE per
+   company instead of once per new balance-sheet row. The original called
+   `get_wacc` inside its per-row loop, and each of those calls re-downloaded
+   the company's entire DCF history just to read one year out of it.
+2. The four statement-type fetches for a company run concurrently rather than
+   serially, and bulk ingestion fans out across companies with a bounded
+   semaphore (in the client).
+3. Rows are inserted with a single batched statement per statement type
+   instead of a commit per row.
+"""
+
+import asyncio
+import logging
+from dataclasses import dataclass
+
+from sqlalchemy.engine import Connection
+
+from app.db.repositories import balance_sheets, cash_flow_statements, companies, financial_metrics, income_statements
+from app.models import Company
+from app.services.fmp_client import FMPClient, FMPError
+from app.services.fmp_parsing import (
+    parse_balance_sheet,
+    parse_cash_flow_statement,
+    parse_company,
+    parse_financial_metrics,
+    parse_income_statement,
+    wacc_by_year,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class IngestionResult:
+    ticker: str
+    company_created: bool = False
+    income_statements: int = 0
+    balance_sheets: int = 0
+    cash_flow_statements: int = 0
+    financial_metrics: int = 0
+    error: str | None = None
+
+    @property
+    def total_inserted(self) -> int:
+        return self.income_statements + self.balance_sheets + self.cash_flow_statements + self.financial_metrics
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None
+
+
+def _only_new(raw_rows: list[dict], existing_dates: set[str]) -> list[dict]:
+    return [row for row in raw_rows if row.get("date") not in existing_dates]
+
+
+async def ingest_ticker(
+    conn: Connection,
+    client: FMPClient,
+    ticker: str,
+    period: str,
+    create_missing_company: bool = True,
+) -> IngestionResult:
+    """Fetch and store every statement we don't already have for one ticker."""
+    ticker = ticker.strip().upper()
+    result = IngestionResult(ticker=ticker)
+
+    try:
+        company = companies.fetch_from_ticker(conn, ticker)
+        if company is None:
+            if not create_missing_company:
+                result.error = f"Company '{ticker}' is not in the database"
+                return result
+            profile = await client.get_company_profile(ticker)
+            if profile is None:
+                result.error = f"No company profile found for '{ticker}'"
+                return result
+            parsed = parse_company(profile)
+            if parsed is None:
+                result.error = f"Company profile for '{ticker}' is missing required fields"
+                return result
+            company = companies.insert(conn, parsed)
+            result.company_created = True
+
+        raw_income, raw_balance, raw_cash_flow, raw_metrics, raw_dcf = await asyncio.gather(
+            client.get_income_statements(ticker, period),
+            client.get_balance_sheets(ticker, period),
+            client.get_cash_flow_statements(ticker, period),
+            client.get_key_metrics(ticker, period),
+            client.get_advanced_dcf(ticker),
+        )
+
+        wacc_lookup = wacc_by_year(raw_dcf)
+
+        new_income = _only_new(raw_income, income_statements.fetch_existing_fiscal_dates(conn, company.id, period))
+        new_balance = _only_new(raw_balance, balance_sheets.fetch_existing_fiscal_dates(conn, company.id, period))
+        new_cash_flow = _only_new(raw_cash_flow, cash_flow_statements.fetch_existing_fiscal_dates(conn, company.id, period))
+        new_metrics = _only_new(raw_metrics, financial_metrics.fetch_existing_fiscal_dates(conn, company.id, period))
+
+        income_rows = [s for s in (parse_income_statement(r, company.id, period, ticker) for r in new_income) if s]
+        balance_rows = [
+            s
+            for s in (
+                parse_balance_sheet(r, company.id, period, wacc_lookup.get(int(r["date"][:4])), ticker)
+                for r in new_balance
+                if r.get("date")
+            )
+            if s
+        ]
+        cash_flow_rows = [s for s in (parse_cash_flow_statement(r, company.id, period, ticker) for r in new_cash_flow) if s]
+        metrics_rows = [s for s in (parse_financial_metrics(r, company.id, period, ticker) for r in new_metrics) if s]
+
+        result.income_statements = income_statements.bulk_insert_new(conn, income_rows)
+        result.balance_sheets = balance_sheets.bulk_insert_new(conn, balance_rows)
+        result.cash_flow_statements = cash_flow_statements.bulk_insert_new(conn, cash_flow_rows)
+        result.financial_metrics = financial_metrics.bulk_insert_new(conn, metrics_rows)
+
+    except FMPError as exc:
+        result.error = str(exc)
+    except Exception as exc:
+        logger.exception("Ingestion failed for %s", ticker)
+        result.error = f"{type(exc).__name__}: {exc}"
+
+    return result
+
+
+async def discover_new_tickers(
+    conn: Connection,
+    client: FMPClient,
+    country: str | None = None,
+    market_cap_lower_limit: int | None = None,
+    market_cap_upper_limit: int | None = None,
+    limit: int | None = None,
+) -> tuple[list[str], dict]:
+    """
+    Run FMP's screener and return the tickers we don't already track, excluding
+    ETFs and funds. The dict is a breakdown for the job summary.
+    """
+    stocks = await client.screen_stocks(
+        country=country,
+        market_cap_lower_limit=market_cap_lower_limit,
+        market_cap_upper_limit=market_cap_upper_limit,
+        limit=limit,
+    )
+    existing = companies.fetch_all_tickers(conn)
+
+    new_tickers, skipped_etf_fund, already_tracked = [], 0, 0
+    for stock in stocks:
+        symbol = stock.get("symbol")
+        if not symbol:
+            continue
+        if symbol in existing:
+            already_tracked += 1
+            continue
+        if stock.get("isEtf") or stock.get("isFund"):
+            skipped_etf_fund += 1
+            continue
+        new_tickers.append(symbol)
+
+    breakdown = {
+        "total_screened": len(stocks),
+        "already_tracked": already_tracked,
+        "skipped_etf_fund": skipped_etf_fund,
+        "new_tickers": len(new_tickers),
+    }
+    return new_tickers, breakdown

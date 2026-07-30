@@ -1,0 +1,80 @@
+{% import "_macros.html" as m %}
+{# Polls itself while the job is running; the swapped-in terminal version has no
+   hx-* attributes, so polling stops without any client-side bookkeeping. #}
+<div id="job-progress"
+     {% if job and not job.is_terminal %}
+     hx-get="{{ url_for('job_progress_fragment', job_id=job.id) }}"
+     hx-trigger="every 1s"
+     hx-swap="outerHTML"
+     {% endif %}>
+
+  {% if error %}
+  <div class="card flex items-center gap-3 border-l-4 border-l-rose-500 p-4">
+    {{ m.icon("x-circle", "h-5 w-5 text-rose-500 shrink-0") }}
+    <p class="text-sm text-slate-700 dark:text-slate-200">{{ error }}</p>
+  </div>
+
+  {% elif job %}
+  <div class="card overflow-hidden">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-700">
+      <div class="flex items-center gap-2">
+        {% if job.state.value == 'running' or job.state.value == 'pending' %}
+          {{ m.icon("spinner", "h-4 w-4 animate-spin text-brand-500") }}
+        {% elif job.state.value == 'succeeded' %}
+          {{ m.icon("check-circle", "h-4 w-4 text-emerald-500") }}
+        {% else %}
+          {{ m.icon("x-circle", "h-4 w-4 text-rose-500") }}
+        {% endif %}
+        <span class="text-sm font-medium">{{ job.title }}</span>
+      </div>
+      {% if job.state.value == 'succeeded' %}{{ m.badge("Completed", "green") }}
+      {% elif job.state.value == 'failed' %}{{ m.badge("Failed", "red") }}
+      {% else %}{{ m.badge("Running", "blue") }}{% endif %}
+    </div>
+
+    {% if job.total > 1 or not job.is_terminal %}
+    <div class="px-4 pt-3">
+      <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
+        <div class="h-full rounded-full transition-all duration-500 {{ 'bg-emerald-500' if job.state.value == 'succeeded' else ('bg-rose-500' if job.state.value == 'failed' else 'bg-brand-500') }}"
+             style="width: {{ job.percent }}%"></div>
+      </div>
+      {% if job.total > 1 %}
+      <p class="mt-1.5 text-xs text-slate-500 dark:text-slate-400">{{ job.completed }} of {{ job.total }} &middot; {{ job.percent }}%</p>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {% if job.summary %}
+    <dl class="grid grid-cols-2 gap-px border-y border-slate-200 bg-slate-200 sm:grid-cols-4 dark:border-slate-700 dark:bg-slate-700 mt-3">
+      {% for label, key in [("Income stmts", "income_statements"), ("Balance sheets", "balance_sheets"), ("Cash flows", "cash_flow_statements"), ("Metrics", "financial_metrics")] %}
+      {% if key in job.summary %}
+      <div class="bg-white px-4 py-2.5 dark:bg-slate-800">
+        <dt class="text-xs text-slate-500 dark:text-slate-400">{{ label }}</dt>
+        <dd class="text-lg font-semibold tabular-nums">{{ job.summary[key] | format_number }}</dd>
+      </div>
+      {% endif %}
+      {% endfor %}
+      {% for label, key in [("Processed", "processed"), ("Skipped", "skipped"), ("Failed", "failed"), ("Records", "total")] %}
+      {% if key in job.summary %}
+      <div class="bg-white px-4 py-2.5 dark:bg-slate-800">
+        <dt class="text-xs text-slate-500 dark:text-slate-400">{{ label }}</dt>
+        <dd class="text-lg font-semibold tabular-nums {{ 'text-rose-600 dark:text-rose-400' if key == 'failed' and job.summary[key] }}">{{ job.summary[key] | format_number }}</dd>
+      </div>
+      {% endif %}
+      {% endfor %}
+    </dl>
+    {% endif %}
+
+    <div class="max-h-72 overflow-y-auto px-4 py-3 font-mono text-xs leading-relaxed">
+      {% for event in job.events %}
+      <div class="flex gap-2 {{ {'error': 'text-rose-600 dark:text-rose-400', 'success': 'text-emerald-600 dark:text-emerald-400', 'warning': 'text-amber-600 dark:text-amber-400'}.get(event.level, 'text-slate-600 dark:text-slate-300') }}">
+        <span class="shrink-0 text-slate-400">{{ event.at.strftime('%H:%M:%S') }}</span>
+        <span class="break-all">{{ event.message }}</span>
+      </div>
+      {% else %}
+      <p class="text-slate-400">Starting&hellip;</p>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</div>

@@ -1,224 +1,73 @@
 {% extends "base.html" %}
-
-{% block title %}Populate Companies - Financial Analysis Admin{% endblock %}
+{% import "_macros.html" as m %}
+{% block title %}Populate Companies - Financial Analysis{% endblock %}
 
 {% block content %}
-<div class="d-flex justify-content-between flex-wrap flex-md-nowrap align-items-center pt-3 pb-2 mb-3 border-bottom">
-    <h1 class="h2">Populate Companies</h1>
+<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
+  <h1 class="text-2xl font-semibold tracking-tight">Populate Companies</h1>
+  <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+    Discover companies with the FMP stock screener and ingest statements for the ones not tracked yet.
+    Tickers are fetched concurrently.
+  </p>
 </div>
 
-<div class="row">
-    <div class="col-md-8">
-        <div class="card">
-            <div class="card-header">
-                <h5 class="mb-0"><i class="fas fa-database"></i> Stock Screener & Populate</h5>
-            </div>
-            <div class="card-body">
-                <form method="POST">
-                    {{ form.hidden_tag() }}
+<div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+  <form class="card h-fit p-4 lg:col-span-1"
+        hx-post="{{ url_for('populate_companies_run') }}"
+        hx-target="#job-progress"
+        hx-swap="outerHTML">
+    <div class="space-y-4">
+      <div>
+        <label for="country" class="field-label">Country code <span class="font-normal text-slate-400">(optional)</span></label>
+        <input id="country" name="country" placeholder="US, CA, GB…" class="field-input uppercase" autocomplete="off">
+      </div>
+      <div>
+        <label for="market_cap_lower_limit" class="field-label">Market cap lower limit</label>
+        <input id="market_cap_lower_limit" name="market_cap_lower_limit" type="number" step="1" placeholder="e.g. 10000000" class="field-input">
+      </div>
+      <div>
+        <label for="market_cap_upper_limit" class="field-label">Market cap upper limit</label>
+        <input id="market_cap_upper_limit" name="market_cap_upper_limit" type="number" step="1" placeholder="e.g. 500000000" class="field-input">
+      </div>
+      <div>
+        <label for="limit" class="field-label">Max companies</label>
+        <input id="limit" name="limit" type="number" step="1" min="1" placeholder="e.g. 25" class="field-input">
+        <p class="mt-1 text-xs text-slate-400">Each company costs 5 API calls. Start small.</p>
+      </div>
+      <div>
+        <label for="period" class="field-label">Period</label>
+        <select id="period" name="period" class="field-input">
+          <option value="annual">Annual</option>
+          <option value="quarter">Quarterly</option>
+        </select>
+      </div>
+      <button type="submit" class="btn-primary w-full">{{ m.icon("database", "h-4 w-4") }} Screen and populate</button>
+    </div>
+  </form>
 
-                    <div class="mb-3">
-                        {{ form.country.label(class="form-label") }}
-                        {{ form.country(class="form-control", placeholder="e.g., US, CA, UK (leave empty for all countries)") }}
-                        <small class="form-text text-muted">Optional: Filter stocks by country code</small>
-                        {% if form.country.errors %}
-                            <div class="text-danger">
-                                {% for error in form.country.errors %}
-                                    <small>{{ error }}</small>
-                                {% endfor %}
-                            </div>
-                        {% endif %}
-                    </div>
-
-                    <div class="row">
-                        <div class="col-md-6">
-                            <div class="mb-3">
-                                {{ form.marketCapLowerLimit.label(class="form-label") }}
-                                {{ form.marketCapLowerLimit(class="form-control", placeholder="e.g., 1000000000") }}
-                                <small class="form-text text-muted">Optional: Minimum market cap</small>
-                                {% if form.marketCapLowerLimit.errors %}
-                                    <div class="text-danger">
-                                        {% for error in form.marketCapLowerLimit.errors %}
-                                            <small>{{ error }}</small>
-                                        {% endfor %}
-                                    </div>
-                                {% endif %}
-                            </div>
-                        </div>
-                        <div class="col-md-6">
-                            <div class="mb-3">
-                                {{ form.marketCapUpperLimit.label(class="form-label") }}
-                                {{ form.marketCapUpperLimit(class="form-control", placeholder="e.g., 100000000000") }}
-                                <small class="form-text text-muted">Optional: Maximum market cap</small>
-                                {% if form.marketCapUpperLimit.errors %}
-                                    <div class="text-danger">
-                                        {% for error in form.marketCapUpperLimit.errors %}
-                                            <small>{{ error }}</small>
-                                        {% endfor %}
-                                    </div>
-                                {% endif %}
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="mb-3">
-                        {{ form.limit.label(class="form-label") }}
-                        {{ form.limit(class="form-control", placeholder="e.g., 100 (leave empty for no limit)") }}
-                        <small class="form-text text-muted">Optional: Maximum number of stocks to process from screener results</small>
-                        {% if form.limit.errors %}
-                            <div class="text-danger">
-                                {% for error in form.limit.errors %}
-                                    <small>{{ error }}</small>
-                                {% endfor %}
-                            </div>
-                        {% endif %}
-                    </div>
-
-                    <div class="mb-3">
-                        {{ form.period.label(class="form-label") }}
-                        {{ form.period(class="form-select") }}
-                        <small class="form-text text-muted">Select whether to populate annual or quarterly financial statements</small>
-                        {% if form.period.errors %}
-                            <div class="text-danger">
-                                {% for error in form.period.errors %}
-                                    <small>{{ error }}</small>
-                                {% endfor %}
-                            </div>
-                        {% endif %}
-                    </div>
-
-                    <div class="d-grid">
-                        {{ form.submit(class="btn btn-primary btn-lg") }}
-                    </div>
-                </form>
-
-                {% if message %}
-                    <div class="alert alert-success mt-3">
-                        <i class="fas fa-check-circle"></i> {{ message }}
-                    </div>
-                {% endif %}
-
-                {% if error %}
-                    <div class="alert alert-danger mt-3">
-                        <i class="fas fa-exclamation-triangle"></i> {{ error }}
-                    </div>
-                {% endif %}
-
-                {% if summary %}
-                    <div class="card mt-3">
-                        <div class="card-header">
-                            <h6 class="mb-0"><i class="fas fa-chart-pie"></i> Processing Summary</h6>
-                        </div>
-                        <div class="card-body">
-                            <div class="row">
-                                <div class="col-md-6">
-                                    <p class="mb-1"><strong>Total Screened:</strong> {{ summary.total_screened }}</p>
-                                    <p class="mb-1"><strong>New Stocks:</strong> {{ summary.new_stocks }}</p>
-                                    <p class="mb-1"><strong>Existing Stocks:</strong> {{ summary.existing_stocks }}</p>
-                                </div>
-                                <div class="col-md-6">
-                                    <p class="mb-1"><strong>Processed:</strong> <span class="text-success">{{ summary.processed }}</span></p>
-                                    <p class="mb-1"><strong>Skipped (ETF/Fund):</strong> <span class="text-warning">{{ summary.skipped_etf_fund }}</span></p>
-                                    <p class="mb-1"><strong>Failed:</strong> <span class="text-danger">{{ summary.failed }}</span></p>
-                                </div>
-                            </div>
-                            {% if summary.errors %}
-                                <div class="mt-3">
-                                    <h6>Errors:</h6>
-                                    <ul class="list-unstyled">
-                                        {% for error in summary.errors[:10] %}
-                                            <li class="text-danger"><small>{{ error }}</small></li>
-                                        {% endfor %}
-                                        {% if summary.errors|length > 10 %}
-                                            <li class="text-muted"><small>... and {{ summary.errors|length - 10 }} more errors</small></li>
-                                        {% endif %}
-                                    </ul>
-                                </div>
-                            {% endif %}
-                        </div>
-                    </div>
-                {% endif %}
-            </div>
-        </div>
+  <div class="lg:col-span-2">
+    <div id="job-progress">
+      <div class="card flex items-center gap-3 p-6 text-sm text-slate-500 dark:text-slate-400">
+        {{ m.icon("info-circle", "h-5 w-5 shrink-0") }}
+        <span>Set your screener criteria and start. Per-ticker progress appears here live.</span>
+      </div>
     </div>
 
-    <div class="col-md-4">
-        <div class="card">
-            <div class="card-header">
-                <h5 class="mb-0"><i class="fas fa-info-circle"></i> Information</h5>
-            </div>
-            <div class="card-body">
-                <h6>What this does:</h6>
-                <ul class="list-unstyled">
-                    <li><i class="fas fa-check text-success"></i> Screens stocks using Financial Modeling Prep API</li>
-                    <li><i class="fas fa-check text-success"></i> Filters out existing companies</li>
-                    <li><i class="fas fa-check text-success"></i> Skips ETFs and funds</li>
-                    <li><i class="fas fa-check text-success"></i> Creates company records</li>
-                    <li><i class="fas fa-check text-success"></i> Populates financial statements</li>
-                    <li><i class="fas fa-check text-success"></i> Calculates financial metrics</li>
-                </ul>
-
-                <hr>
-
-                <h6>Parameters:</h6>
-                <ul class="list-unstyled">
-                    <li><strong>Country:</strong> Filter by country code (US, CA, UK, etc.)</li>
-                    <li><strong>Market Cap:</strong> Set min/max market capitalization range</li>
-                    <li><strong>Limit:</strong> Restrict number of stocks processed</li>
-                    <li><strong>Period:</strong> Annual or Quarterly statements</li>
-                </ul>
-
-                <hr>
-
-                <h6>Tips:</h6>
-                <ul class="list-unstyled">
-                    <li><i class="fas fa-lightbulb text-warning"></i> Start with a limit to test</li>
-                    <li><i class="fas fa-lightbulb text-warning"></i> Processing many stocks may take time</li>
-                    <li><i class="fas fa-lightbulb text-warning"></i> Check logs for detailed progress</li>
-                </ul>
-            </div>
-        </div>
+    {% if recent_jobs %}
+    <div class="mt-4">
+      <h2 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Recent runs</h2>
+      <ul class="card divide-y divide-slate-100 text-sm dark:divide-slate-700/60">
+        {% for job in recent_jobs %}
+        <li class="flex items-center justify-between gap-3 px-4 py-2.5">
+          <a href="#" hx-get="{{ url_for('job_progress_fragment', job_id=job.id) }}"
+             hx-target="#job-progress" hx-swap="outerHTML"
+             class="truncate text-brand-600 hover:underline dark:text-brand-400">{{ job.title }}</a>
+          <span class="shrink-0 text-xs text-slate-400">{{ job.started_at.strftime('%H:%M:%S') }}</span>
+        </li>
+        {% endfor %}
+      </ul>
     </div>
-</div>
-
-<div class="row mt-4">
-    <div class="col-12">
-        <div class="card">
-            <div class="card-header d-flex justify-content-between align-items-center">
-                <h5 class="mb-0"><i class="fas fa-history"></i> Recent Activity</h5>
-                {% if recent_logs %}
-                    <form method="POST" action="{{ url_for('clear_logs') }}" style="display: inline;">
-                        <button type="submit" class="btn btn-sm btn-outline-secondary" onclick="return confirm('Clear all logs?')">
-                            <i class="fas fa-trash"></i> Clear Logs
-                        </button>
-                    </form>
-                {% endif %}
-            </div>
-            <div class="card-body">
-                {% if recent_logs %}
-                    <div class="log-container" style="max-height: 400px; overflow-y: auto; background-color: #f8f9fa; border: 1px solid #dee2e6; border-radius: 0.375rem; padding: 1rem; font-family: 'Courier New', monospace; font-size: 0.875rem;">
-                        {% for log in recent_logs %}
-                            <div class="log-line mb-1">
-                                <span class="text-muted">{{ log }}</span>
-                            </div>
-                        {% endfor %}
-                    </div>
-                    <div class="mt-2">
-                        <small class="text-muted">
-                            <i class="fas fa-info-circle"></i>
-                            Showing {{ recent_logs|length }} log entries from the most recent command execution.
-                        </small>
-                    </div>
-                {% else %}
-                    <div class="text-center py-4">
-                        <i class="fas fa-terminal fa-3x text-muted mb-3"></i>
-                        <h6 class="text-muted">No Recent Activity</h6>
-                        <p class="text-muted">Execute a command to see detailed logs here.</p>
-                    </div>
-                {% endif %}
-            </div>
-        </div>
-    </div>
+    {% endif %}
+  </div>
 </div>
 {% endblock %}
-
