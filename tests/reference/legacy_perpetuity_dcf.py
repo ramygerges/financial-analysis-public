@@ -1,4 +1,11 @@
-from discounted_cash_flow import DiscountedCashFlow
+"""
+VERBATIM copy of the repo's original `perpetuity_discounted_cash_flow.py`
+(commit 725b34b), with only its import path adjusted. Reference implementation
+for tests/test_dcf_valuation.py, proving app/services/dcf_valuation.py returns
+identical numbers. Not imported by the application.
+"""
+
+from tests.reference.legacy_discounted_cash_flow import DiscountedCashFlow
 
 class PerpetuityDiscountedCashFlow(DiscountedCashFlow):
 

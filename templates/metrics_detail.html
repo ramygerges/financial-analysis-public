@@ -31,9 +31,11 @@
   </div>
 </div>
 
-<div x-data="{ tab: 'metrics' }">
+<div x-data="{ tab: 'trends' }">
   <div class="mb-4 flex gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1 dark:bg-slate-800" role="tablist">
     {% for key, label, count in [
+      ('trends', 'Trends', None),
+      ('valuation', 'Valuation', None),
       ('metrics', 'Financial Metrics', metrics | length),
       ('income', 'Income Statement', income_statements | length),
       ('balance', 'Balance Sheet', balance_sheets | length),
@@ -42,25 +44,152 @@
     <button @click="tab = '{{ key }}'"
             :class="tab === '{{ key }}' ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white' : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'"
             class="whitespace-nowrap rounded-md px-3.5 py-1.5 text-sm font-medium transition-colors">
-      {{ label }} <span class="text-xs opacity-60">({{ count }})</span>
+      {{ label }}{% if count is not none %} <span class="text-xs opacity-60">({{ count }})</span>{% endif %}
     </button>
     {% endfor %}
   </div>
 
-  <div class="card overflow-hidden">
-    <div x-show="tab === 'metrics'">
-      {{ m.statement_table(metrics, financial_metrics_fields, "No financial metrics stored yet.") }}
-    </div>
-    <div x-show="tab === 'income'" x-cloak>
-      {{ m.statement_table(income_statements, income_statement_fields, "No income statements stored yet.") }}
-    </div>
-    <div x-show="tab === 'balance'" x-cloak>
-      {{ m.statement_table(balance_sheets, balance_sheet_fields, "No balance sheets stored yet.") }}
-    </div>
-    <div x-show="tab === 'cashflow'" x-cloak>
-      {{ m.statement_table(cash_flow_statements, cash_flow_statement_fields, "No cash flow statements stored yet.") }}
+  <div x-show="tab === 'trends'">
+    <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {% for canvas_id, title in [
+        ('chart-revenue', 'Revenue, operating income & net income'),
+        ('chart-fcf', 'Free cash flow'),
+        ('chart-roce', 'ROCE (%)'),
+        ('chart-margin', 'Operating margin (%)'),
+      ] %}
+      <div class="card p-4">
+        <h3 class="mb-3 text-sm font-medium text-slate-700 dark:text-slate-200">{{ title }}</h3>
+        <div class="relative h-64"><canvas id="{{ canvas_id }}"></canvas></div>
+      </div>
+      {% endfor %}
     </div>
   </div>
+
+  <div x-show="tab === 'valuation'" x-cloak>
+    <div class="card p-4">
+      <div class="mb-4 flex items-start gap-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-500 dark:bg-slate-700/40 dark:text-slate-400">
+        {{ m.icon("calculator", "h-4 w-4 shrink-0 mt-0.5") }}
+        <span>
+          Perpetuity-growth DCF from the most recent annual statements. These are your assumptions, not a
+          recommendation &mdash; adjust them and the valuation recomputes.
+        </span>
+      </div>
+
+      <form class="grid grid-cols-1 gap-4 sm:grid-cols-3"
+            hx-get="{{ url_for('metrics_valuation_fragment', company_id=company.id) }}"
+            hx-target="#valuation-result" hx-swap="outerHTML"
+            hx-trigger="load, change, input changed delay:400ms">
+        <div>
+          <label for="growth_rate" class="field-label">FCF growth rate <span class="font-normal text-slate-400">(percent, e.g. 8 = 8%)</span></label>
+          <input id="growth_rate" name="growth_rate" type="number" step="0.5" value="5" class="field-input">
+        </div>
+        <div>
+          <label for="discount_rate" class="field-label">Discount rate <span class="font-normal text-slate-400">(decimal, e.g. 0.10 = 10%)</span></label>
+          <input id="discount_rate" name="discount_rate" type="number" step="0.01" min="0.03" value="0.10" class="field-input">
+        </div>
+        <div>
+          <label for="years_projected" class="field-label">Years projected</label>
+          <input id="years_projected" name="years_projected" type="number" step="1" min="1" max="50" value="10" class="field-input">
+        </div>
+      </form>
+
+      <div class="mt-4">
+        <div id="valuation-result"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card overflow-hidden" x-show="tab === 'metrics'" x-cloak>
+    {{ m.statement_table(metrics, financial_metrics_fields, "No financial metrics stored yet.") }}
+  </div>
+  <div class="card overflow-hidden" x-show="tab === 'income'" x-cloak>
+    {{ m.statement_table(income_statements, income_statement_fields, "No income statements stored yet.") }}
+  </div>
+  <div class="card overflow-hidden" x-show="tab === 'balance'" x-cloak>
+    {{ m.statement_table(balance_sheets, balance_sheet_fields, "No balance sheets stored yet.") }}
+  </div>
+  <div class="card overflow-hidden" x-show="tab === 'cashflow'" x-cloak>
+    {{ m.statement_table(cash_flow_statements, cash_flow_statement_fields, "No cash flow statements stored yet.") }}
+  </div>
 </div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if company %}
+<script src="/static/js/vendor/chart.umd.js"></script>
+<script>
+(async function () {
+  const response = await fetch("{{ url_for('metrics_trends_json', company_id=company.id) }}");
+  const { labels, series } = await response.json();
+  if (!labels.length) return;
+
+  const isDark = () => document.documentElement.classList.contains("dark");
+  const grid = () => (isDark() ? "rgba(148,163,184,0.15)" : "rgba(100,116,139,0.15)");
+  const tick = () => (isDark() ? "#94a3b8" : "#64748b");
+
+  const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+
+  const baseOptions = (formatter) => ({
+    responsive: true,
+    maintainAspectRatio: false,
+    interaction: { mode: "index", intersect: false },
+    plugins: {
+      legend: { display: true, labels: { color: tick(), boxWidth: 10, font: { size: 11 } } },
+      tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${formatter(c.parsed.y)}` } },
+    },
+    scales: {
+      x: { grid: { color: grid() }, ticks: { color: tick(), font: { size: 10 } } },
+      y: { grid: { color: grid() }, ticks: { color: tick(), font: { size: 10 }, callback: formatter } },
+    },
+  });
+
+  const palette = ["#2563eb", "#10b981", "#f59e0b", "#8b5cf6"];
+  const dataset = (label, data, i) => ({
+    label,
+    data,
+    borderColor: palette[i % palette.length],
+    backgroundColor: palette[i % palette.length] + "22",
+    borderWidth: 2,
+    pointRadius: 2,
+    tension: 0.25,
+    spanGaps: true,
+  });
+
+  const money = (v) => (v == null ? "N/A" : compact.format(v));
+  const percent = (v) => (v == null ? "N/A" : `${Number(v).toFixed(1)}%`);
+
+  new Chart(document.getElementById("chart-revenue"), {
+    type: "line",
+    data: {
+      labels,
+      datasets: [
+        dataset("Revenue", series.revenue, 0),
+        dataset("Operating income", series.operating_income, 1),
+        dataset("Net income", series.net_income, 2),
+      ],
+    },
+    options: baseOptions(money),
+  });
+
+  new Chart(document.getElementById("chart-fcf"), {
+    type: "bar",
+    data: { labels, datasets: [dataset("Free cash flow", series.free_cash_flow, 1)] },
+    options: baseOptions(money),
+  });
+
+  new Chart(document.getElementById("chart-roce"), {
+    type: "line",
+    data: { labels, datasets: [dataset("ROCE", series.roce, 3)] },
+    options: baseOptions(percent),
+  });
+
+  new Chart(document.getElementById("chart-margin"), {
+    type: "line",
+    data: { labels, datasets: [dataset("Operating margin", series.operating_margin, 0)] },
+    options: baseOptions(percent),
+  });
+})();
+</script>
 {% endif %}
 {% endblock %}

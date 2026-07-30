@@ -1,3 +1,8 @@
+"""
+VERBATIM copy of the repo's original `discounted_cash_flow.py` (commit
+725b34b). Reference implementation for tests/test_dcf_valuation.py only.
+"""
+
 from abc import ABC, abstractmethod
 
 class DiscountedCashFlow(ABC):

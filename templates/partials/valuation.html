@@ -1,0 +1,67 @@
+{% import "_macros.html" as m %}
+<div id="valuation-result">
+  {% if error %}
+  <div class="flex items-center gap-3 rounded-lg bg-amber-50 p-4 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
+    {{ m.icon("info-circle", "h-5 w-5 shrink-0") }}
+    <span>{{ error }}</span>
+  </div>
+
+  {% elif result %}
+  <div class="grid grid-cols-1 gap-px overflow-hidden rounded-xl bg-slate-200 sm:grid-cols-2 lg:grid-cols-4 dark:bg-slate-700">
+    <div class="bg-white p-4 dark:bg-slate-800">
+      <p class="text-xs uppercase tracking-wide text-slate-400">Value per share</p>
+      <p class="mt-1 text-2xl font-semibold tabular-nums">{{ result.value_per_share | format_ratio }}</p>
+      <p class="mt-0.5 text-xs text-slate-400">net of liabilities</p>
+    </div>
+    <div class="bg-white p-4 dark:bg-slate-800">
+      <p class="text-xs uppercase tracking-wide text-slate-400">Value per share</p>
+      <p class="mt-1 text-2xl font-semibold tabular-nums">{{ result.value_per_share_excluding_liabilities | format_ratio }}</p>
+      <p class="mt-0.5 text-xs text-slate-400">excluding liabilities</p>
+    </div>
+    <div class="bg-white p-4 dark:bg-slate-800">
+      <p class="text-xs uppercase tracking-wide text-slate-400">Equity value</p>
+      <p class="mt-1 text-2xl font-semibold tabular-nums">{{ result.equity_value | format_number }}</p>
+    </div>
+    <div class="bg-white p-4 dark:bg-slate-800">
+      <p class="text-xs uppercase tracking-wide text-slate-400">PV of terminal value</p>
+      <p class="mt-1 text-2xl font-semibold tabular-nums">{{ result.present_value_of_terminal_value | format_number }}</p>
+      <p class="mt-0.5 text-xs text-slate-400">{{ (result.present_value_of_terminal_value / result.enterprise_value * 100) | round(0) | int }}% of enterprise value</p>
+    </div>
+  </div>
+
+  <div class="mt-4 overflow-x-auto rounded-xl ring-1 ring-slate-200 dark:ring-slate-700">
+    <table class="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-700">
+      <thead class="bg-slate-50 dark:bg-slate-800/60">
+        <tr>
+          <th class="px-4 py-2 text-left font-medium text-slate-500 dark:text-slate-400">Year</th>
+          {% for _ in result.projected_free_cash_flows %}
+          <th class="px-4 py-2 text-right font-medium text-slate-500 dark:text-slate-400">{{ loop.index }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100 dark:divide-slate-700/60">
+        <tr>
+          <th class="whitespace-nowrap px-4 py-2 text-left font-normal text-slate-700 dark:text-slate-300">Projected FCF</th>
+          {% for cf in result.projected_free_cash_flows %}
+          <td class="whitespace-nowrap px-4 py-2 text-right tabular-nums">{{ cf | format_number }}</td>
+          {% endfor %}
+        </tr>
+        <tr>
+          <th class="whitespace-nowrap px-4 py-2 text-left font-normal text-slate-700 dark:text-slate-300">Present value</th>
+          {% for pv in result.present_values %}
+          <td class="whitespace-nowrap px-4 py-2 text-right tabular-nums text-slate-500 dark:text-slate-400">{{ pv | format_number }}</td>
+          {% endfor %}
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p class="mt-3 text-xs text-slate-400">
+    Based on {{ based_on }} free cash flow of {{ inputs.latest_annual_free_cash_flow | format_number }},
+    {{ inputs.shares_outstanding | format_number }} diluted shares,
+    {{ inputs.cash_and_cash_equivalents | format_number }} cash and
+    {{ inputs.liabilities | format_number }} liabilities.
+    A 2.5% perpetual growth rate is assumed beyond the projection horizon.
+  </p>
+  {% endif %}
+</div>

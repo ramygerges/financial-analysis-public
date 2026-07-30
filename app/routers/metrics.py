@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from app.db.engine import get_connection
 from app.db.repositories import balance_sheets, cash_flow_statements, companies, financial_metrics, income_statements
@@ -8,6 +8,7 @@ from app.display_specs import (
     FINANCIAL_METRICS_FIELDS,
     INCOME_STATEMENT_FIELDS,
 )
+from app.services.dcf_valuation import DCFInputs, value
 from app.templating import templates
 
 router = APIRouter()
@@ -42,3 +43,108 @@ def metrics_detail_page(request: Request, company_id: int, conn=Depends(get_conn
     return templates.TemplateResponse(
         request, "metrics_detail.html", context, status_code=200 if company else 404
     )
+
+
+@router.get("/metrics/{company_id}/trends.json", name="metrics_trends_json")
+def metrics_trends_json(company_id: int, period: str = Query(default="annual"), conn=Depends(get_connection)):
+    """Series for the Chart.js trend charts on the detail page."""
+    income = income_statements.fetch_all_for_company_and_period(conn, company_id, period)
+    balance = {b.fiscal_date: b for b in balance_sheets.fetch_all_for_company_and_period(conn, company_id, period)}
+    cash_flow = {c.fiscal_date: c for c in cash_flow_statements.fetch_all_for_company_and_period(conn, company_id, period)}
+
+    labels, revenue, operating_income, net_income, roce, fcf, margin = [], [], [], [], [], [], []
+    for statement in income:
+        labels.append(statement.fiscal_date.strftime("%Y-%m-%d"))
+        revenue.append(statement.revenue)
+        operating_income.append(statement.operating_income)
+        net_income.append(statement.net_income)
+        margin.append(round(statement.operating_income / statement.revenue * 100, 2) if statement.revenue else None)
+
+        sheet = balance.get(statement.fiscal_date)
+        capital_employed = (
+            sheet.total_assets - sheet.total_current_liabilities
+            if sheet and sheet.total_assets is not None and sheet.total_current_liabilities is not None
+            else None
+        )
+        roce.append(
+            round(statement.operating_income / capital_employed * 100, 2)
+            if capital_employed and statement.operating_income is not None
+            else None
+        )
+
+        flow = cash_flow.get(statement.fiscal_date)
+        fcf.append(flow.free_cash_flow if flow else None)
+
+    return {
+        "labels": labels,
+        "series": {
+            "revenue": revenue,
+            "operating_income": operating_income,
+            "net_income": net_income,
+            "free_cash_flow": fcf,
+            "roce": roce,
+            "operating_margin": margin,
+        },
+    }
+
+
+@router.get("/metrics/{company_id}/valuation", name="metrics_valuation_fragment")
+def metrics_valuation_fragment(
+    request: Request,
+    company_id: int,
+    growth_rate: float = Query(default=5.0),
+    discount_rate: float = Query(default=0.10),
+    years_projected: int = Query(default=10, ge=1, le=50),
+    conn=Depends(get_connection),
+):
+    """
+    DCF valuation, seeded from the company's most recent annual statements.
+    Recomputed via htmx whenever an assumption changes.
+    """
+    company = companies.fetch_by_id(conn, company_id)
+    context = {
+        "company": company,
+        "growth_rate": growth_rate,
+        "discount_rate": discount_rate,
+        "years_projected": years_projected,
+        "result": None,
+        "inputs": None,
+        "error": None,
+    }
+    if company is None:
+        context["error"] = "Company not found."
+        return templates.TemplateResponse(request, "partials/valuation.html", context)
+
+    income = income_statements.fetch_all_for_company_and_period(conn, company_id, "annual")
+    cash_flows = cash_flow_statements.fetch_all_for_company_and_period(conn, company_id, "annual")
+    sheets = balance_sheets.fetch_all_for_company_and_period(conn, company_id, "annual")
+
+    latest_cash_flow = cash_flows[-1] if cash_flows else None
+    latest_income = income[-1] if income else None
+    latest_sheet = sheets[-1] if sheets else None
+
+    if latest_cash_flow is None or latest_cash_flow.free_cash_flow is None:
+        context["error"] = "No annual free cash flow stored for this company, so a DCF can't be built."
+        return templates.TemplateResponse(request, "partials/valuation.html", context)
+    if latest_income is None or not latest_income.weighted_average_shs_out_dil:
+        context["error"] = "No annual diluted share count stored for this company."
+        return templates.TemplateResponse(request, "partials/valuation.html", context)
+
+    inputs = DCFInputs(
+        latest_annual_free_cash_flow=latest_cash_flow.free_cash_flow,
+        growth_rate=growth_rate,
+        discount_rate=discount_rate,
+        years_projected=years_projected,
+        shares_outstanding=latest_income.weighted_average_shs_out_dil,
+        cash_and_cash_equivalents=(latest_sheet.cash_and_short_term_investments or 0) if latest_sheet else 0,
+        liabilities=(latest_sheet.total_liabilities or 0) if latest_sheet else 0,
+    )
+    context["inputs"] = inputs
+    context["based_on"] = latest_cash_flow.fiscal_date
+
+    try:
+        context["result"] = value(inputs)
+    except ValueError as exc:
+        context["error"] = str(exc)
+
+    return templates.TemplateResponse(request, "partials/valuation.html", context)
