@@ -11,12 +11,12 @@
     <div class="bg-white p-4 dark:bg-slate-800">
       <p class="text-xs uppercase tracking-wide text-slate-400">Value per share</p>
       <p class="mt-1 text-2xl font-semibold tabular-nums">{{ result.value_per_share | format_ratio }}</p>
-      <p class="mt-0.5 text-xs text-slate-400">net of liabilities</p>
+      <p class="mt-0.5 text-xs text-slate-400">net of debt</p>
     </div>
     <div class="bg-white p-4 dark:bg-slate-800">
       <p class="text-xs uppercase tracking-wide text-slate-400">Value per share</p>
-      <p class="mt-1 text-2xl font-semibold tabular-nums">{{ result.value_per_share_excluding_liabilities | format_ratio }}</p>
-      <p class="mt-0.5 text-xs text-slate-400">excluding liabilities</p>
+      <p class="mt-1 text-2xl font-semibold tabular-nums">{{ result.value_per_share_excluding_debt | format_ratio }}</p>
+      <p class="mt-0.5 text-xs text-slate-400">excluding debt</p>
     </div>
     <div class="bg-white p-4 dark:bg-slate-800">
       <p class="text-xs uppercase tracking-wide text-slate-400">Equity value</p>
@@ -60,7 +60,7 @@
     Based on {{ based_on }} free cash flow of {{ inputs.latest_annual_free_cash_flow | format_number }},
     {{ inputs.shares_outstanding | format_number }} diluted shares,
     {{ inputs.cash_and_cash_equivalents | format_number }} cash and
-    {{ inputs.liabilities | format_number }} liabilities.
+    {{ inputs.total_debt | format_number }} total debt.
     A 2.5% perpetual growth rate is assumed beyond the projection horizon.
   </p>
   {% endif %}

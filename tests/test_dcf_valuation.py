@@ -2,13 +2,20 @@
 DCF tests, including a differential check against the original (unused but
 fully written) `PerpetuityDiscountedCashFlow` class, so surfacing it in the UI
 doesn't quietly change any number it would have produced.
+
+The parity check still holds after the total-liabilities -> total-debt fix: the
+bridge arithmetic is identical, so feeding the legacy class the same figure in
+its `liabilities` slot must still agree. What changed is which balance sheet
+line the router passes in - see the `_total_debt` tests below.
 """
 
 import pytest
 
+from app.routers.metrics import _total_debt
 from app.services.dcf_valuation import (
     PERPETUAL_GROWTH_RATE,
     DCFInputs,
+    DCFResult,
     project_free_cash_flows,
     terminal_value,
     value,
@@ -25,7 +32,7 @@ def legacy_result(inputs: DCFInputs):
         shares_outstanding=inputs.shares_outstanding,
         discount_rate=inputs.discount_rate,
         cash_and_cash_equivalents=inputs.cash_and_cash_equivalents,
-        liabilities=inputs.liabilities,
+        liabilities=inputs.total_debt,
     )
 
 
@@ -36,7 +43,7 @@ BASE = DCFInputs(
     years_projected=10,
     shares_outstanding=10_000_000,
     cash_and_cash_equivalents=25_000_000,
-    liabilities=40_000_000,
+    total_debt=40_000_000,
 )
 
 
@@ -51,8 +58,8 @@ BASE = DCFInputs(
         {"discount_rate": 0.30},
         {"years_projected": 1},
         {"years_projected": 20},
-        {"cash_and_cash_equivalents": 0, "liabilities": 0},
-        {"liabilities": 500_000_000},
+        {"cash_and_cash_equivalents": 0, "total_debt": 0},
+        {"total_debt": 500_000_000},
         {"latest_annual_free_cash_flow": 1},
         {"shares_outstanding": 1},
     ],
@@ -66,10 +73,8 @@ def test_matches_the_original_implementation(overrides):
 
     assert result.equity_value == pytest.approx(legacy.discounted_cash_flow_value())
     assert result.value_per_share == pytest.approx(legacy.discounted_cash_flow_value_per_share())
-    assert result.equity_value_excluding_liabilities == pytest.approx(
-        legacy.discounted_cash_flow_less_liabilities_value()
-    )
-    assert result.value_per_share_excluding_liabilities == pytest.approx(
+    assert result.equity_value_excluding_debt == pytest.approx(legacy.discounted_cash_flow_less_liabilities_value())
+    assert result.value_per_share_excluding_debt == pytest.approx(
         legacy.discounted_cash_flow_less_liabilities_value_per_share()
     )
 
@@ -104,9 +109,61 @@ def test_zero_shares_outstanding_is_rejected():
         value(replace(BASE, shares_outstanding=0))
 
 
-def test_excluding_liabilities_variant_is_higher_by_exactly_the_liabilities():
+def test_excluding_debt_variant_is_higher_by_exactly_the_debt():
     result = value(BASE)
-    assert result.equity_value_excluding_liabilities - result.equity_value == pytest.approx(BASE.liabilities)
+    assert result.equity_value_excluding_debt - result.equity_value == pytest.approx(BASE.total_debt)
+
+
+def make_sheet(**overrides):
+    from datetime import date
+
+    from tests.fixtures.sample_data import make_balance_sheet
+
+    return make_balance_sheet(company_id=1, fiscal_date=date(2024, 12, 31), **overrides)
+
+
+def test_total_debt_prefers_the_providers_own_figure():
+    """`totalDebt` already folds in capital leases where they're reported
+    separately, so summing the components would double-count them."""
+    sheet = make_sheet(total_debt=30, short_term_debt=10, long_term_debt=15, capital_lease_obligations=5)
+    assert _total_debt(sheet) == 30
+
+
+def test_total_debt_falls_back_to_components_when_the_provider_omits_it():
+    sheet = make_sheet(total_debt=None, short_term_debt=10, long_term_debt=15)
+    assert _total_debt(sheet) == 25
+
+
+def test_total_debt_treats_missing_components_as_zero():
+    assert _total_debt(make_sheet(total_debt=None, short_term_debt=None, long_term_debt=None)) == 0
+
+
+def test_total_debt_is_zero_without_a_balance_sheet():
+    assert _total_debt(None) == 0
+
+
+def test_total_debt_ignores_operating_liabilities():
+    """The whole point of the fix: payables and deferred revenue are already in
+    the projected free cash flow, so they must not hit the equity bridge."""
+    sheet = make_sheet(total_debt=30, total_liabilities=500, account_payables=400, deferred_revenue=70)
+    assert _total_debt(sheet) == 30
+
+
+def test_valuation_template_only_reads_fields_that_exist():
+    """Jinja renders an unknown attribute as an empty string rather than
+    raising, so renaming a dataclass field silently blanks a tile. This pins the
+    template's reads to the dataclasses instead of waiting for someone to notice.
+    """
+    import re
+    from pathlib import Path
+
+    source = Path("templates/partials/valuation.html").read_text()
+    unknown = {
+        f"result.{name}" for name in re.findall(r"result\.(\w+)", source) if name not in DCFResult.__dataclass_fields__
+    } | {
+        f"inputs.{name}" for name in re.findall(r"inputs\.(\w+)", source) if name not in DCFInputs.__dataclass_fields__
+    }
+    assert not unknown
 
 
 def test_present_values_are_discounted_and_decreasing_when_growth_is_below_discount_rate():

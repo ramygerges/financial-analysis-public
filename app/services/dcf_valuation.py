@@ -11,9 +11,16 @@ Two quirks carried over deliberately, with clearer names:
   DECIMAL FRACTION (0.10 means 10%). The original used exactly this mismatched
   pair, so the numbers stay identical; the UI labels each accordingly.
 - The original's `discounted_cash_flow_less_liabilities_value` did NOT subtract
-  liabilities, despite the name (compare `discounted_cash_flow_value`, which
-  does). Renamed here to `..._excluding_liabilities` so it reads the way it
-  behaves.
+  anything, despite the name (compare `discounted_cash_flow_value`, which does).
+  Renamed here to `..._excluding_debt` so it reads the way it behaves.
+
+One deliberate departure from the original: the enterprise-to-equity bridge now
+subtracts TOTAL DEBT, not total liabilities. The original subtracted every
+liability on the balance sheet, which double-counts operating liabilities -
+payables, accruals and deferred revenue are already reflected in the free cash
+flow being projected, so charging for them again at the bridge understates
+equity value. It hits working-capital-heavy businesses hardest. The arithmetic
+here is unchanged; what the caller feeds in is what changed.
 """
 
 from dataclasses import dataclass
@@ -29,7 +36,7 @@ class DCFInputs:
     years_projected: int
     shares_outstanding: int
     cash_and_cash_equivalents: float
-    liabilities: float
+    total_debt: float
 
 
 @dataclass(frozen=True)
@@ -40,9 +47,9 @@ class DCFResult:
     present_value_of_terminal_value: float
     enterprise_value: float
     equity_value: float
-    equity_value_excluding_liabilities: float
+    equity_value_excluding_debt: float
     value_per_share: float
-    value_per_share_excluding_liabilities: float
+    value_per_share_excluding_debt: float
 
 
 def project_free_cash_flows(latest: float, growth_rate: float, years: int) -> list[float]:
@@ -83,8 +90,8 @@ def value(inputs: DCFInputs) -> DCFResult:
     pv_tv = present_value(tv, inputs.years_projected + 1, inputs.discount_rate)
 
     enterprise = sum(present_values) + pv_tv
-    equity = enterprise + inputs.cash_and_cash_equivalents - inputs.liabilities
-    equity_excluding_liabilities = enterprise + inputs.cash_and_cash_equivalents
+    equity = enterprise + inputs.cash_and_cash_equivalents - inputs.total_debt
+    equity_excluding_debt = enterprise + inputs.cash_and_cash_equivalents
 
     return DCFResult(
         projected_free_cash_flows=projected,
@@ -93,7 +100,7 @@ def value(inputs: DCFInputs) -> DCFResult:
         present_value_of_terminal_value=pv_tv,
         enterprise_value=enterprise,
         equity_value=equity,
-        equity_value_excluding_liabilities=equity_excluding_liabilities,
+        equity_value_excluding_debt=equity_excluding_debt,
         value_per_share=equity / inputs.shares_outstanding,
-        value_per_share_excluding_liabilities=equity_excluding_liabilities / inputs.shares_outstanding,
+        value_per_share_excluding_debt=equity_excluding_debt / inputs.shares_outstanding,
     )

@@ -89,6 +89,22 @@ def metrics_trends_json(company_id: int, period: str = Query(default="annual"), 
     }
 
 
+def _total_debt(sheet) -> int:
+    """
+    Interest-bearing debt for the enterprise-to-equity bridge.
+
+    Prefers the provider's own `totalDebt`, which already folds in capital lease
+    obligations for filers that report them separately - summing the components
+    ourselves would double-count those. Falls back to short + long term debt
+    only when `totalDebt` is missing.
+    """
+    if sheet is None:
+        return 0
+    if sheet.total_debt is not None:
+        return sheet.total_debt
+    return (sheet.short_term_debt or 0) + (sheet.long_term_debt or 0)
+
+
 @router.get("/metrics/{company_id}/valuation", name="metrics_valuation_fragment")
 def metrics_valuation_fragment(
     request: Request,
@@ -143,7 +159,7 @@ def metrics_valuation_fragment(
         years_projected=years_projected,
         shares_outstanding=latest_income.weighted_average_shs_out_dil,
         cash_and_cash_equivalents=(latest_sheet.cash_and_short_term_investments or 0) if latest_sheet else 0,
-        liabilities=(latest_sheet.total_liabilities or 0) if latest_sheet else 0,
+        total_debt=_total_debt(latest_sheet),
     )
     context["inputs"] = inputs
     context["based_on"] = latest_cash_flow.fiscal_date

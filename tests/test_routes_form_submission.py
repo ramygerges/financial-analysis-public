@@ -122,6 +122,32 @@ async def test_valuation_fragment_accepts_blank_assumptions(client, conn):
     assert response.status_code == 200
 
 
+async def test_valuation_fragment_renders_the_result_tiles(client, conn):
+    """`seed_company` stores no cash flow, so the test above only ever reaches
+    the 'no free cash flow' branch. This one seeds FCF so the result tiles
+    actually render - the only place the template's attribute names are checked.
+    """
+    from datetime import date
+
+    from app.db.repositories import cash_flow_statements
+    from tests.fixtures.sample_data import make_cash_flow_statement
+
+    company = seed_company(conn, "TSTY")
+    cash_flow_statements.bulk_insert_new(
+        conn,
+        [make_cash_flow_statement(company.id, date(2024, 12, 31), free_cash_flow=50_000_000)],
+    )
+
+    async with client as ac:
+        response = await ac.get(f"/metrics/{company.id}/valuation")
+
+    assert response.status_code == 200
+    assert "Equity value" in response.text
+    assert "net of debt" in response.text
+    assert "excluding debt" in response.text
+    assert "total debt" in response.text
+
+
 async def test_fiscal_dates_fragment_lists_dates_for_a_known_ticker(client, conn):
     seed_company(conn, "TSTX")
     async with client as ac:
