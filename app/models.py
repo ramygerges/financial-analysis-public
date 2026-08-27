@@ -24,6 +24,7 @@ class Company:
     description: str | None = None
     full_time_employees: int | None = None
     seen: bool | None = None
+    data_source: str = "fmp"
     created: datetime | None = None
     id: int | None = None
 

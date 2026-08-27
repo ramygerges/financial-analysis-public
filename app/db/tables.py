@@ -34,6 +34,12 @@ companies = sa.Table(
     sa.Column("stock_exchange_short_name", sa.String(50), nullable=False),
     sa.Column("full_time_employees", sa.Integer),
     sa.Column("seen", sa.Boolean),
+    # Which provider this company's data came from. FMP can't serve every
+    # market (its KOSDAQ coverage is 448 of ~1,700 listings), so statements
+    # for some tickers are sourced from DART and their financial_metrics are
+    # computed rather than reported. Without this column a derived metric is
+    # indistinguishable from a published one when the two disagree.
+    sa.Column("data_source", sa.String(20), nullable=False, server_default="fmp"),
     sa.Column("created", sa.TIMESTAMP, server_default=sa.text("CURRENT_TIMESTAMP")),
     sa.UniqueConstraint("ticker", "stock_exchange_short_name"),
 )

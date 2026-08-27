@@ -106,3 +106,34 @@ def test_deleting_company_cascades_to_statements(conn, test_engine):
     conn.commit()
 
     assert income_statements.fetch_all_for_company(conn, company.id) == []
+
+
+def test_company_data_source_defaults_to_fmp(conn):
+    """
+    Everything ingested before multi-provider support came from FMP, so the
+    default has to be 'fmp' - both for existing rows the migration backfills and
+    for any caller that doesn't set it.
+    """
+    company = companies.insert(conn, make_company(ticker="DFLT"))
+    assert company.data_source == "fmp"
+
+
+def test_company_data_source_round_trips(conn):
+    """
+    The column exists so a computed metric is distinguishable from a published
+    one. That only works if the provider that wrote the row is actually stored.
+    """
+    companies.insert(conn, make_company(ticker="DART", data_source="dart"))
+    assert companies.fetch_from_ticker(conn, "DART").data_source == "dart"
+
+
+def test_companies_from_different_providers_coexist(conn):
+    """
+    FMP covers 448 KOSDAQ listings and DART has to fill in the rest, so both
+    sources write Korean tickers into the same table.
+    """
+    companies.insert(conn, make_company(ticker="036540.KQ", stock_exchange_short_name="KOE"))
+    companies.insert(conn, make_company(ticker="054950.KQ", stock_exchange_short_name="KOE", data_source="dart"))
+
+    assert companies.fetch_from_ticker(conn, "036540.KQ").data_source == "fmp"
+    assert companies.fetch_from_ticker(conn, "054950.KQ").data_source == "dart"

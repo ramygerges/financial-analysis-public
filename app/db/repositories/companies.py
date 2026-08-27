@@ -37,6 +37,7 @@ def insert(conn: Connection, company: Company) -> Company:
         "stock_exchange": company.stock_exchange,
         "stock_exchange_short_name": company.stock_exchange_short_name,
         "full_time_employees": company.full_time_employees,
+        "data_source": company.data_source,
     }
     result = conn.execute(sa.insert(table).values(**values))
     conn.commit()

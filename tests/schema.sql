@@ -19,6 +19,7 @@ CREATE TABLE companies (
     stock_exchange_short_name VARCHAR(50) NOT NULL,
     full_time_employees INT,
     seen BOOLEAN DEFAULT NULL,
+    data_source VARCHAR(20) NOT NULL DEFAULT 'fmp',
     created TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (ticker, stock_exchange_short_name)
 );
