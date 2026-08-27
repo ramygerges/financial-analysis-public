@@ -19,13 +19,15 @@ from typing import Any
 import httpx
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
+from app.services.provider import ProviderError
+
 logger = logging.getLogger(__name__)
 
 BASE_V3 = "https://financialmodelingprep.com/api/v3"
 BASE_V4 = "https://financialmodelingprep.com/api/v4"
 
 
-class FMPError(RuntimeError):
+class FMPError(ProviderError):
     """A request to FMP failed in a way that isn't worth retrying."""
 
 

@@ -1,5 +1,5 @@
 """
-Fetching statements from FMP and storing the ones we don't already have.
+Fetching statements from a provider and storing the ones we don't already have.
 
 Replaces `financial_statements_controller.py`. Same behaviour - find or create
 the company, fetch each statement type, insert only fiscal dates not already
@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from sqlalchemy.engine import Connection
 
 from app.db.repositories import balance_sheets, cash_flow_statements, companies, financial_metrics, income_statements
-from app.services.fmp_client import FMPClient, FMPError
+from app.services.fmp_client import FMPClient
 from app.services.fmp_parsing import (
     parse_balance_sheet,
     parse_cash_flow_statement,
@@ -32,6 +32,7 @@ from app.services.fmp_parsing import (
     parse_income_statement,
     wacc_by_year,
 )
+from app.services.provider import ProviderError, StatementProvider
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +62,7 @@ def _only_new(raw_rows: list[dict], existing_dates: set[str]) -> list[dict]:
 
 async def ingest_ticker(
     conn: Connection,
-    client: FMPClient,
+    client: StatementProvider,
     ticker: str,
     period: str,
     create_missing_company: bool = True,
@@ -120,7 +121,7 @@ async def ingest_ticker(
         result.cash_flow_statements = cash_flow_statements.bulk_insert_new(conn, cash_flow_rows)
         result.financial_metrics = financial_metrics.bulk_insert_new(conn, metrics_rows)
 
-    except FMPError as exc:
+    except ProviderError as exc:
         result.error = str(exc)
     except Exception as exc:
         logger.exception("Ingestion failed for %s", ticker)
@@ -140,6 +141,12 @@ async def discover_new_tickers(
     """
     Run FMP's screener and return the tickers we don't already track, excluding
     ETFs and funds. The dict is a breakdown for the job summary.
+
+    Still typed to `FMPClient`, not `StatementProvider`, on purpose: bulk
+    discovery is a screener feature, and the providers that exist to fill FMP's
+    coverage gaps have no screener to offer. DART serves one filer at a time and
+    is reached by corp_code, so there is nothing to enumerate. Tickers it covers
+    are named explicitly and ingested through `ingest_ticker`.
     """
     stocks = await client.screen_stocks(
         country=country,
