@@ -97,8 +97,14 @@ class HKEXClient:
         self._owns_prices = price_client is None
         self._prices = price_client
         self._stock_ids: dict[str, str] = {}
-        self._reports: dict[tuple[str, str], list[dict]] = {}
-        self._statements: dict[tuple[str, str], list[dict]] = {}
+        # These cache the in-flight TASK, not the finished value. `ingest_ticker`
+        # gathers income, balance, cash flow and key metrics concurrently, and
+        # all four read the same reports - so caching only completed results lets
+        # the four miss an empty cache together and each download and parse the
+        # whole PDF set. That turned 7 PDFs into 28 and one ticker into a
+        # ten-minute job.
+        self._reports: dict[tuple[str, str], asyncio.Future] = {}
+        self._statements: dict[tuple[str, str], asyncio.Future] = {}
 
     async def __aenter__(self) -> "HKEXClient":
         return self
@@ -185,7 +191,20 @@ class HKEXClient:
             )
         return found
 
+    @staticmethod
+    def _once(store: dict, key, factory):
+        """Share one in-flight coroutine between concurrent callers."""
+        task = store.get(key)
+        if task is None:
+            task = asyncio.ensure_future(factory())
+            store[key] = task
+        return task
+
     async def _report_index(self, ticker: str, period: str) -> list[dict]:
+        key = (hk_code(ticker), "interim" if is_quarterly(period) else "annual")
+        return await self._once(self._reports, key, lambda: self._report_index_uncached(ticker, period))
+
+    async def _report_index_uncached(self, ticker: str, period: str) -> list[dict]:
         """
         Every annual or interim report for a ticker, newest first.
 
@@ -193,10 +212,6 @@ class HKEXClient:
         is published in 2026 and describes 2025, and dating it by publication
         would shift every fiscal period by one.
         """
-        key = (hk_code(ticker), "interim" if is_quarterly(period) else "annual")
-        if key in self._reports:
-            return self._reports[key]
-
         stock_id = await self._stock_id(ticker)
         wanted = INTERIM_TITLE if is_quarterly(period) else ANNUAL_TITLE
 
@@ -226,8 +241,7 @@ class HKEXClient:
                 seen.setdefault(path, {"title": title, "path": path, "year": int(year_match.group(0))})
 
         reports = sorted(seen.values(), key=lambda r: -r["year"])
-        logger.info("HKEXnews: %d %s report(s) for %s", len(reports), key[1], ticker)
-        self._reports[key] = reports
+        logger.info("HKEXnews: %d report(s) for %s (%s)", len(reports), ticker, period)
         return reports
 
     # ------------------------------------------------------------------ pdfs
@@ -334,10 +348,10 @@ class HKEXClient:
         return merged
 
     async def _all_statements(self, ticker: str, period: str) -> list[dict]:
-        key = (hk_code(ticker), period)
-        if key in self._statements:
-            return self._statements[key]
+        key = (hk_code(ticker), "interim" if is_quarterly(period) else "annual")
+        return await self._once(self._statements, key, lambda: self._all_statements_uncached(ticker, period))
 
+    async def _all_statements_uncached(self, ticker: str, period: str) -> list[dict]:
         reports = (await self._report_index(ticker, period))[: self._years]
         parsed = await asyncio.gather(*(self._parse_report(r, period) for r in reports), return_exceptions=True)
 
@@ -350,7 +364,6 @@ class HKEXClient:
                 rows.append(result)
 
         rows.sort(key=lambda r: r["date"], reverse=True)
-        self._statements[key] = rows
         return rows
 
     # ------------------------------------------------------- provider surface
