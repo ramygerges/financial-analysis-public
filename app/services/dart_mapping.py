@@ -169,8 +169,19 @@ BALANCE_NAME_FALLBACKS = {
     "장기차입금": "longTermDebt",
 }
 
+# Net income on the cash flow statement is non-standard in every filing, and its
+# Korean label carries a PERIOD PREFIX that changes with the report type:
+# 당기순이익 in an annual report, 반기순이익 in a half-year one, 분기순이익 in a quarter.
+# Matching only the annual form silently dropped six of JVM's 42 quarterly cash
+# flow statements - the required-field gate rejects the statement outright, so
+# the quarter keeps its income statement and loses its cash flow.
 CASH_FLOW_NAME_FALLBACKS = {
     "당기순이익": "netIncome",
+    "반기순이익": "netIncome",
+    "분기순이익": "netIncome",
+    "당기순손실": "netIncome",
+    "반기순손실": "netIncome",
+    "분기순손실": "netIncome",
     "영업활동현금흐름": "operatingCashFlow",
     "영업활동으로인한현금흐름": "operatingCashFlow",
 }
