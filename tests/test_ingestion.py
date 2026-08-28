@@ -331,3 +331,62 @@ def test_wacc_by_year_indexes_and_skips_unparseable_rows():
             {"year": "notayear", "wacc": 0.11},
         ]
     ) == {2023: 0.08, 2024: 0.09}
+
+
+def _mock_two_years():
+    dates = ["2023-12-31", "2024-12-31"]
+    return mock_fmp(
+        income=[income_row(d) for d in dates],
+        balance=[balance_row(d) for d in dates],
+        cash_flow=[cash_flow_row(d) for d in dates],
+        metrics=[metrics_row(d) for d in dates],
+        dcf=[{"year": "2023", "wacc": 0.08}, {"year": "2024", "wacc": 0.09}],
+    )
+
+
+@respx.mock
+async def test_replace_existing_refetches_rows_already_stored(conn):
+    """
+    Normal ingestion inserts only fiscal dates it doesn't have, so a corrected
+    mapping never reaches a row that already exists. `replace_existing` is what
+    makes a re-ingest after a mapping fix actually change anything.
+    """
+    _mock_two_years()
+    async with FMPClient(API_KEY) as client:
+        first = await ingest_ticker(conn, client, TICKER, "annual")
+        again = await ingest_ticker(conn, client, TICKER, "annual")
+        forced = await ingest_ticker(conn, client, TICKER, "annual", replace_existing=True)
+
+    assert first.total_inserted > 0
+    assert again.total_inserted == 0, "a second plain run should be a no-op"
+    assert forced.total_inserted == first.total_inserted
+    assert forced.replaced > 0
+
+
+@respx.mock
+async def test_replace_existing_leaves_the_other_period_alone(conn):
+    """
+    The regression this exists to prevent: deleting a company's rows outright and
+    re-running one period silently empties the other. JVM lost its quarterly
+    balance sheets and metrics exactly that way while keeping its annual ones.
+    """
+    _mock_two_years()
+    async with FMPClient(API_KEY) as client:
+        await ingest_ticker(conn, client, TICKER, "annual")
+        await ingest_ticker(conn, client, TICKER, "quarter")
+        company = companies.fetch_from_ticker(conn, TICKER)
+        before = len(income_statements.fetch_all_for_company_and_period(conn, company.id, "quarter"))
+
+        await ingest_ticker(conn, client, TICKER, "annual", replace_existing=True)
+
+    after = len(income_statements.fetch_all_for_company_and_period(conn, company.id, "quarter"))
+    assert before > 0
+    assert after == before, "replacing the annual period must not touch quarterly rows"
+
+
+@respx.mock
+async def test_a_normal_run_reports_nothing_replaced(conn):
+    _mock_two_years()
+    async with FMPClient(API_KEY) as client:
+        result = await ingest_ticker(conn, client, TICKER, "annual")
+    assert result.replaced == 0

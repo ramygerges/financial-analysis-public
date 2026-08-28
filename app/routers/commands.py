@@ -27,7 +27,9 @@ def commands_page(request: Request):
     )
 
 
-async def _run_ingestion(job: jobs.Job, ticker: str, period: str, source: str = providers.FMP) -> None:
+async def _run_ingestion(
+    job: jobs.Job, ticker: str, period: str, source: str = providers.FMP, replace: bool = False
+) -> None:
     """Background worker. Uses its own connection - the request's is long gone."""
     job.state = jobs.JobState.RUNNING
     job.log(f"Fetching {period} statements for {ticker} from {providers.describe(source)}…")
@@ -43,7 +45,9 @@ async def _run_ingestion(job: jobs.Job, ticker: str, period: str, source: str = 
     try:
         async with providers.open_provider(source) as client:
             with get_engine().connect() as conn:
-                result = await ingest_ticker(conn, client, ticker, period, data_source=source)
+                result = await ingest_ticker(
+                    conn, client, ticker, period, data_source=source, replace_existing=replace
+                )
 
         if not result.ok:
             job.log(result.error, "error")
@@ -52,6 +56,9 @@ async def _run_ingestion(job: jobs.Job, ticker: str, period: str, source: str = 
                 job.log(hint, "info")
             job.finish(jobs.JobState.FAILED, result.error)
             return
+
+        if result.replaced:
+            job.log(f"Cleared {result.replaced} existing {period} record(s) before re-fetching", "warning")
 
         if result.company_created:
             job.log(f"Created new company {ticker}", "success")
@@ -99,6 +106,7 @@ async def commands_run(
     ticker: str = Form(default=""),
     period: str = Form(default="annual"),
     source: str = Form(default=providers.FMP),
+    replace: str = Form(default=""),
 ):
     ticker = ticker.strip().upper()
     period = period if period in ("annual", "quarter") else "annual"
@@ -131,8 +139,10 @@ async def commands_run(
             },
         )
 
-    job = jobs.registry.create(f"Populate {ticker} ({period}, {source})", total=1)
-    jobs.run_in_background(_run_ingestion(job, ticker, period, source))
+    replacing = bool(replace)
+    title = f"Populate {ticker} ({period}, {source}{', replace' if replacing else ''})"
+    job = jobs.registry.create(title, total=1)
+    jobs.run_in_background(_run_ingestion(job, ticker, period, source, replacing))
 
     return templates.TemplateResponse(request, "partials/job_progress.html", {"job": job})
 

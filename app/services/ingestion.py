@@ -47,6 +47,8 @@ class IngestionResult:
     cash_flow_statements: int = 0
     financial_metrics: int = 0
     error: str | None = None
+    # Rows cleared by `replace_existing` before re-fetching; 0 on a normal run.
+    replaced: int = 0
     # Why anything was dropped, and which stored subtotals don't add up. Empty
     # on a clean ingest; the caller decides how loudly to report it.
     diagnostics: ingest_diagnostics.Diagnostics = field(default_factory=ingest_diagnostics.Diagnostics)
@@ -71,8 +73,20 @@ async def ingest_ticker(
     period: str,
     create_missing_company: bool = True,
     data_source: str = "fmp",
+    replace_existing: bool = False,
 ) -> IngestionResult:
-    """Fetch and store every statement we don't already have for one ticker."""
+    """
+    Fetch and store every statement we don't already have for one ticker.
+
+    `replace_existing` re-fetches what IS already stored, by clearing this
+    ticker's rows FOR THIS PERIOD ONLY before ingesting. Needed whenever the
+    mapping changes: normal ingestion inserts only fiscal dates it doesn't have,
+    so a corrected mapping would never reach a row that already exists.
+
+    Scoped to the period on purpose. Deleting a company's rows outright and
+    re-running one period silently empties the other - which is exactly how JVM
+    lost its quarterly balance sheets and metrics while keeping its annual ones.
+    """
     ticker = ticker.strip().upper()
     result = IngestionResult(ticker=ticker)
 
@@ -96,6 +110,14 @@ async def ingest_ticker(
             # carry no depreciation.
             company = companies.insert(conn, replace(parsed, data_source=data_source))
             result.company_created = True
+
+        if replace_existing:
+            cleared = sum(
+                repository.delete_for_company_period_range(conn, company.id, period)
+                for repository in (income_statements, balance_sheets, cash_flow_statements, financial_metrics)
+            )
+            result.replaced = cleared
+            logger.info("Cleared %d existing %s rows for %s before re-ingesting", cleared, period, ticker)
 
         raw_income, raw_balance, raw_cash_flow, raw_metrics, raw_dcf = await asyncio.gather(
             client.get_income_statements(ticker, period),

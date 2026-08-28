@@ -43,6 +43,11 @@ def populate_ticker(
         providers.FMP,
         help="Where to read from: 'fmp', or 'dart' for Korean listings FMP doesn't carry.",
     ),
+    replace: bool = typer.Option(
+        False,
+        "--replace",
+        help="Re-fetch statements already stored for this ticker AND PERIOD. Needed after a mapping fix.",
+    ),
 ):
     """Fetch and store every statement not already saved for one ticker."""
     source = providers.normalize_source(source)
@@ -59,7 +64,9 @@ def populate_ticker(
             # `connect()` is a sync context manager - nesting it rather than
             # chaining it onto the `async with` is required, not stylistic.
             with get_engine().connect() as conn:
-                return await ingest_ticker(conn, client, ticker, period, data_source=source)
+                return await ingest_ticker(
+                    conn, client, ticker, period, data_source=source, replace_existing=replace
+                )
 
     result = asyncio.run(run())
     if not result.ok:
@@ -68,6 +75,9 @@ def populate_ticker(
         if hint:
             typer.secho(hint, fg=typer.colors.YELLOW)
         raise typer.Exit(1)
+
+    if result.replaced:
+        typer.secho(f"Cleared {result.replaced} existing {period} record(s) before re-fetching", fg=typer.colors.YELLOW)
 
     for level, message in ingest_diagnostics.summarise(result.diagnostics):
         typer.secho(message, fg=typer.colors.YELLOW if level == "warning" else None)
