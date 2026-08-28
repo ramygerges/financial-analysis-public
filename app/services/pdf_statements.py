@@ -5,6 +5,18 @@ A spike, not a provider. It exists because Hong Kong has no structured feed -
 HKEXnews publishes PDFs and nothing else - so if FMP's legacy endpoints are
 retired and Yahoo's four-year window isn't enough, this is the remaining path.
 
+DISCOVERY IS NOT BLOCKED, contrary to an earlier note here. HKEXnews serves its
+search page and its PDFs without a bot challenge; the 404 that suggested
+otherwise came from guessing at a JSON endpoint that does not exist. The search
+is an ordinary JSF form POST to /search/titlesearch.xhtml which returns
+server-rendered HTML, and the result rows carry direct links such as
+/listedco/listconews/sehk/2026/0317/2026031700566.pdf ("Annual Report 2025").
+Those PDFs fetch with plain curl - 200 application/pdf, no cookies needed.
+
+What is unfinished is only the form POST itself: JSF wants its exact component
+ids and a ViewState token, and a first pass at the field set returned an empty
+page. That is ordinary web automation, not an access-control problem.
+
 The encouraging part is that the extraction is clean. A HK annual report lays
 its statements out as `label [note] current comparative`, and pdfplumber
 preserves that line structure, the thousands separators, and the parentheses
