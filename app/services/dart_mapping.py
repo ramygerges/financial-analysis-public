@@ -102,6 +102,14 @@ BALANCE_ACCOUNTS = {
     "TradeAndOtherCurrentReceivables": "netReceivables",
     "TradeAndOtherCurrentPayables": "accountPayables",
     "CashAndCashEquivalents": "cashAndCashEquivalents",
+    # 단기금융상품 - term deposits held as current assets, and for a cash-rich
+    # Korean filer usually far larger than cash itself: JVM held 136bn KRW here
+    # at Q2 2026 against 15bn of cash. Omitting it understated its liquid assets
+    # roughly tenfold and skewed every ex-cash metric.
+    "ShorttermDepositsNotClassifiedAsCashEquivalents": "shortTermInvestments",
+    "OtherCurrentFinancialAssets": "shortTermInvestments",
+    "LongtermDeposits": "longTermInvestments",
+    "InvestmentProperty": "longTermInvestments",
     # Short-term borrowings carry three different ids across JVM's own filings -
     # `CurrentLoansReceived...` in 2024, `ShorttermBorrowings` in 2020,
     # `dart_ShortTermBorrowings` in 2016 - so all three map to the same field, and
@@ -301,10 +309,13 @@ def to_balance_sheet(rows: list[dict], fiscal_date: Date) -> dict:
     if out.get("goodwill") is not None or out.get("intangibleAssets") is not None:
         out["goodwillAndIntangibleAssets"] = (out.get("goodwill") or 0) + (out.get("intangibleAssets") or 0)
 
-    # `derived_metrics.cash_per_share` and the ex-cash ROCE variants read this;
-    # DART reports no separate short-term investments line, so cash stands in.
-    if out.get("cashAndCashEquivalents") is not None:
-        out.setdefault("cashAndShortTermInvestments", out["cashAndCashEquivalents"])
+    # `derived_metrics.cash_per_share`, "Cash & Invest", "Net Cash per Share" and
+    # both ex-cash ROCE variants read this, so it has to include term deposits
+    # rather than cash alone.
+    if out.get("cashAndCashEquivalents") is not None or out.get("shortTermInvestments") is not None:
+        out["cashAndShortTermInvestments"] = (out.get("cashAndCashEquivalents") or 0) + (
+            out.get("shortTermInvestments") or 0
+        )
 
     if out.get("totalEquity") is None and out.get("totalStockholdersEquity") is not None:
         out["totalEquity"] = out["totalStockholdersEquity"] + (out.get("minorityInterest") or 0)

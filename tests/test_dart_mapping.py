@@ -200,3 +200,43 @@ def test_amounts_parse_across_formatting_variants():
     assert result["totalAssets"] == 1_234_567
     assert result["totalLiabilities"] == -500
     assert result.get("goodwill") is None
+
+
+class TestLiquidAssets:
+    """
+    단기금융상품 (short-term deposits) is a separate account from cash, and for a
+    cash-rich Korean filer it is usually the larger of the two: JVM held
+    136,000,000,000 KRW there at Q2 2026 against 15,436,600,653 of actual cash.
+    Leaving it unmapped understated liquid assets roughly tenfold and skewed
+    "Cash & Invest", "Net Cash per Share" and both ex-cash ROCE variants.
+    """
+
+    def rows(self):
+        return [
+            {"sj_div": "BS", "account_id": "ifrs-full_CashAndCashEquivalents", "account_nm": "현금및현금성자산",
+             "thstrm_amount": "15436600653"},
+            {"sj_div": "BS", "account_id": "ifrs-full_ShorttermDepositsNotClassifiedAsCashEquivalents",
+             "account_nm": "단기금융상품", "thstrm_amount": "136000000000"},
+            {"sj_div": "BS", "account_id": "ifrs-full_CurrentAssets", "account_nm": "유동자산",
+             "thstrm_amount": "226067032346"},
+        ]
+
+    def test_term_deposits_map_to_short_term_investments(self):
+        assert to_balance_sheet(self.rows(), date(2026, 6, 30))["shortTermInvestments"] == 136_000_000_000
+
+    def test_cash_and_equivalents_stays_cash_alone(self):
+        """
+        The two must not be conflated: enterprise value and net debt net off cash
+        only, so folding deposits in here would misprice EV.
+        """
+        assert to_balance_sheet(self.rows(), date(2026, 6, 30))["cashAndCashEquivalents"] == 15_436_600_653
+
+    def test_the_combined_figure_sums_both(self):
+        result = to_balance_sheet(self.rows(), date(2026, 6, 30))
+        assert result["cashAndShortTermInvestments"] == 151_436_600_653
+
+    def test_cash_alone_still_works_when_there_are_no_deposits(self):
+        rows = [r for r in self.rows() if "Shortterm" not in r["account_id"]]
+        result = to_balance_sheet(rows, date(2026, 6, 30))
+        assert result["cashAndShortTermInvestments"] == 15_436_600_653
+        assert result.get("shortTermInvestments") is None
