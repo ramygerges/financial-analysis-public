@@ -46,6 +46,13 @@ def populate_ticker(
 ):
     """Fetch and store every statement not already saved for one ticker."""
     source = providers.normalize_source(source)
+    if not providers.is_source_available(ticker, source):
+        offered = ", ".join(providers.available_sources(ticker))
+        typer.secho(
+            f"{providers.describe(source)} doesn't cover {ticker}. Available for this exchange: {offered}.",
+            fg=typer.colors.RED,
+        )
+        raise typer.Exit(1)
 
     async def run():
         async with providers.open_provider(source) as client:

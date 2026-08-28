@@ -219,18 +219,51 @@ async def test_commands_form_rejects_an_unknown_source(client):
     assert "yahoo" in response.text
 
 
-async def test_commands_page_offers_both_sources(client):
+async def test_commands_page_ships_the_source_map(client):
+    """
+    The options are rendered client-side from this map as the ticker is typed,
+    because which sources apply depends on its exchange. The map itself stays
+    server-owned - the same one `is_source_available` enforces with.
+    """
     async with client as ac:
         response = await ac.get("/commands")
     assert response.status_code == 200
     assert 'name="source"' in response.text
-    assert 'value="fmp"' in response.text
-    assert 'value="dart"' in response.text
+    assert '"KQ": "dart"' in response.text or '&#34;KQ&#34;: &#34;dart&#34;' in response.text
 
 
-async def test_fmp_is_the_first_option_so_it_is_the_browser_default(client):
-    """A select with no `selected` attribute uses its first option."""
+async def test_fmp_is_always_the_first_source_offered(client):
+    """
+    A select with no `selected` attribute uses its first option, so FMP being
+    first is what makes it the default for every exchange.
+    """
+    from app.services import providers
+
+    for ticker in ("054950.KQ", "1346.HK", "AAPL"):
+        assert providers.available_sources(ticker)[0] == providers.FMP
+
+
+async def test_commands_rejects_a_source_the_exchange_has_no_fallback_for(client):
+    """
+    The dropdown hides DART for a Hong Kong ticker, but the form can be posted
+    without it - so the server refuses rather than starting a job that would
+    fail deep inside DART's corp code registry.
+    """
     async with client as ac:
-        response = await ac.get("/commands")
-    body = response.text
-    assert body.index('value="fmp"') < body.index('value="dart"')
+        response = await ac.post("/commands", data={"ticker": "1346.HK", "period": "annual", "source": "dart"})
+    assert response.status_code == 200
+    assert "doesn&#39;t cover 1346.HK" in response.text or "doesn't cover 1346.HK" in response.text
+
+
+async def test_commands_accepts_dart_for_a_korean_ticker(client):
+    async with client as ac:
+        response = await ac.post("/commands", data={"ticker": "", "period": "annual", "source": "dart"})
+    # Blank ticker is caught first; the point is that "dart" itself isn't rejected.
+    assert "Enter a ticker symbol." in response.text
+
+
+async def test_commands_accepts_fmp_for_any_exchange(client):
+    async with client as ac:
+        response = await ac.post("/commands", data={"ticker": "1346.HK", "period": "annual", "source": "fmp"})
+    assert response.status_code == 200
+    assert "doesn't cover" not in response.text

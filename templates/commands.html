@@ -15,21 +15,26 @@
         hx-post="{{ url_for('commands_run') }}"
         hx-target="#job-progress"
         hx-swap="outerHTML">
-    <div class="space-y-4">
-      {#
-        Suggestions come from companies already stored, and deliberately do NOT
-        restrict what can be typed - adding a company is the whole point of this
-        page, so an unrecognised ticker must still submit. What the dropdown
-        catches is the other case: topping up one you already track, where
-        picking it also selects the source that produced it.
-      #}
-      <div class="relative" x-data="tickerSearch('{{ url_for('company_search_fragment') }}', 'source')"
-           @click.outside="close()" @keydown.escape="close()">
+    {#
+      One Alpine scope spans the ticker and the source select, because which
+      sources are on offer depends on the ticker's exchange: FMP always, plus
+      that exchange's one fallback where it has one. 054950.KQ offers DART;
+      1346.HK offers FMP alone.
+
+      Suggestions come from companies already stored and deliberately do NOT
+      restrict what can be typed - adding a company is the whole point of this
+      page, so an unrecognised ticker must still submit.
+    #}
+    {# Single-quoted attribute on purpose: Jinja's `tojson` escapes <>&' but not
+       ", so a double-quoted x-data would end at the first {" of the JSON. #}
+    <div class="space-y-4"
+         x-data='tickerSearch("{{ url_for("company_search_fragment") }}", {{ source_options | tojson }})'>
+      <div class="relative" @click.outside="close()" @keydown.escape="close()">
         <label for="ticker" class="field-label">Ticker</label>
         <input id="ticker" name="ticker" required placeholder="e.g. AAPL or 054950.KQ" autocomplete="off"
                class="field-input uppercase"
                x-ref="input"
-               @input.debounce.200ms="search($event.target.value)"
+               @input.debounce.200ms="onTicker($event.target.value)"
                @focus="search($event.target.value)"
                @keydown.arrow-down.prevent="move(1)"
                @keydown.arrow-up.prevent="move(-1)"
@@ -60,13 +65,19 @@
           <option value="quarter">Quarterly</option>
         </select>
       </div>
-      <div x-data="{ source: 'fmp' }">
+      <div>
         <label for="source" class="field-label">Data source</label>
         <select id="source" name="source" class="field-input" x-model="source">
-          <option value="fmp">Financial Modeling Prep</option>
-          <option value="dart">DART (Korean filings)</option>
+          <template x-for="name in availableSources()" :key="name">
+            <option :value="name" x-text="sourceLabel(name)"></option>
+          </template>
         </select>
-        <p class="mt-1 text-xs text-slate-400" x-show="source === 'fmp'" x-cloak>
+        <p class="mt-1 text-xs text-slate-400" x-show="availableSources().length === 1" x-cloak>
+          This exchange has no fallback source, so FMP is the only option.
+        </p>
+        {# Only when there is a choice to explain - otherwise the line above
+           already says FMP is the only option. #}
+        <p class="mt-1 text-xs text-slate-400" x-show="source === 'fmp' && availableSources().length > 1" x-cloak>
           Default. Covers most markets, but only part of KOSDAQ.
         </p>
         <p class="mt-1 text-xs text-amber-600 dark:text-amber-500" x-show="source === 'dart'" x-cloak>

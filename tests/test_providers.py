@@ -96,3 +96,64 @@ class TestOpenProvider:
 def test_sources_are_described_for_the_ui():
     assert describe(FMP) and describe(DART)
     assert describe(FMP) != describe(DART)
+
+
+class TestExchangeFallbacks:
+    """
+    FMP is the primary source everywhere; each exchange suffix may name ONE
+    fallback for what FMP doesn't carry. A suffix with no entry gets FMP alone -
+    which is why 1346.HK must not offer DART.
+    """
+
+    @pytest.mark.parametrize(
+        "ticker,expected",
+        [("054950.KQ", "KQ"), ("005930.KS", "KS"), ("1346.HK", "HK"), ("AAPL", ""), ("", ""), ("BRK.B", "B")],
+    )
+    def test_reads_the_exchange_suffix(self, ticker, expected):
+        from app.services.providers import exchange_suffix
+
+        assert exchange_suffix(ticker) == expected
+
+    @pytest.mark.parametrize("ticker", ["054950.KQ", "005930.KS", "054950.kq"])
+    def test_korean_exchanges_fall_back_to_dart(self, ticker):
+        from app.services.providers import available_sources
+
+        assert available_sources(ticker) == [FMP, DART]
+
+    @pytest.mark.parametrize("ticker", ["1346.HK", "AAPL", "7203.T", "BMW.DE", ""])
+    def test_everything_else_gets_fmp_alone(self, ticker):
+        """The requirement in one line: Lever Style must not offer DART."""
+        from app.services.providers import available_sources
+
+        assert available_sources(ticker) == [FMP]
+
+    def test_fmp_is_always_first(self):
+        from app.services.providers import available_sources
+
+        for ticker in ("054950.KQ", "1346.HK", "AAPL"):
+            assert available_sources(ticker)[0] == FMP
+
+    @pytest.mark.parametrize(
+        "ticker,source,allowed",
+        [
+            ("054950.KQ", "dart", True),
+            ("054950.KQ", "fmp", True),
+            ("1346.HK", "fmp", True),
+            ("1346.HK", "dart", False),
+            ("AAPL", "dart", False),
+        ],
+    )
+    def test_availability_is_enforceable(self, ticker, source, allowed):
+        """
+        The dropdown hides unavailable sources, but a posted form is not obliged
+        to have used the dropdown - so the server checks too.
+        """
+        from app.services.providers import is_source_available
+
+        assert is_source_available(ticker, source) is allowed
+
+    def test_korean_suffixes_derive_from_the_fallback_map(self):
+        """So `suggestion_for` and the dropdown can't disagree about what DART covers."""
+        from app.services.providers import FALLBACK_BY_SUFFIX, KOREAN_SUFFIXES
+
+        assert set(KOREAN_SUFFIXES) == {f".{suffix}" for suffix in FALLBACK_BY_SUFFIX}

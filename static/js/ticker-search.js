@@ -12,16 +12,51 @@
  * catches there is the other common case - topping up a company you already
  * track, where the source has to match the one that produced it.
  *
- * `sourceField` is optional. When given, picking a stored company also selects
- * the provider it came from, so re-ingesting a DART ticker doesn't quietly go
- * to FMP and fail on a profile that doesn't exist there.
+ * `sources` is optional. When given, the component also owns the data-source
+ * select: FMP is offered for every ticker as the primary source, and an exchange
+ * suffix listed in `sources.fallbacks` adds its one alternative. So 054950.KQ
+ * offers DART and 1346.HK offers FMP alone. Picking a stored company also
+ * selects the provider it came from, so re-ingesting a DART ticker doesn't
+ * quietly go to FMP and fail on a profile that doesn't exist there.
+ *
+ * The dropdown is a convenience, not the enforcement - the server rejects a
+ * source the ticker's exchange has no fallback for, whatever the form posts.
  */
-function tickerSearch(endpoint, sourceField) {
+function tickerSearch(endpoint, sources) {
   return {
     open: false,
     results: [],
     highlighted: -1,
     controller: null,
+    ticker: (sources && sources.initialTicker) || '',
+    source: (sources && sources.initialSource) || 'fmp',
+
+    /* Exchange suffix of the current ticker: "054950.KQ" -> "KQ". */
+    suffix() {
+      const value = (this.ticker || '').trim().toUpperCase();
+      return value.includes('.') ? value.split('.').pop() : '';
+    },
+
+    /* FMP always, plus the exchange's one fallback where it has one. */
+    availableSources() {
+      if (!sources) return [];
+      const fallback = sources.fallbacks[this.suffix()];
+      return fallback ? ['fmp', fallback] : ['fmp'];
+    },
+
+    sourceLabel(name) {
+      return (sources && sources.labels[name]) || name;
+    },
+
+    /* Typing a ticker whose exchange drops the current source falls back to the
+       primary, so the select can never hold an option it isn't showing. */
+    onTicker(value) {
+      this.ticker = value;
+      if (sources && !this.availableSources().includes(this.source)) {
+        this.source = 'fmp';
+      }
+      this.search(value);
+    },
 
     close() {
       this.open = false;
@@ -72,14 +107,12 @@ function tickerSearch(endpoint, sourceField) {
       this.$refs.input.value = result.ticker;
       this.close();
 
-      if (sourceField && result.source) {
-        const select = document.querySelector('[name="' + sourceField + '"]');
-        // Only if the provider is actually on offer - an unknown value would
-        // leave the select showing its first option while holding another.
-        if (select && Array.from(select.options).some((o) => o.value === result.source)) {
-          select.value = result.source;
-          select.dispatchEvent(new Event('change', { bubbles: true }));
-        }
+      this.ticker = result.ticker;
+      // Only if the provider is on offer for this exchange - an unavailable one
+      // would leave the select holding a value it isn't showing, and the server
+      // would reject it on submit.
+      if (sources && result.source && this.availableSources().includes(result.source)) {
+        this.source = result.source;
       }
 
       // `.value` alone fires nothing; the analysis form's htmx binding listens

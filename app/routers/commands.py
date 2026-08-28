@@ -13,7 +13,17 @@ def commands_page(request: Request):
     return templates.TemplateResponse(
         request,
         "commands.html",
-        {"active_page": "commands", "recent_jobs": jobs.registry.recent()},
+        {
+            "active_page": "commands",
+            "recent_jobs": jobs.registry.recent(),
+            # The dropdown is built client-side as the ticker is typed, but the
+            # suffix -> fallback map stays server-owned so there is one source of
+            # truth for it - the same one `is_source_available` enforces with.
+            "source_options": {
+                "fallbacks": providers.FALLBACK_BY_SUFFIX,
+                "labels": {name: providers.describe(name) for name in providers.DATA_SOURCES},
+            },
+        },
     )
 
 
@@ -103,6 +113,22 @@ async def commands_run(
     if not ticker:
         return templates.TemplateResponse(
             request, "partials/job_progress.html", {"job": None, "error": "Enter a ticker symbol."}
+        )
+
+    # The dropdown already hides sources an exchange has no fallback for, but a
+    # posted form is not obliged to have used the dropdown.
+    if not providers.is_source_available(ticker, source):
+        offered = ", ".join(providers.describe(name) for name in providers.available_sources(ticker))
+        return templates.TemplateResponse(
+            request,
+            "partials/job_progress.html",
+            {
+                "job": None,
+                "error": (
+                    f"{providers.describe(source)} doesn't cover {ticker}. "
+                    f"Available for this exchange: {offered}."
+                ),
+            },
         )
 
     job = jobs.registry.create(f"Populate {ticker} ({period}, {source})", total=1)

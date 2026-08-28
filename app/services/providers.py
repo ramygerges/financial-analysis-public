@@ -24,9 +24,21 @@ FMP = "fmp"
 DART = "dart"
 DATA_SOURCES = (FMP, DART)
 
-# Suffixes DART can serve. Informational only - used to suggest the right source
-# when FMP has no profile, never to switch automatically.
-KOREAN_SUFFIXES = (".KQ", ".KS")
+# FMP is the primary source for every ticker. Each exchange suffix may name ONE
+# fallback for the cases FMP doesn't carry - DART covers the Korean exchanges,
+# and nothing else has a fallback yet. A suffix absent here means FMP is the only
+# option, which is why 1346.HK offers no DART and 054950.KQ does.
+#
+# Keyed on the suffix rather than the country because that is what the user
+# types, and it matches how FMP and Yahoo both name Korean listings.
+FALLBACK_BY_SUFFIX = {
+    "KQ": DART,  # KOSDAQ - FMP carries 448 of ~1,700 listings
+    "KS": DART,  # KOSPI
+}
+
+# Retained for `suggestion_for`, and derived from the map above so the two can't
+# drift apart.
+KOREAN_SUFFIXES = tuple(f".{suffix}" for suffix in FALLBACK_BY_SUFFIX)
 
 
 class UnknownDataSource(ProviderError):
@@ -44,6 +56,39 @@ def normalize_source(source: str | None) -> str:
 
 def looks_korean(ticker: str) -> bool:
     return ticker.strip().upper().endswith(KOREAN_SUFFIXES)
+
+
+def exchange_suffix(ticker: str) -> str:
+    """'054950.KQ' -> 'KQ'. Empty for a bare ticker like 'AAPL'."""
+    ticker = (ticker or "").strip().upper()
+    return ticker.rsplit(".", 1)[1] if "." in ticker else ""
+
+
+def fallback_for(ticker: str) -> str | None:
+    """The one alternative source for this ticker's exchange, if it has one."""
+    return FALLBACK_BY_SUFFIX.get(exchange_suffix(ticker))
+
+
+def available_sources(ticker: str) -> list[str]:
+    """
+    Which sources may serve this ticker, primary first.
+
+    FMP is always offered - it is the primary source and covers most markets,
+    including part of every exchange that has a fallback. The fallback is added
+    only where the exchange has one, so a Hong Kong ticker gets FMP alone.
+    """
+    fallback = fallback_for(ticker)
+    return [FMP] if fallback is None else [FMP, fallback]
+
+
+def is_source_available(ticker: str, source: str) -> bool:
+    """
+    Whether `source` may serve `ticker`.
+
+    Enforced server-side as well as in the dropdown: the select is a
+    convenience, and a posted form is not obliged to have used it.
+    """
+    return normalize_source(source) in available_sources(ticker)
 
 
 def suggestion_for(ticker: str, source: str) -> str | None:

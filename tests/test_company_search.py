@@ -133,16 +133,18 @@ class TestExecuteCommandsAutocomplete:
             response = await ac.get("/commands")
         assert "tickerSearch(" in response.text
 
-    async def test_it_passes_the_source_field_so_picking_a_company_selects_its_provider(self, client, seeded):
+    async def test_it_passes_the_source_map_so_the_dropdown_can_follow_the_ticker(self, client, seeded):
         """
-        Re-ingesting a DART company under FMP fails on a profile that doesn't
-        exist there, so picking a stored company carries its provider across.
+        The component owns the source select as well as the suggestions, because
+        which sources apply depends on the ticker's exchange. Picking a stored
+        company carries its provider across too - re-ingesting a DART company
+        under FMP fails on a profile that doesn't exist there.
         """
         async with client as ac:
             response = await ac.get("/commands")
-        # `url_for` renders an absolute URL, so match on the second argument -
-        # its presence is what wires the provider across, not the host.
-        assert "/fragments/company-search', 'source')" in response.text
+        body = response.text
+        assert "fallbacks" in body and "labels" in body
+        assert "availableSources()" in body
 
     async def test_the_ticker_input_is_not_a_select(self, client, seeded):
         """A closed list here would make the page unable to do its main job."""
