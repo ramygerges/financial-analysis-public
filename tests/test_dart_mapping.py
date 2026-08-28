@@ -263,3 +263,86 @@ class TestLiquidAssets:
         result = to_balance_sheet(rows, date(2026, 6, 30))
         assert result["cashAndShortTermInvestments"] == 15_436_600_653
         assert result.get("shortTermInvestments") is None
+
+
+class TestSingleStatementFilers:
+    """
+    Not every Korean filer separates profit and loss from other comprehensive
+    income. Those publishing one 포괄손익계산서 have NO `IS` section at all - revenue,
+    cost of sales and operating income all sit under `CIS`.
+
+    120240.KQ files this way. Reading only `IS` left its income statements
+    carrying nothing but net income, so all eleven years were dropped by the
+    required-field gate - while its cash flow statements, which need only a date
+    and net income, sailed through. The visible symptom was an ingest reporting
+    11 cash flow statements and no income statements or balance sheets at all.
+    """
+
+    def cis_rows(self):
+        return [
+            {"sj_div": "CIS", "account_id": "ifrs-full_Revenue", "account_nm": "매출액",
+             "thstrm_amount": "108081231529"},
+            {"sj_div": "CIS", "account_id": "ifrs-full_CostOfSales", "account_nm": "매출원가",
+             "thstrm_amount": "85508052781"},
+            {"sj_div": "CIS", "account_id": "ifrs-full_GrossProfit", "account_nm": "매출총이익",
+             "thstrm_amount": "22573178748"},
+            {"sj_div": "CIS", "account_id": "dart_OperatingIncomeLoss", "account_nm": "영업이익",
+             "thstrm_amount": "11182354393"},
+            {"sj_div": "CIS", "account_id": "ifrs-full_ProfitLoss", "account_nm": "당기순이익",
+             "thstrm_amount": "13549080816"},
+            {"sj_div": "CIS", "account_id": "ifrs-full_BasicEarningsLossPerShare", "account_nm": "주당이익",
+             "thstrm_amount": "1889"},
+        ]
+
+    def test_reads_the_income_statement_out_of_the_cis_section(self):
+        result = to_income_statement(self.cis_rows(), date(2025, 12, 31), 7_173_191)
+        assert result["revenue"] == 108_081_231_529
+        assert result["operatingIncome"] == 11_182_354_393
+        assert result["epsdiluted"] == 1_889
+
+    def test_the_result_survives_the_required_field_gate(self):
+        """The whole point - otherwise ingestion drops the statement silently."""
+        parsed = parse_income_statement(
+            to_income_statement(self.cis_rows(), date(2025, 12, 31), 7_173_191), 1, "annual"
+        )
+        assert parsed is not None
+
+    def test_an_is_section_still_takes_precedence(self):
+        """A filer with both must not have its income statement overwritten by CIS."""
+        rows = self.cis_rows() + [
+            {"sj_div": "IS", "account_id": "ifrs-full_Revenue", "account_nm": "매출액", "thstrm_amount": "999"}
+        ]
+        assert to_income_statement(rows, date(2025, 12, 31), 100)["revenue"] == 999
+
+
+class TestEquityWithoutNonControllingInterests:
+    """
+    A filer with no subsidiaries has no "attributable to owners of parent" line,
+    because there are no non-controlling interests to separate out - total equity
+    IS shareholders' equity. Without a fallback the balance sheet fails
+    BALANCE_SHEET_REQUIRED_FIELDS and is dropped whole.
+    """
+
+    def rows(self, *extra):
+        base = [
+            {"sj_div": "BS", "account_id": "ifrs-full_Equity", "account_nm": "자본총계",
+             "thstrm_amount": "183636363420"},
+        ]
+        return base + list(extra)
+
+    def test_total_equity_stands_in_for_shareholders_equity(self):
+        assert to_balance_sheet(self.rows(), date(2025, 12, 31))["totalStockholdersEquity"] == 183_636_363_420
+
+    def test_non_controlling_interests_are_excluded_when_present(self):
+        rows = self.rows(
+            {"sj_div": "BS", "account_id": "ifrs-full_NoncontrollingInterests", "account_nm": "비지배지분",
+             "thstrm_amount": "3636363420"}
+        )
+        assert to_balance_sheet(rows, date(2025, 12, 31))["totalStockholdersEquity"] == 180_000_000_000
+
+    def test_an_explicit_parent_equity_line_wins(self):
+        rows = self.rows(
+            {"sj_div": "BS", "account_id": "ifrs-full_EquityAttributableToOwnersOfParent",
+             "account_nm": "지배기업 소유주지분", "thstrm_amount": "170000000000"}
+        )
+        assert to_balance_sheet(rows, date(2025, 12, 31))["totalStockholdersEquity"] == 170_000_000_000

@@ -265,11 +265,25 @@ def to_income_statement(rows: list[dict], fiscal_date: Date, shares_outstanding:
     """One FMP-shaped income-statement dict for a single filing."""
     out = _collect(rows, INCOME_STATEMENT, INCOME_ACCOUNTS, INCOME_NAME_FALLBACKS)
 
+    # Filers that publish a SINGLE statement of comprehensive income (포괄손익계산서)
+    # rather than separating profit and loss from other comprehensive income have
+    # no `IS` section at all - every line, revenue included, sits under `CIS`.
+    # 120240.KQ files this way, and reading only `IS` left its income statements
+    # with nothing but net income, so all eleven years were dropped by the
+    # required-field gate while its cash flow statements sailed through.
+    if not out:
+        out = _collect(rows, COMPREHENSIVE_INCOME, INCOME_ACCOUNTS, INCOME_NAME_FALLBACKS)
+    else:
+        for key, value in _collect(rows, COMPREHENSIVE_INCOME, INCOME_ACCOUNTS, INCOME_NAME_FALLBACKS).items():
+            out.setdefault(key, value)
+
     # Korean filers usually report one "basic and diluted" EPS line.
     if "epsdiluted" not in out:
-        basic = _section_amount(rows, INCOME_STATEMENT, BASIC_EPS_ACCOUNT)
-        if basic is not None:
-            out["epsdiluted"] = basic
+        for section in (INCOME_STATEMENT, COMPREHENSIVE_INCOME):
+            basic = _section_amount(rows, section, BASIC_EPS_ACCOUNT)
+            if basic is not None:
+                out["epsdiluted"] = basic
+                break
 
     # Net income and comprehensive income both live under ProfitLoss; if the
     # income statement didn't carry it, the CIS section will.
@@ -331,6 +345,14 @@ def to_balance_sheet(rows: list[dict], fiscal_date: Date) -> dict:
 
     if out.get("totalEquity") is None and out.get("totalStockholdersEquity") is not None:
         out["totalEquity"] = out["totalStockholdersEquity"] + (out.get("minorityInterest") or 0)
+
+    # A filer with no subsidiaries has no "attributable to owners of parent"
+    # line, because there are no non-controlling interests to separate out -
+    # total equity IS shareholders' equity. Without this the balance sheet fails
+    # BALANCE_SHEET_REQUIRED_FIELDS and is dropped whole. Separate-accounts (OFS)
+    # filings are the common case, but consolidated ones can omit it too.
+    if out.get("totalStockholdersEquity") is None and out.get("totalEquity") is not None:
+        out["totalStockholdersEquity"] = out["totalEquity"] - (out.get("minorityInterest") or 0)
 
     out["date"] = fiscal_date.isoformat()
     out["reportedCurrency"] = "KRW"
