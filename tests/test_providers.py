@@ -35,8 +35,8 @@ class TestNormalizeSource:
 
     def test_rejects_an_unknown_source(self):
         """A typo must fail loudly rather than quietly defaulting to FMP."""
-        with pytest.raises(UnknownDataSource, match="yahoo"):
-            normalize_source("yahoo")
+        with pytest.raises(UnknownDataSource, match="bloomberg"):
+            normalize_source("bloomberg")
 
     def test_unknown_source_is_a_provider_error(self):
         assert issubclass(UnknownDataSource, ProviderError)
@@ -120,12 +120,30 @@ class TestExchangeFallbacks:
 
         assert available_sources(ticker) == [FMP, DART]
 
-    @pytest.mark.parametrize("ticker", ["1346.HK", "AAPL", "7203.T", "BMW.DE", ""])
-    def test_everything_else_gets_fmp_alone(self, ticker):
-        """The requirement in one line: Lever Style must not offer DART."""
+    @pytest.mark.parametrize("ticker", ["AAPL", "7203.T", "BMW.DE", ""])
+    def test_exchanges_without_a_fallback_get_fmp_alone(self, ticker):
         from app.services.providers import available_sources
 
         assert available_sources(ticker) == [FMP]
+
+    def test_hong_kong_falls_back_to_yahoo_not_dart(self):
+        """
+        The original requirement, still enforced: Lever Style must never offer
+        DART, which covers Korean filings only. It does offer Yahoo - not to fill
+        a coverage gap, since FMP covers HKEX thoroughly, but so a second path
+        exists if FMP's legacy v3 endpoints are retired.
+        """
+        from app.services.providers import YAHOO, available_sources
+
+        assert available_sources("1346.HK") == [FMP, YAHOO]
+        assert DART not in available_sources("1346.HK")
+
+    def test_dart_stays_korea_only(self):
+        """Adding Yahoo must not widen what DART claims to serve."""
+        from app.services.providers import FALLBACK_BY_SUFFIX, looks_korean
+
+        assert {s for s, p in FALLBACK_BY_SUFFIX.items() if p == DART} == {"KQ", "KS"}
+        assert not looks_korean("1346.HK")
 
     def test_fmp_is_always_first(self):
         from app.services.providers import available_sources
@@ -152,8 +170,13 @@ class TestExchangeFallbacks:
 
         assert is_source_available(ticker, source) is allowed
 
-    def test_korean_suffixes_derive_from_the_fallback_map(self):
-        """So `suggestion_for` and the dropdown can't disagree about what DART covers."""
+    def test_korean_suffixes_track_dart_only(self):
+        """
+        So `suggestion_for` and the dropdown can't disagree about what DART
+        covers - and so adding a non-Korean fallback doesn't silently make
+        `looks_korean` true for it, which is exactly what happened when Yahoo
+        was added and this derived from every entry.
+        """
         from app.services.providers import FALLBACK_BY_SUFFIX, KOREAN_SUFFIXES
 
-        assert set(KOREAN_SUFFIXES) == {f".{suffix}" for suffix in FALLBACK_BY_SUFFIX}
+        assert set(KOREAN_SUFFIXES) == {f".{s}" for s, p in FALLBACK_BY_SUFFIX.items() if p == DART}

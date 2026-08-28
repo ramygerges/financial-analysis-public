@@ -214,9 +214,9 @@ async def test_commands_form_rejects_an_unknown_source(client):
     writing a company under the wrong provenance.
     """
     async with client as ac:
-        response = await ac.post("/commands", data={"ticker": "AAPL", "period": "annual", "source": "yahoo"})
+        response = await ac.post("/commands", data={"ticker": "AAPL", "period": "annual", "source": "bloomberg"})
     assert response.status_code == 200
-    assert "yahoo" in response.text
+    assert "bloomberg" in response.text
 
 
 async def test_commands_page_ships_the_source_map(client):

@@ -22,7 +22,8 @@ logger = logging.getLogger(__name__)
 
 FMP = "fmp"
 DART = "dart"
-DATA_SOURCES = (FMP, DART)
+YAHOO = "yahoo"
+DATA_SOURCES = (FMP, DART, YAHOO)
 
 # FMP is the primary source for every ticker. Each exchange suffix may name ONE
 # fallback for the cases FMP doesn't carry - DART covers the Korean exchanges,
@@ -32,13 +33,18 @@ DATA_SOURCES = (FMP, DART)
 # Keyed on the suffix rather than the country because that is what the user
 # types, and it matches how FMP and Yahoo both name Korean listings.
 FALLBACK_BY_SUFFIX = {
-    "KQ": DART,  # KOSDAQ - FMP carries 448 of ~1,700 listings
-    "KS": DART,  # KOSPI
+    "KQ": DART,   # KOSDAQ - FMP carries 448 of ~1,700 listings
+    "KS": DART,   # KOSPI
+    # Not a coverage gap: FMP covers HKEX thoroughly. Yahoo is here because
+    # FMP's v3 endpoints are legacy, and a second path that already works is
+    # worth more the day they are retired than a plan to build one.
+    "HK": YAHOO,  # Hong Kong
 }
 
 # Retained for `suggestion_for`, and derived from the map above so the two can't
-# drift apart.
-KOREAN_SUFFIXES = tuple(f".{suffix}" for suffix in FALLBACK_BY_SUFFIX)
+# drift apart. Filtered to the suffixes DART serves specifically - deriving from
+# every entry made `looks_korean` true for Hong Kong the moment Yahoo was added.
+KOREAN_SUFFIXES = tuple(f".{suffix}" for suffix, provider in FALLBACK_BY_SUFFIX.items() if provider == DART)
 
 
 class UnknownDataSource(ProviderError):
@@ -112,6 +118,13 @@ async def open_provider(source: str = FMP):
     source = normalize_source(source)
     settings = get_settings()
 
+    if source == YAHOO:
+        from app.services.yahoo_client import YahooClient
+
+        async with YahooClient(timeout=settings.yahoo_timeout_seconds, concurrency=settings.fmp_concurrency) as client:
+            yield client
+        return
+
     if source == DART:
         # Imported lazily so an FMP-only deployment never constructs a KRX client.
         from app.services.dart_client import DARTClient
@@ -141,11 +154,16 @@ async def open_provider(source: str = FMP):
 
 
 def describe(source: str) -> str:
-    return {FMP: "Financial Modeling Prep", DART: "DART (금융감독원 전자공시시스템)"}.get(source, source)
+    return {
+        FMP: "Financial Modeling Prep",
+        DART: "DART (금융감독원 전자공시시스템)",
+        YAHOO: "Yahoo Finance",
+    }.get(source, source)
 
 
 __all__ = [
     "DART",
+    "YAHOO",
     "DATA_SOURCES",
     "FMP",
     "StatementProvider",

@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     # a 15s budget truncates it mid-download into an unopenable zip.
     dart_corp_code_timeout_seconds: float = 300.0
     krx_timeout_seconds: float = 15.0
+    yahoo_timeout_seconds: float = 20.0
 
     secret_key: str = "dev-secret-key-change-in-production"
     app_port: int = 8000
