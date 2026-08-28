@@ -124,7 +124,15 @@ def company_search_fragment(
     matches = companies.search(conn, q, limit)
     return {
         "results": [
-            {"ticker": company.ticker, "name": company.name, "exchange": company.stock_exchange_short_name}
+            {
+                "ticker": company.ticker,
+                "name": company.name,
+                "exchange": company.stock_exchange_short_name,
+                # Lets Execute Commands preselect the provider that produced a
+                # company, so re-ingesting a DART ticker doesn't silently go to
+                # FMP and fail.
+                "source": company.data_source,
+            }
             for company in matches
         ]
     }

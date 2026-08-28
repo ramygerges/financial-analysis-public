@@ -105,7 +105,7 @@ class TestFormWiring:
         async with client as ac:
             response = await ac.get("/consolidated-analysis")
         body = response.text
-        assert "tickerSearch()" in body
+        assert "tickerSearch(" in body
         assert 'name="ticker"' in body
 
     async def test_the_ticker_input_still_drives_the_fiscal_date_fields(self, client, seeded):
@@ -118,3 +118,45 @@ class TestFormWiring:
             response = await ac.get("/consolidated-analysis")
         assert 'hx-trigger="change"' in response.text
         assert "fiscal-dates" in response.text
+
+
+class TestExecuteCommandsAutocomplete:
+    """
+    Same component, different job. The analysis form can only offer what is
+    stored, because you can only analyse what you have. Execute Commands exists
+    to ADD companies, so its dropdown suggests without restricting - an
+    unrecognised ticker must still submit.
+    """
+
+    async def test_the_commands_page_renders_the_autocomplete(self, client, seeded):
+        async with client as ac:
+            response = await ac.get("/commands")
+        assert "tickerSearch(" in response.text
+
+    async def test_it_passes_the_source_field_so_picking_a_company_selects_its_provider(self, client, seeded):
+        """
+        Re-ingesting a DART company under FMP fails on a profile that doesn't
+        exist there, so picking a stored company carries its provider across.
+        """
+        async with client as ac:
+            response = await ac.get("/commands")
+        # `url_for` renders an absolute URL, so match on the second argument -
+        # its presence is what wires the provider across, not the host.
+        assert "/fragments/company-search', 'source')" in response.text
+
+    async def test_the_ticker_input_is_not_a_select(self, client, seeded):
+        """A closed list here would make the page unable to do its main job."""
+        async with client as ac:
+            response = await ac.get("/commands")
+        assert '<input id="ticker" name="ticker"' in response.text
+
+    async def test_results_carry_the_data_source(self, client, seeded):
+        companies.insert(seeded, make_company(ticker="998877.KQ", name="Dart Sourced Co", data_source="dart"))
+        async with client as ac:
+            response = await ac.get("/fragments/company-search", params={"q": "998877"})
+        assert response.json()["results"][0]["source"] == "dart"
+
+    async def test_an_fmp_company_reports_fmp(self, client, seeded):
+        async with client as ac:
+            response = await ac.get("/fragments/company-search", params={"q": "AAPL"})
+        assert response.json()["results"][0]["source"] == "fmp"
