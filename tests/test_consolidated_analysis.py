@@ -45,11 +45,43 @@ def bundle_to_legacy_dict(bundle: StatementBundle) -> dict:
     }
 
 
+# The only columns where we deliberately diverge from the legacy implementation,
+# and only when depreciation & amortisation is unavailable. The legacy code read a
+# missing D&A as zero, which silently halves the (D&A + capex) / 2 deduction and
+# inflates everything downstream of it. D&A became nullable when DART ingestion
+# landed - Korean filers report a single "adjustments" line rather than itemising
+# depreciation - so a missing value is now genuinely unknown, and these report
+# "N/A" rather than a plausible wrong number. Every FMP payload carries D&A, so
+# for FMP-sourced rows this divergence never triggers.
+DEPRECIATION_DEPENDENT_COLUMNS = {
+    "D&A",
+    "Ramy FCF D&A",
+    "FCFROCE D&A & capex",
+    "FCFROCE D&A & capex (ex cash)",
+    "Limit Price FCF DAxCapex",
+    "Limit Market Cap MC/FCF",
+    "MCAP/FCF <= 8",
+}
+
+
 def assert_matches_legacy(bundle: StatementBundle, previous=None, multiplier=None):
     previous = previous or []
     new_result = calculate_row(bundle, previous, multiplier)
     legacy_result = legacy_calculate(bundle_to_legacy_dict(bundle), previous, multiplier)
-    assert new_result == legacy_result
+
+    depreciation = getattr(bundle.cash_flow, "depreciation_and_amortization", None)
+    if depreciation is not None:
+        assert new_result == legacy_result
+        return new_result
+
+    # Parity still has to hold everywhere else - the point of this suite is that
+    # nothing ELSE moved, so narrow the exemption to exactly those columns.
+    assert {k: v for k, v in new_result.items() if k not in DEPRECIATION_DEPENDENT_COLUMNS} == {
+        k: v for k, v in legacy_result.items() if k not in DEPRECIATION_DEPENDENT_COLUMNS
+    }
+    assert all(new_result[column] == "N/A" for column in DEPRECIATION_DEPENDENT_COLUMNS), {
+        column: new_result[column] for column in DEPRECIATION_DEPENDENT_COLUMNS
+    }
     return new_result
 
 
@@ -205,9 +237,7 @@ def test_matches_legacy_on_randomized_inputs():
             }
         ] if rng.random() > 0.5 else []
 
-        new_result = calculate_row(bundle, previous, multiplier)
-        legacy_result = legacy_calculate(bundle_to_legacy_dict(bundle), previous, multiplier)
-        assert new_result == legacy_result
+        assert_matches_legacy(bundle, previous, multiplier)
 
 
 def test_matches_legacy_for_multi_year_growth_rate_chains():
@@ -355,3 +385,66 @@ def test_column_order_covers_every_public_key():
     row = calculate_row(full_bundle(), [], None)
     public_keys = {k for k in row if not k.startswith("_")}
     assert set(COLUMN_ORDER) == public_keys
+
+
+# --------------------------------------------------------------------------
+# Missing depreciation & amortisation (DART-sourced companies)
+# --------------------------------------------------------------------------
+
+
+def test_missing_depreciation_reports_na_rather_than_treating_it_as_zero():
+    """
+    DART reports a single "adjustments" line in the cash flow statement instead
+    of itemising depreciation, so D&A is genuinely unknown for those companies -
+    not zero. Reading it as zero would halve the (D&A + capex) / 2 deduction and
+    inflate every figure built on it, which is a wrong number wearing the
+    costume of a right one.
+    """
+    row = calculate_row(full_bundle(cashflow={"depreciation_and_amortization": None}), [], 1.0)
+    for column in DEPRECIATION_DEPENDENT_COLUMNS:
+        assert row[column] == "N/A", f"{column} should be N/A when D&A is unknown"
+
+
+def test_missing_depreciation_leaves_every_other_column_intact():
+    """The blast radius has to stop at the seven - a DART company still gets the rest."""
+    # The growth rates need a prior year to compare against, which is a separate
+    # concern from D&A, so seed one.
+    previous = [{"_revenue_raw": 100_000_000, "_operating_income_raw": 10_000_000}]
+    row = calculate_row(full_bundle(cashflow={"depreciation_and_amortization": None}), previous, 1.0)
+    untouched = [c for c in COLUMN_ORDER if c not in DEPRECIATION_DEPENDENT_COLUMNS]
+    assert [c for c in untouched if row[c] == "N/A"] == []
+
+
+def test_capex_only_figures_survive_a_missing_depreciation():
+    """
+    `Ramy FCF Capex` and `Capex` need no D&A, so they must keep working - this is
+    what keeps a DART company's free cash flow, and therefore its DCF, usable.
+    """
+    row = calculate_row(full_bundle(cashflow={"depreciation_and_amortization": None}), [], 1.0)
+    assert row["Ramy FCF Capex"] != "N/A"
+    assert row["Capex"] != "N/A"
+    assert row["Operating Cash Flow"] != "N/A"
+
+
+def test_zero_depreciation_is_not_treated_as_missing():
+    """
+    A genuine reported zero is data, not absence, so it must still compute. The
+    `or 0` idiom this replaced could not tell the two apart.
+    """
+    row = calculate_row(full_bundle(cashflow={"depreciation_and_amortization": 0}), [], 1.0)
+    for column in DEPRECIATION_DEPENDENT_COLUMNS:
+        assert row[column] != "N/A", f"{column} should compute when D&A is a reported zero"
+
+
+def test_absent_cash_flow_statement_also_reports_na():
+    """
+    Previously a fiscal date with no cash flow statement at all showed D&A as
+    '0'. It shows 'N/A' now, for the same reason: not yet ingested is unknown,
+    not zero. This affects FMP companies with partial history too.
+    """
+    bundle = StatementBundle(
+        income_statement=make_income_statement(COMPANY_ID, FISCAL_DATE),
+        balance_sheet=make_balance_sheet(COMPANY_ID, FISCAL_DATE),
+        financial_metrics=make_financial_metrics(COMPANY_ID, FISCAL_DATE),
+    )
+    assert calculate_row(bundle, [], 1.0)["D&A"] == "N/A"

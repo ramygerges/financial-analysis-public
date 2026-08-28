@@ -205,8 +205,13 @@ def calculate_row(
             ) * 100
 
     # --- FCF net of the average of D&A and capex (needs a cash flow statement) ---
-    if cf_data and _v(cf_data, "operating_cash_flow") is not None:
-        da_capex_avg = (abs(_v(cf_data, "depreciation_and_amortization") or 0) + abs(_v(cf_data, "capital_expenditure") or 0)) / 2
+    # D&A is nullable since DART, which reports a single "adjustments" line in the
+    # cash flow statement rather than itemising depreciation. Treating a missing
+    # D&A as zero would halve the deduction and inflate every figure derived from
+    # it, so anything that needs D&A reports "N/A" instead of a plausible wrong
+    # number. FMP payloads always carry it, so FMP-sourced rows are unaffected.
+    if cf_data and _v(cf_data, "operating_cash_flow") is not None and _v(cf_data, "depreciation_and_amortization") is not None:
+        da_capex_avg = (abs(_v(cf_data, "depreciation_and_amortization")) + abs(_v(cf_data, "capital_expenditure") or 0)) / 2
         fcf_da_capex = safe_multiply(_v(cf_data, "operating_cash_flow") - da_capex_avg, conversion_multiplier)
     else:
         fcf_da_capex = None
@@ -234,7 +239,9 @@ def calculate_row(
                 )
             )
             / _v(is_data, "weighted_average_shs_out_dil")
-            if _v(cf_data, "operating_cash_flow") and _v(is_data, "weighted_average_shs_out_dil")
+            if _v(cf_data, "operating_cash_flow")
+            and _v(cf_data, "depreciation_and_amortization") is not None
+            and _v(is_data, "weighted_average_shs_out_dil")
             else None
         ),
         "Limit Price OI MCAP": _format_decimal(
@@ -327,7 +334,9 @@ def calculate_row(
                 / _capital_employed(bs_data, conversion_multiplier)
                 * 100
             )
-            if _v(cf_data, "operating_cash_flow") and _capital_employed(bs_data, conversion_multiplier) is not None
+            if _v(cf_data, "operating_cash_flow")
+            and _v(cf_data, "depreciation_and_amortization") is not None
+            and _capital_employed(bs_data, conversion_multiplier) is not None
             else "N/A"
         ),
         "FCFROCE D&A & capex (ex cash)": (
@@ -350,6 +359,7 @@ def calculate_row(
                 * 100
             )
             if _v(cf_data, "operating_cash_flow")
+            and _v(cf_data, "depreciation_and_amortization") is not None
             and _v(bs_data, "total_assets")
             and _v(bs_data, "total_current_liabilities")
             and (
@@ -368,9 +378,9 @@ def calculate_row(
         "Ramy FCF D&A": (
             _format_large_number(
                 safe_multiply(_v(cf_data, "operating_cash_flow"), conversion_multiplier)
-                - abs(safe_multiply(_v(cf_data, "depreciation_and_amortization") or 0, conversion_multiplier))
+                - abs(safe_multiply(_v(cf_data, "depreciation_and_amortization"), conversion_multiplier))
             )
-            if _v(cf_data, "operating_cash_flow") is not None
+            if _v(cf_data, "operating_cash_flow") is not None and _v(cf_data, "depreciation_and_amortization") is not None
             else "N/A"
         ),
         "Ramy FCF Capex": (
@@ -383,7 +393,7 @@ def calculate_row(
         ),
         "Goodwill": _format_large_number(safe_multiply(_v(bs_data, "goodwill") or 0, conversion_multiplier)),
         "Capex": _format_large_number(safe_multiply(_v(cf_data, "capital_expenditure") or 0, conversion_multiplier)),
-        "D&A": _format_large_number(safe_multiply(_v(cf_data, "depreciation_and_amortization") or 0, conversion_multiplier)),
+        "D&A": _format_large_number(safe_multiply(_v(cf_data, "depreciation_and_amortization"), conversion_multiplier)),
         "Retained Earnings": _format_large_number(safe_multiply(_v(bs_data, "retained_earnings") or 0, conversion_multiplier)),
         "Cap Empl": (
             _format_large_number(

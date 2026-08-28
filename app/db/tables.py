@@ -152,7 +152,10 @@ cash_flow_statements = sa.Table(
     sa.Column("period", sa.String(10), nullable=False),
     sa.Column("fiscal_date", sa.Date, nullable=False),
     sa.Column("net_income", sa.BigInteger, nullable=False),
-    sa.Column("depreciation_and_amortization", sa.BigInteger, nullable=False),
+    # Nullable since DART: Korean filers report a single "adjustments" line in
+    # the cash flow statement rather than itemising depreciation, so no value
+    # exists to store. FMP rows always carry one.
+    sa.Column("depreciation_and_amortization", sa.BigInteger),
     sa.Column("deferred_income_tax", sa.BigInteger),
     sa.Column("stock_based_compensation", sa.BigInteger),
     sa.Column("change_in_working_capital", sa.BigInteger),

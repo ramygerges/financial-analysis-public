@@ -128,7 +128,7 @@ CREATE TABLE cash_flow_statements (
     period VARCHAR(10) NOT NULL,
     fiscal_date DATE NOT NULL,
     net_income BIGINT NOT NULL,
-    depreciation_and_amortization BIGINT NOT NULL,
+    depreciation_and_amortization BIGINT,
     deferred_income_tax BIGINT,
     stock_based_compensation BIGINT,
     change_in_working_capital BIGINT,

@@ -11,8 +11,12 @@ Field-for-field faithful to the original, including its quirks:
 - `owners_earnings`/`growth_capex`/`maintenance_capex`/`owners_earnings_per_share`
   are never populated (FMP's owner_earnings endpoint has no callers), so they
   stay NULL.
-- `depreciation_and_amortization` on cash flow statements is a required int in
-  the original (it used a bare `int()` there, not its int-or-none helper).
+- `depreciation_and_amortization` on cash flow statements WAS a required int in
+  the original (a bare `int()`, not its int-or-none helper). It is now optional,
+  because DART has no value to give: Korean filers report a single "adjustments"
+  line in the cash flow statement instead of itemising depreciation, so requiring
+  it would skip every DART cash flow statement outright. Every FMP payload still
+  carries the field, so nothing changes for FMP-sourced companies.
 """
 
 import logging
@@ -35,7 +39,7 @@ BALANCE_SHEET_REQUIRED_FIELDS = [
     "totalStockholdersEquity",
 ]
 
-CASH_FLOW_REQUIRED_FIELDS = ["date", "netIncome", "depreciationAndAmortization"]
+CASH_FLOW_REQUIRED_FIELDS = ["date", "netIncome"]
 
 
 def int_or_none(value):
@@ -197,7 +201,7 @@ def parse_cash_flow_statement(raw: dict, company_id: int, period: str, ticker: s
         period=period,
         fiscal_date=_fiscal_date(raw),
         net_income=int_or_none(raw.get("netIncome")),
-        depreciation_and_amortization=int(raw["depreciationAndAmortization"]),
+        depreciation_and_amortization=int_or_none(raw.get("depreciationAndAmortization")),
         operating_cash_flow=int_or_none(raw.get("operatingCashFlow")),
         capital_expenditure=int_or_none(raw.get("capitalExpenditure")),
         free_cash_flow=int_or_none(raw.get("freeCashFlow")),
