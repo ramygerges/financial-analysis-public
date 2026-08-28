@@ -106,9 +106,14 @@ BALANCE_ACCOUNTS = {
     # Korean filer usually far larger than cash itself: JVM held 136bn KRW here
     # at Q2 2026 against 15bn of cash. Omitting it understated its liquid assets
     # roughly tenfold and skewed every ex-cash metric.
+    # Three tags for the same line across JVM's own filings: ifrs-full_Shortterm…
+    # from 2023, dart_ShortTerm… in 2020 (note the differing capitalisation), and
+    # no standard code at all in 2016 - see the Korean fallback below.
     "ShorttermDepositsNotClassifiedAsCashEquivalents": "shortTermInvestments",
+    "dart_ShortTermDepositsNotClassifiedAsCashEquivalents": "shortTermInvestments",
     "OtherCurrentFinancialAssets": "shortTermInvestments",
     "LongtermDeposits": "longTermInvestments",
+    "dart_LongTermDepositsNotClassifiedAsCashEquivalents": "longTermInvestments",
     "InvestmentProperty": "longTermInvestments",
     # Short-term borrowings carry three different ids across JVM's own filings -
     # `CurrentLoansReceived...` in 2024, `ShorttermBorrowings` in 2020,
@@ -173,6 +178,13 @@ BALANCE_NAME_FALLBACKS = {
     "무형자산": "intangibleAssets",
     "재고자산": "inventory",
     "현금및현금성자산": "cashAndCashEquivalents",
+    # 2016 tags these with no standard code at all. Only the two 금융상품 lines are
+    # mapped by name: the fair-value and available-for-sale accounts beside them
+    # use labels that differ between the current and non-current sections by a
+    # single space, which normalize_label strips - so matching those on name
+    # would depend on row order to tell a current holding from a long-term one.
+    "단기금융상품": "shortTermInvestments",
+    "장기금융상품": "longTermInvestments",
     "단기차입금": "shortTermDebt",
     "장기차입금": "longTermDebt",
 }

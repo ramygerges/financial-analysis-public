@@ -110,6 +110,10 @@ class TestIncomeStatement:
 
 @pytest.mark.parametrize("year", YEARS)
 class TestBalanceSheet:
+    def test_term_deposits_are_found_in_every_vintage(self, year):
+        """JVM has held term deposits in every year on file; a NULL means a missed tag."""
+        assert to_balance_sheet(rows_for(year), fiscal(year)).get("shortTermInvestments") is not None
+
     def test_maps_every_required_field(self, year):
         result = to_balance_sheet(rows_for(year), fiscal(year))
         for field in (
@@ -234,6 +238,25 @@ class TestLiquidAssets:
     def test_the_combined_figure_sums_both(self):
         result = to_balance_sheet(self.rows(), date(2026, 6, 30))
         assert result["cashAndShortTermInvestments"] == 151_436_600_653
+
+    @pytest.mark.parametrize(
+        "account_id,account_nm",
+        [
+            # The same line, tagged three different ways across JVM's own filings.
+            ("ifrs-full_ShorttermDepositsNotClassifiedAsCashEquivalents", "단기금융상품"),
+            ("dart_ShortTermDepositsNotClassifiedAsCashEquivalents", "단기금융상품"),
+            ("-표준계정코드 미사용-", "단기금융상품"),
+        ],
+    )
+    def test_every_tagging_variant_maps_to_the_same_field(self, account_id, account_nm):
+        """
+        Recent filings use the ifrs-full id, 2020 uses a dart_ one with different
+        capitalisation, and 2016 carries no standard code at all. Mapping only the
+        newest left eight of JVM's eleven annual balance sheets with no deposits.
+        """
+        rows = [{"sj_div": "BS", "account_id": account_id, "account_nm": account_nm,
+                 "thstrm_amount": "31400000000"}]
+        assert to_balance_sheet(rows, date(2020, 12, 31))["shortTermInvestments"] == 31_400_000_000
 
     def test_cash_alone_still_works_when_there_are_no_deposits(self):
         rows = [r for r in self.rows() if "Shortterm" not in r["account_id"]]
