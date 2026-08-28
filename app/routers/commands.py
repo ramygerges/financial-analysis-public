@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Form, Request
 
 from app.db.engine import get_engine
-from app.services import jobs, providers
+from app.services import ingest_diagnostics, jobs, providers
 from app.services.ingestion import ingest_ticker
 from app.templating import templates
 
@@ -47,6 +47,9 @@ async def _run_ingestion(job: jobs.Job, ticker: str, period: str, source: str = 
             job.log(f"Created new company {ticker}", "success")
         else:
             job.log(f"Found existing company {ticker}")
+
+        for level, message in ingest_diagnostics.summarise(result.diagnostics):
+            job.log(message, level)
 
         for label, count in [
             ("income statements", result.income_statements),

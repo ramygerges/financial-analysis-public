@@ -99,7 +99,14 @@ BALANCE_ACCOUNTS = {
     "Goodwill": "goodwill",
     "IntangibleAssetsOtherThanGoodwill": "intangibleAssets",
     "Inventories": "inventory",
+    # Receivables can arrive as one line or two. 054950.KQ files a single
+    # TradeAndOtherCurrentReceivables; 120240.KQ splits trade receivables
+    # (매출채권) from other receivables (기타유동채권) and puts 97% of the value in the
+    # former. These are SUMMED rather than first-wins - mapping only the
+    # ifrs-full line left 14.3bn of 120240's receivables out of every year.
     "TradeAndOtherCurrentReceivables": "netReceivables",
+    "dart_ShortTermTradeReceivable": "_tradeReceivables",
+    "CurrentTradeReceivables": "_tradeReceivables",
     "TradeAndOtherCurrentPayables": "accountPayables",
     "CashAndCashEquivalents": "cashAndCashEquivalents",
     # 단기금융상품 - term deposits held as current assets, and for a cash-rich
@@ -128,6 +135,10 @@ BALANCE_ACCOUNTS = {
     "dart_LongTermBorrowingsGross": "longTermDebt",
     "NoncurrentLeaseLiabilities": "capitalLeaseObligationsNonCurrent",
     "RetainedEarnings": "retainedEarnings",
+    "EquityAndLiabilities": "totalLiabilitiesAndStockholdersEquity",
+    "dart_CapitalSurplus": "othertotalStockholdersEquity",
+    "dart_ElementsOfOtherStockholdersEquity": "accumulatedOtherComprehensiveIncomeLoss",
+    "AccumulatedOtherComprehensiveIncome": "accumulatedOtherComprehensiveIncomeLoss",
     "DeferredTaxLiabilities": "deferredTaxLiabilitiesNonCurrent",
     "OtherCurrentLiabilities": "otherCurrentLiabilities",
     "OtherNoncurrentLiabilities": "otherNonCurrentLiabilities",
@@ -177,6 +188,7 @@ BALANCE_NAME_FALLBACKS = {
     "이익잉여금": "retainedEarnings",
     "무형자산": "intangibleAssets",
     "재고자산": "inventory",
+    "매출채권": "_tradeReceivables",
     "현금및현금성자산": "cashAndCashEquivalents",
     # 2016 tags these with no standard code at all. Only the two 금융상품 lines are
     # mapped by name: the fair-value and available-for-sale accounts beside them
@@ -184,7 +196,16 @@ BALANCE_NAME_FALLBACKS = {
     # single space, which normalize_label strips - so matching those on name
     # would depend on row order to tell a current holding from a long-term one.
     "단기금융상품": "shortTermInvestments",
+    # Older filings call the same thing 유동성금융상품 / 비유동성금융상품 ("current" and
+    # "non-current financial instruments") rather than 단기/장기. 120240.KQ used
+    # these in 2015-2016 and nothing else, leaving half its current assets
+    # unmapped in exactly those years.
+    "유동성금융상품": "shortTermInvestments",
     "장기금융상품": "longTermInvestments",
+    "비유동금융상품": "longTermInvestments",
+    "비유동성금융상품": "longTermInvestments",
+    "자본잉여금": "othertotalStockholdersEquity",
+    "기타자본구성요소": "accumulatedOtherComprehensiveIncomeLoss",
     "단기차입금": "shortTermDebt",
     "장기차입금": "longTermDebt",
 }
@@ -332,6 +353,11 @@ def to_balance_sheet(rows: list[dict], fiscal_date: Date) -> dict:
         if out.get("cashAndCashEquivalents") is not None:
             out["netDebt"] = out["totalDebt"] - out["cashAndCashEquivalents"]
 
+    # Fold the separately-filed trade receivable line into the total.
+    trade = out.pop("_tradeReceivables", None)
+    if trade is not None:
+        out["netReceivables"] = (out.get("netReceivables") or 0) + trade
+
     if out.get("goodwill") is not None or out.get("intangibleAssets") is not None:
         out["goodwillAndIntangibleAssets"] = (out.get("goodwill") or 0) + (out.get("intangibleAssets") or 0)
 
@@ -386,3 +412,36 @@ def to_cash_flow_statement(rows: list[dict], fiscal_date: Date) -> dict:
     out["date"] = fiscal_date.isoformat()
     out["reportedCurrency"] = "KRW"
     return out
+
+
+def unmapped_accounts(rows: list[dict], section: str, accounts: dict, name_fallbacks: dict | None = None):
+    """
+    Accounts present in a filing that nothing maps, largest first.
+
+    This is the other half of a reconciliation warning: knowing that 15bn of
+    current assets is unaccounted for is only useful alongside the line that
+    holds it. The largest unmapped figure is almost always the answer - it was
+    `dart_ShortTermTradeReceivable` for 120240.KQ, found by hand before this
+    existed.
+    """
+    found = []
+    for row in rows:
+        if row.get("sj_div") != section:
+            continue
+        amount = _amount(row)
+        if amount in (None, 0):
+            continue
+        key = accounts.get(canonical_account(row.get("account_id")))
+        if key is None and name_fallbacks:
+            key = name_fallbacks.get(normalize_label(row.get("account_nm")))
+        if key is None:
+            found.append((row.get("account_id") or "", (row.get("account_nm") or "").strip(), amount))
+    return sorted(found, key=lambda item: -abs(item[2]))
+
+
+def unmapped_balance_accounts(rows: list[dict]):
+    return unmapped_accounts(rows, BALANCE_SHEET, BALANCE_ACCOUNTS, BALANCE_NAME_FALLBACKS)
+
+
+def unmapped_income_accounts(rows: list[dict]):
+    return unmapped_accounts(rows, INCOME_STATEMENT, INCOME_ACCOUNTS, INCOME_NAME_FALLBACKS)

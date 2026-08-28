@@ -21,7 +21,7 @@ from app.db.repositories import screener
 from app.db.repositories.screener import ScreenerFilters
 from app.services.fmp_client import FMPClient
 from app.services.ingestion import discover_new_tickers, ingest_ticker
-from app.services import providers
+from app.services import ingest_diagnostics, providers
 
 cli = typer.Typer(help="Financial analysis: ingest statements and screen companies.", no_args_is_help=True)
 
@@ -61,6 +61,9 @@ def populate_ticker(
         if hint:
             typer.secho(hint, fg=typer.colors.YELLOW)
         raise typer.Exit(1)
+
+    for level, message in ingest_diagnostics.summarise(result.diagnostics):
+        typer.secho(message, fg=typer.colors.YELLOW if level == "warning" else None)
 
     typer.secho(
         f"{result.ticker}: {result.total_inserted} new record(s) "

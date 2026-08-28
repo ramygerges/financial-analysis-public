@@ -51,6 +51,12 @@ def test_fmp_client_signatures_match_the_protocol(method):
     )
 
 
+# Capabilities a provider MAY offer. Each must be reached through a hasattr
+# guard, so a provider without it still ingests - they enrich diagnostics, they
+# are not part of the contract.
+OPTIONAL_METHODS = {"explain_unmapped"}
+
+
 def test_ingest_ticker_only_calls_protocol_methods():
     """
     The guard that matters: `ingest_ticker` must not reach for anything outside
@@ -61,7 +67,22 @@ def test_ingest_ticker_only_calls_protocol_methods():
     """
     source = inspect.getsource(ingestion.ingest_ticker)
     called = {name.split("(")[0] for name in source.split("client.")[1:]}
-    assert called <= PROTOCOL_METHODS
+    assert called <= PROTOCOL_METHODS | OPTIONAL_METHODS
+
+
+@pytest.mark.parametrize("method", sorted(OPTIONAL_METHODS))
+def test_optional_methods_are_hasattr_guarded(method):
+    """
+    An optional capability called unguarded is just a Protocol method with worse
+    documentation - it would break every provider that doesn't implement it.
+    """
+    source = inspect.getsource(ingestion.ingest_ticker)
+    assert f'hasattr(client, "{method}")' in source
+
+
+def test_fmp_client_does_not_implement_the_optional_methods():
+    """Which is the point: ingestion must work without them."""
+    assert not any(hasattr(FMPClient("k"), method) for method in OPTIONAL_METHODS)
 
 
 def test_screen_stocks_is_not_part_of_the_protocol():

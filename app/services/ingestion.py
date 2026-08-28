@@ -18,11 +18,12 @@ stored - with three concrete improvements:
 
 import asyncio
 import logging
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from sqlalchemy.engine import Connection
 
 from app.db.repositories import balance_sheets, cash_flow_statements, companies, financial_metrics, income_statements
+from app.services import ingest_diagnostics
 from app.services.fmp_client import FMPClient
 from app.services.fmp_parsing import (
     parse_balance_sheet,
@@ -46,6 +47,9 @@ class IngestionResult:
     cash_flow_statements: int = 0
     financial_metrics: int = 0
     error: str | None = None
+    # Why anything was dropped, and which stored subtotals don't add up. Empty
+    # on a clean ingest; the caller decides how loudly to report it.
+    diagnostics: ingest_diagnostics.Diagnostics = field(default_factory=ingest_diagnostics.Diagnostics)
 
     @property
     def total_inserted(self) -> int:
@@ -120,6 +124,29 @@ async def ingest_ticker(
         ]
         cash_flow_rows = [s for s in (parse_cash_flow_statement(r, company.id, period, ticker) for r in new_cash_flow) if s]
         metrics_rows = [s for s in (parse_financial_metrics(r, company.id, period, ticker) for r in new_metrics) if s]
+
+        # Explain the gap between what was fetched and what survived parsing,
+        # before the counts below reduce it to a number.
+        for raw_rows, parsed_rows, kind in (
+            (new_income, income_rows, "income statement"),
+            (new_balance, balance_rows, "balance sheet"),
+            (new_cash_flow, cash_flow_rows, "cash flow statement"),
+        ):
+            result.diagnostics.skipped.extend(ingest_diagnostics.explain_skips(raw_rows, parsed_rows, kind))
+        result.diagnostics.shortfalls.extend(ingest_diagnostics.find_shortfalls(balance_rows))
+
+        # Only when something failed to reconcile, and only if the provider can
+        # explain itself - this is the difference between "15bn unaccounted" and
+        # the account id holding it.
+        if result.diagnostics.shortfalls and hasattr(client, "explain_unmapped"):
+            try:
+                affected = {shortfall.fiscal_date for shortfall in result.diagnostics.shortfalls}
+                everything = await client.explain_unmapped(ticker, period)
+                # Only the years that actually failed - listing unmapped accounts
+                # for a year that reconciled fine is noise pointing nowhere.
+                result.diagnostics.unmapped = {k: v for k, v in everything.items() if k in affected}
+            except Exception:
+                logger.warning("Could not list unmapped accounts for %s", ticker, exc_info=True)
 
         result.income_statements = income_statements.bulk_insert_new(conn, income_rows)
         result.balance_sheets = balance_sheets.bulk_insert_new(conn, balance_rows)

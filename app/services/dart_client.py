@@ -37,7 +37,13 @@ import httpx
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from app.services import derived_metrics
-from app.services.dart_mapping import to_balance_sheet, to_cash_flow_statement, to_income_statement
+from app.services.dart_mapping import (
+    to_balance_sheet,
+    to_cash_flow_statement,
+    to_income_statement,
+    unmapped_balance_accounts,
+    unmapped_income_accounts,
+)
 from app.services.krx_client import KRXPriceClient, naver_symbol
 from app.services.provider import ProviderError
 
@@ -435,6 +441,26 @@ class DARTClient:
                 )
             )
         return metrics
+
+    async def explain_unmapped(self, ticker: str, period: str, limit: int = 3) -> dict[str, list[str]]:
+        """
+        {fiscal date -> descriptions of the largest accounts nothing maps}.
+
+        Optional, and called by ingestion only when a subtotal fails to
+        reconcile - so it costs nothing on a clean ingest and turns "15bn
+        unaccounted" into the account id holding it.
+        """
+        out: dict[str, list[str]] = {}
+        for fiscal_date, rows, _shares in await self._annual_payloads(ticker):
+            described = [
+                f"{account_id or '(no standard code)'} / {name or '?'} = {amount:,}"
+                for account_id, name, amount in (unmapped_balance_accounts(rows) + unmapped_income_accounts(rows))[
+                    :limit
+                ]
+            ]
+            if described:
+                out[fiscal_date.isoformat()] = described
+        return out
 
     async def get_advanced_dcf(self, ticker: str) -> list[dict]:
         """DART publishes no cost of capital, so `balance_sheets.wacc` stays NULL."""
