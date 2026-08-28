@@ -18,7 +18,7 @@ stored - with three concrete improvements:
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy.engine import Connection
 
@@ -66,6 +66,7 @@ async def ingest_ticker(
     ticker: str,
     period: str,
     create_missing_company: bool = True,
+    data_source: str = "fmp",
 ) -> IngestionResult:
     """Fetch and store every statement we don't already have for one ticker."""
     ticker = ticker.strip().upper()
@@ -85,7 +86,11 @@ async def ingest_ticker(
             if parsed is None:
                 result.error = f"Company profile for '{ticker}' is missing required fields"
                 return result
-            company = companies.insert(conn, parsed)
+            # Stamped at creation, so a company's provenance is knowable later:
+            # a DART-sourced company's financial_metrics are computed by
+            # `derived_metrics`, not published, and its cash flow statements
+            # carry no depreciation.
+            company = companies.insert(conn, replace(parsed, data_source=data_source))
             result.company_created = True
 
         raw_income, raw_balance, raw_cash_flow, raw_metrics, raw_dcf = await asyncio.gather(

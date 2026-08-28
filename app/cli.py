@@ -21,6 +21,7 @@ from app.db.repositories import screener
 from app.db.repositories.screener import ScreenerFilters
 from app.services.fmp_client import FMPClient
 from app.services.ingestion import discover_new_tickers, ingest_ticker
+from app.services import providers
 
 cli = typer.Typer(help="Financial analysis: ingest statements and screen companies.", no_args_is_help=True)
 
@@ -36,18 +37,29 @@ def _client() -> FMPClient:
 
 @cli.command("populate-ticker")
 def populate_ticker(
-    ticker: str = typer.Argument(..., help="Ticker symbol, e.g. AAPL"),
+    ticker: str = typer.Argument(..., help="Ticker symbol, e.g. AAPL or 054950.KQ"),
     period: str = typer.Option("annual", help="annual or quarter"),
+    source: str = typer.Option(
+        providers.FMP,
+        help="Where to read from: 'fmp', or 'dart' for Korean listings FMP doesn't carry.",
+    ),
 ):
     """Fetch and store every statement not already saved for one ticker."""
+    source = providers.normalize_source(source)
 
     async def run():
-        async with _client() as client, get_engine().connect() as conn:
-            return await ingest_ticker(conn, client, ticker, period)
+        async with providers.open_provider(source) as client:
+            # `connect()` is a sync context manager - nesting it rather than
+            # chaining it onto the `async with` is required, not stylistic.
+            with get_engine().connect() as conn:
+                return await ingest_ticker(conn, client, ticker, period, data_source=source)
 
     result = asyncio.run(run())
     if not result.ok:
         typer.secho(f"{result.ticker}: {result.error}", fg=typer.colors.RED)
+        hint = providers.suggestion_for(ticker, source)
+        if hint:
+            typer.secho(hint, fg=typer.colors.YELLOW)
         raise typer.Exit(1)
 
     typer.secho(
@@ -69,24 +81,28 @@ def populate_companies(
     """Discover companies via the FMP screener and ingest the ones not tracked yet."""
 
     async def run():
-        async with _client() as client, get_engine().connect() as conn:
-            tickers, breakdown = await discover_new_tickers(
-                conn, client, country, market_cap_min, market_cap_max, limit
-            )
-            typer.echo(
-                f"Screener returned {breakdown['total_screened']}: {breakdown['new_tickers']} new, "
-                f"{breakdown['already_tracked']} tracked, {breakdown['skipped_etf_fund']} ETFs/funds"
-            )
-            if not tickers:
-                return []
+        # `connect()` is a sync context manager - nesting it rather than chaining
+        # it onto the `async with` is required, not stylistic.
+        async with _client() as client:
+            with get_engine().connect() as conn:
+                tickers, breakdown = await discover_new_tickers(
+                    conn, client, country, market_cap_min, market_cap_max, limit
+                )
+                typer.echo(
+                    f"Screener returned {breakdown['total_screened']}: {breakdown['new_tickers']} new, "
+                    f"{breakdown['already_tracked']} tracked, {breakdown['skipped_etf_fund']} ETFs/funds"
+                )
+                if not tickers:
+                    return []
 
-            with typer.progressbar(length=len(tickers), label="Ingesting") as bar:
-                async def one(ticker: str):
-                    result = await ingest_ticker(conn, client, ticker, period)
-                    bar.update(1)
-                    return result
+                with typer.progressbar(length=len(tickers), label="Ingesting") as bar:
 
-                return await asyncio.gather(*(one(t) for t in tickers), return_exceptions=True)
+                    async def one(ticker: str):
+                        result = await ingest_ticker(conn, client, ticker, period)
+                        bar.update(1)
+                        return result
+
+                    return await asyncio.gather(*(one(t) for t in tickers), return_exceptions=True)
 
     results = asyncio.run(run())
     succeeded = [r for r in results if not isinstance(r, Exception) and r.ok]
