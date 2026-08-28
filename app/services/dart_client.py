@@ -27,6 +27,8 @@ import asyncio
 import calendar
 import io
 import logging
+import time
+from pathlib import Path
 import xml.etree.ElementTree as ElementTree
 import zipfile
 from datetime import date as Date
@@ -75,6 +77,14 @@ EXCHANGE_BY_CLASS = {
 # file, not a failure. Anything else is.
 NO_DATA_STATUS = "013"
 
+# DART serves the ~3.6MB corp code archive at roughly 18KB/s: measured at 200.8
+# seconds, against 10.7 for all fourteen years of a company's statements. It is
+# the entire cost of ingesting one ticker, and it only changes when a company
+# lists or delists, so it is cached on disk. A week is well inside the window
+# where a newly listed company has no annual filing to fetch anyway.
+CORP_CODE_CACHE = Path(".cache/dart/corpcode.zip")
+CORP_CODE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
+
 
 class DARTError(ProviderError):
     """A DART request failed in a way that isn't worth retrying."""
@@ -89,12 +99,14 @@ class DARTClient:
         concurrency: int = 5,
         years: int = 14,
         price_client: KRXPriceClient | None = None,
+        cache_path: Path | None = None,
     ):
         if not api_key:
             raise DARTError("No DART API key configured (set DART_API_KEY).")
         self._api_key = api_key
         self._years = years
         self._corp_code_timeout = corp_code_timeout
+        self._cache_path = Path(cache_path) if cache_path else CORP_CODE_CACHE
         self._semaphore = asyncio.Semaphore(concurrency)
         self._corp_codes: dict[str, dict] | None = None
         self._client = httpx.AsyncClient(
@@ -103,10 +115,15 @@ class DARTClient:
         )
         self._owns_price_client = price_client is None
         self._prices = price_client or KRXPriceClient(concurrency=concurrency)
-        # {(corp_code, year, report) -> rows}; ingestion asks for income, balance
-        # and cash flow separately, and all three come out of the same payload.
-        self._statements: dict[tuple[str, int, str], list[dict]] = {}
-        self._shares: dict[tuple[str, int], int | None] = {}
+        # These cache the in-flight TASK, not the finished value. `ingest_ticker`
+        # gathers income, balance, cash flow and key metrics concurrently, and all
+        # four read the same underlying filings - so caching only completed
+        # results lets the four miss an empty cache simultaneously and each fire
+        # its own requests. That stampede turned ~28 HTTP calls into ~112 and one
+        # ticker into three and a half minutes.
+        self._statements: dict[tuple[str, int, str], asyncio.Future] = {}
+        self._shares: dict[tuple[str, int], asyncio.Future] = {}
+        self._payloads: dict[str, asyncio.Future] = {}
 
     async def __aenter__(self) -> "DARTClient":
         return self
@@ -157,21 +174,47 @@ class DARTClient:
 
     # -------------------------------------------------------------- corp codes
 
+    def _cached_archive(self) -> bytes | None:
+        """The corp code archive from disk, if present and recent enough."""
+        try:
+            if not self._cache_path.exists():
+                return None
+            if time.time() - self._cache_path.stat().st_mtime > CORP_CODE_MAX_AGE_SECONDS:
+                return None
+            return self._cache_path.read_bytes()
+        except OSError:
+            return None  # unreadable cache is a cache miss, never a failure
+
+    def _store_archive(self, content: bytes) -> None:
+        try:
+            self._cache_path.parent.mkdir(parents=True, exist_ok=True)
+            self._cache_path.write_bytes(content)
+        except OSError as exc:
+            logger.warning("Could not cache DART corp codes at %s: %s", self._cache_path, exc)
+
     async def _corp_code_map(self) -> dict[str, dict]:
-        """{6-digit stock code -> {corp_code, name}}, downloaded once per instance."""
+        """{6-digit stock code -> {corp_code, name}}, from disk when it's fresh."""
         if self._corp_codes is not None:
             return self._corp_codes
 
-        response = await self._get("corpCode.xml", {}, timeout=self._corp_code_timeout)
+        content = self._cached_archive()
+        if content is None:
+            logger.info("Downloading DART corp codes (~3.6MB, slow - cached for a week afterwards)")
+            content = (await self._get("corpCode.xml", {}, timeout=self._corp_code_timeout)).content
+            self._store_archive(content)
+
         try:
-            archive = zipfile.ZipFile(io.BytesIO(response.content))
+            archive = zipfile.ZipFile(io.BytesIO(content))
             raw = archive.read(archive.namelist()[0])
         except (zipfile.BadZipFile, IndexError) as exc:
             # Almost always a truncated download rather than a corrupt archive -
             # the file is ~3.6MB and a short timeout cuts it off mid-stream.
+            # A truncated download and a corrupt cache look identical here, so
+            # clear the cache rather than pinning the failure forever.
+            self._cache_path.unlink(missing_ok=True)
             raise DARTError(
-                f"Could not open DART's corp code archive ({len(response.content)} bytes received). "
-                "This is usually a truncated download; raise dart_corp_code_timeout_seconds."
+                f"Could not open DART's corp code archive ({len(content)} bytes). This is usually a "
+                "truncated download; raise dart_corp_code_timeout_seconds and try again."
             ) from exc
 
         codes: dict[str, dict] = {}
@@ -221,11 +264,21 @@ class DARTClient:
 
     # ------------------------------------------------------------- statements
 
-    async def _fetch_statements(self, corp_code: str, year: int, report: str) -> list[dict]:
-        cached = self._statements.get((corp_code, year, report))
-        if cached is not None:
-            return cached
+    @staticmethod
+    def _once(store: dict, key, factory):
+        """Share one in-flight coroutine between concurrent callers."""
+        task = store.get(key)
+        if task is None:
+            task = asyncio.ensure_future(factory())
+            store[key] = task
+        return task
 
+    async def _fetch_statements(self, corp_code: str, year: int, report: str) -> list[dict]:
+        return await self._once(
+            self._statements, (corp_code, year, report), lambda: self._fetch_statements_uncached(corp_code, year, report)
+        )
+
+    async def _fetch_statements_uncached(self, corp_code: str, year: int, report: str) -> list[dict]:
         rows: list[dict] = []
         for fs_div in (CONSOLIDATED, SEPARATE):
             payload = await self._get_json(
@@ -236,7 +289,6 @@ class DARTClient:
                 rows = payload["list"]
                 break  # consolidated wins; separate is only for filers without it
 
-        self._statements[(corp_code, year, report)] = rows
         return rows
 
     async def _shares_outstanding(self, corp_code: str, year: int) -> int | None:
@@ -248,9 +300,18 @@ class DARTClient:
         (유통) count over total issued, since that is the base Korean filers compute
         EPS on - for JVM FY2024, net income / EPS lands within 0.01% of it.
         """
-        if (corp_code, year) in self._shares:
-            return self._shares[(corp_code, year)]
+        shares = await self._once(self._shares, (corp_code, year), lambda: self._shares_uncached(corp_code, year))
+        if shares is not None:
+            return shares
+        # The share count comes from the ANNUAL report, which doesn't exist yet
+        # for the current year - so this year's quarters would have no market cap
+        # at all. The prior year's count is the best available answer and is
+        # exact unless the company issued shares since.
+        return await self._once(
+            self._shares, (corp_code, year - 1), lambda: self._shares_uncached(corp_code, year - 1)
+        )
 
+    async def _shares_uncached(self, corp_code: str, year: int) -> int | None:
         shares = None
         payload = await self._get_json(
             "stockTotqySttus.json", {"corp_code": corp_code, "bsns_year": str(year), "reprt_code": ANNUAL_REPORT}
@@ -266,7 +327,6 @@ class DARTClient:
             if shares:
                 break
 
-        self._shares[(corp_code, year)] = shares
         return shares
 
     def _fiscal_year_end(self, year: int) -> Date:
@@ -284,6 +344,9 @@ class DARTClient:
 
     async def _annual_payloads(self, ticker: str):
         """[(fiscal_date, rows, shares)] newest first, skipping years with no filing."""
+        return await self._once(self._payloads, ticker, lambda: self._annual_payloads_uncached(ticker))
+
+    async def _annual_payloads_uncached(self, ticker: str):
         entry = await self._resolve(ticker)
         corp_code = entry["corp_code"]
 
@@ -330,28 +393,47 @@ class DARTClient:
         appear in a screen, and 16 of consolidated analysis's 54 columns would
         read "N/A". `derived_metrics` reproduces FMP's own definitions - they were
         reverse-engineered against its output for a KOSDAQ company it does cover.
+
+        Built from the statements for the REQUESTED period, not always the annual
+        ones: an earlier version ignored `period` and returned annual metrics for
+        a quarterly ingest, which stored eleven annual rows stamped with Q4 dates
+        and left Q1-Q3 with no metrics at all.
         """
         from app.services.fmp_parsing import parse_balance_sheet, parse_cash_flow_statement, parse_income_statement
 
+        incomes = await self.get_income_statements(ticker, period)
+        balances = {row["date"]: row for row in await self.get_balance_sheets(ticker, period)}
+        cash_flows = {row["date"]: row for row in await self.get_cash_flow_statements(ticker, period)}
+
         metrics = []
-        for fiscal_date, rows, shares in await self._annual_payloads(ticker):
-            income = parse_income_statement(to_income_statement(rows, fiscal_date, shares), 0, period)
-            balance = parse_balance_sheet(to_balance_sheet(rows, fiscal_date), 0, period, None)
-            cash_flow = parse_cash_flow_statement(to_cash_flow_statement(rows, fiscal_date), 0, period)
+        for raw_income in incomes:
+            when = raw_income.get("date")
+            if not when:
+                continue
+            fiscal_date = Date.fromisoformat(when)
+
+            income = parse_income_statement(raw_income, 0, period)
+            raw_balance, raw_cash_flow = balances.get(when), cash_flows.get(when)
+            balance = parse_balance_sheet(raw_balance, 0, period, None) if raw_balance else None
+            cash_flow = parse_cash_flow_statement(raw_cash_flow, 0, period) if raw_cash_flow else None
 
             close = await self._prices.close_on_or_before(ticker, fiscal_date)
-            market_cap = derived_metrics.market_cap_from_price(close, shares)
+            market_cap = derived_metrics.market_cap_from_price(close, raw_income.get("weightedAverageShsOutDil"))
 
-            derived = derived_metrics.derive(
-                company_id=0,
-                period=period,
-                fiscal_date=fiscal_date,
-                income=income,
-                balance=balance,
-                cash_flow=cash_flow,
-                market_cap=market_cap,
+            metrics.append(
+                _metrics_to_fmp_shape(
+                    derived_metrics.derive(
+                        company_id=0,
+                        period=period,
+                        fiscal_date=fiscal_date,
+                        income=income,
+                        balance=balance,
+                        cash_flow=cash_flow,
+                        market_cap=market_cap,
+                    ),
+                    fiscal_date,
+                )
             )
-            metrics.append(_metrics_to_fmp_shape(derived, fiscal_date))
         return metrics
 
     async def get_advanced_dcf(self, ticker: str) -> list[dict]:

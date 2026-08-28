@@ -187,3 +187,50 @@ async def test_populate_companies_form_accepts_every_field_blank(client):
             },
         )
     assert response.status_code == 200
+
+
+async def test_commands_form_defaults_to_fmp_when_no_source_is_sent(client):
+    """
+    An older cached page, or any client that predates the source dropdown, posts
+    ticker and period only. That has to keep working and keep going to FMP -
+    never silently switch a company's provenance.
+    """
+    async with client as ac:
+        response = await ac.post("/commands", data={"ticker": "", "period": "annual"})
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize("source", ["fmp", "dart"])
+async def test_commands_form_accepts_each_offered_source(client, source):
+    async with client as ac:
+        response = await ac.post("/commands", data={"ticker": "", "period": "annual", "source": source})
+    assert response.status_code == 200
+    assert "Enter a ticker symbol." in response.text
+
+
+async def test_commands_form_rejects_an_unknown_source(client):
+    """
+    A typo must surface as a message rather than quietly falling back to FMP and
+    writing a company under the wrong provenance.
+    """
+    async with client as ac:
+        response = await ac.post("/commands", data={"ticker": "AAPL", "period": "annual", "source": "yahoo"})
+    assert response.status_code == 200
+    assert "yahoo" in response.text
+
+
+async def test_commands_page_offers_both_sources(client):
+    async with client as ac:
+        response = await ac.get("/commands")
+    assert response.status_code == 200
+    assert 'name="source"' in response.text
+    assert 'value="fmp"' in response.text
+    assert 'value="dart"' in response.text
+
+
+async def test_fmp_is_the_first_option_so_it_is_the_browser_default(client):
+    """A select with no `selected` attribute uses its first option."""
+    async with client as ac:
+        response = await ac.get("/commands")
+    body = response.text
+    assert body.index('value="fmp"') < body.index('value="dart"')

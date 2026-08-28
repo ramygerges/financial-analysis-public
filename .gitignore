@@ -190,3 +190,6 @@ node_modules/
 
 # Tailwind build output
 static/css/app.css
+
+# Cached DART corp code archive (rebuilt on demand)
+.cache/

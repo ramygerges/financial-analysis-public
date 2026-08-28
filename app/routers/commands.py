@@ -1,9 +1,7 @@
 from fastapi import APIRouter, Form, Request
 
-from app.config import get_settings
 from app.db.engine import get_engine
-from app.services import jobs
-from app.services.fmp_client import FMPClient
+from app.services import jobs, providers
 from app.services.ingestion import ingest_ticker
 from app.templating import templates
 
@@ -19,23 +17,29 @@ def commands_page(request: Request):
     )
 
 
-async def _run_ingestion(job: jobs.Job, ticker: str, period: str) -> None:
+async def _run_ingestion(job: jobs.Job, ticker: str, period: str, source: str = providers.FMP) -> None:
     """Background worker. Uses its own connection - the request's is long gone."""
-    settings = get_settings()
     job.state = jobs.JobState.RUNNING
-    job.log(f"Fetching {period} statements for {ticker} from Financial Modeling Prep…")
+    job.log(f"Fetching {period} statements for {ticker} from {providers.describe(source)}…")
+    if source == providers.DART:
+        # Worth saying up front rather than leaving the operator to wonder why
+        # eight consolidated-analysis columns came back empty.
+        job.log(
+            "DART publishes filings only, so financial metrics are computed from the "
+            "statements and depreciation is unavailable.",
+            "info",
+        )
 
     try:
-        async with FMPClient(
-            settings.financial_modeling_prep_api_key,
-            timeout=settings.fmp_timeout_seconds,
-            concurrency=settings.fmp_concurrency,
-        ) as client:
+        async with providers.open_provider(source) as client:
             with get_engine().connect() as conn:
-                result = await ingest_ticker(conn, client, ticker, period)
+                result = await ingest_ticker(conn, client, ticker, period, data_source=source)
 
         if not result.ok:
             job.log(result.error, "error")
+            hint = providers.suggestion_for(ticker, source)
+            if hint:
+                job.log(hint, "info")
             job.finish(jobs.JobState.FAILED, result.error)
             return
 
@@ -55,6 +59,7 @@ async def _run_ingestion(job: jobs.Job, ticker: str, period: str) -> None:
         job.summary = {
             "ticker": ticker,
             "period": period,
+            "source": providers.describe(source),
             "income_statements": result.income_statements,
             "balance_sheets": result.balance_sheets,
             "cash_flow_statements": result.cash_flow_statements,
@@ -76,17 +81,29 @@ async def _run_ingestion(job: jobs.Job, ticker: str, period: str) -> None:
 
 
 @router.post("/commands", name="commands_run")
-async def commands_run(request: Request, ticker: str = Form(default=""), period: str = Form(default="annual")):
+async def commands_run(
+    request: Request,
+    ticker: str = Form(default=""),
+    period: str = Form(default="annual"),
+    source: str = Form(default=providers.FMP),
+):
     ticker = ticker.strip().upper()
     period = period if period in ("annual", "quarter") else "annual"
+
+    try:
+        source = providers.normalize_source(source)
+    except providers.UnknownDataSource as exc:
+        return templates.TemplateResponse(
+            request, "partials/job_progress.html", {"job": None, "error": str(exc)}
+        )
 
     if not ticker:
         return templates.TemplateResponse(
             request, "partials/job_progress.html", {"job": None, "error": "Enter a ticker symbol."}
         )
 
-    job = jobs.registry.create(f"Populate {ticker} ({period})", total=1)
-    jobs.run_in_background(_run_ingestion(job, ticker, period))
+    job = jobs.registry.create(f"Populate {ticker} ({period}, {source})", total=1)
+    jobs.run_in_background(_run_ingestion(job, ticker, period, source))
 
     return templates.TemplateResponse(request, "partials/job_progress.html", {"job": job})
 

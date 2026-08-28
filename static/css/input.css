@@ -4,6 +4,13 @@
    default OS-preference-only variant, so the sidebar toggle in base.html works. */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Alpine strips x-cloak once it initialises; without this rule the attribute is
+   inert and x-show elements flash visible on load. base.html has relied on it
+   for the mobile sidebar overlay since before the rule existed. */
+[x-cloak] {
+  display: none !important;
+}
+
 /* Small set of hand-written component classes for patterns Tailwind utilities
    alone get verbose for (used from templates/_macros.html). Keep this list
    short - prefer utilities in templates by default.

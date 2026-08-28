@@ -6,7 +6,7 @@
 <div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
   <h1 class="text-2xl font-semibold tracking-tight">Execute Commands</h1>
   <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
-    Fetch every statement Financial Modeling Prep has for a ticker and store the ones not already saved.
+    Fetch every statement the chosen source has for a ticker and store the ones not already saved.
   </p>
 </div>
 
@@ -28,6 +28,21 @@
           <option value="annual">Annual</option>
           <option value="quarter">Quarterly</option>
         </select>
+      </div>
+      <div x-data="{ source: 'fmp' }">
+        <label for="source" class="field-label">Data source</label>
+        <select id="source" name="source" class="field-input" x-model="source">
+          <option value="fmp">Financial Modeling Prep</option>
+          <option value="dart">DART (Korean filings)</option>
+        </select>
+        <p class="mt-1 text-xs text-slate-400" x-show="source === 'fmp'" x-cloak>
+          Default. Covers most markets, but only part of KOSDAQ.
+        </p>
+        <p class="mt-1 text-xs text-amber-600 dark:text-amber-500" x-show="source === 'dart'" x-cloak>
+          For Korean tickers FMP doesn't carry, e.g. 054950.KQ. Filings only, so
+          financial metrics are computed from the statements and depreciation is
+          unavailable.
+        </p>
       </div>
       <button type="submit" class="btn-primary w-full">
         {{ m.icon("upload", "h-4 w-4") }} Fetch statements

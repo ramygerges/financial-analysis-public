@@ -123,3 +123,46 @@ class TestDifferencingRules:
     def test_the_period_end_date_is_the_current_quarter(self):
         current, previous = payload(2, 250), payload(1, 100)
         assert _assemble_quarters({1: previous, 2: current}, CUMULATIVE)[-1]["date"] == current["date"]
+
+
+class TestKeyMetricsRespectThePeriod:
+    """
+    Regression: `get_key_metrics` ignored `period` and always built from the
+    annual filings. A quarterly ingest therefore stored eleven ANNUAL metric rows
+    stamped with Q4 dates - identical PE values to the annual table - and left
+    Q1-Q3 with no metrics at all. Because `screener.py` INNER JOINs
+    financial_metrics, that is the kind of gap that hides a company rather than
+    erroring.
+    """
+
+    async def test_metrics_are_built_from_the_requested_period(self, monkeypatch):
+        from app.services.dart_client import DARTClient
+
+        client = DARTClient("test-key")
+        asked = {}
+
+        async def fake_income(ticker, period):
+            asked["income"] = period
+            return [{"date": "2024-03-31", "revenue": 100, "weightedAverageShsOutDil": 10}]
+
+        async def fake_balance(ticker, period):
+            asked["balance"] = period
+            return []
+
+        async def fake_cash_flow(ticker, period):
+            asked["cash_flow"] = period
+            return []
+
+        async def fake_close(ticker, when):
+            return 1_000
+
+        monkeypatch.setattr(client, "get_income_statements", fake_income)
+        monkeypatch.setattr(client, "get_balance_sheets", fake_balance)
+        monkeypatch.setattr(client, "get_cash_flow_statements", fake_cash_flow)
+        monkeypatch.setattr(client._prices, "close_on_or_before", fake_close)
+
+        metrics = await client.get_key_metrics("054950.KQ", "quarter")
+
+        assert asked == {"income": "quarter", "balance": "quarter", "cash_flow": "quarter"}
+        assert [row["date"] for row in metrics] == ["2024-03-31"]
+        assert metrics[0]["marketCap"] == 10_000
