@@ -126,23 +126,32 @@ class TestExchangeFallbacks:
 
         assert available_sources(ticker) == [FMP]
 
-    def test_hong_kong_falls_back_to_yahoo_not_dart(self):
+    def test_hong_kong_offers_its_own_sources_and_never_dart(self):
         """
         The original requirement, still enforced: Lever Style must never offer
-        DART, which covers Korean filings only. It does offer Yahoo - not to fill
-        a coverage gap, since FMP covers HKEX thoroughly, but so a second path
-        exists if FMP's legacy v3 endpoints are retired.
+        DART, which covers Korean filings only. It offers two fallbacks of its
+        own - HKEXnews for the filings themselves, Yahoo as the shallower but
+        complete alternative - neither of them a coverage gap fix, since FMP
+        covers HKEX thoroughly.
         """
-        from app.services.providers import YAHOO, available_sources
+        from app.services.providers import HKEX, YAHOO, available_sources
 
-        assert available_sources("1346.HK") == [FMP, YAHOO]
+        assert available_sources("1346.HK") == [FMP, HKEX, YAHOO]
         assert DART not in available_sources("1346.HK")
+
+    def test_an_exchange_may_have_several_fallbacks(self):
+        """Ordered best first, with FMP always ahead of all of them."""
+        from app.services.providers import available_sources
+
+        sources = available_sources("1346.HK")
+        assert sources[0] == FMP
+        assert len(sources) > 2
 
     def test_dart_stays_korea_only(self):
         """Adding Yahoo must not widen what DART claims to serve."""
         from app.services.providers import FALLBACK_BY_SUFFIX, looks_korean
 
-        assert {s for s, p in FALLBACK_BY_SUFFIX.items() if p == DART} == {"KQ", "KS"}
+        assert {s for s, providers in FALLBACK_BY_SUFFIX.items() if DART in providers} == {"KQ", "KS"}
         assert not looks_korean("1346.HK")
 
     def test_fmp_is_always_first(self):
@@ -179,4 +188,4 @@ class TestExchangeFallbacks:
         """
         from app.services.providers import FALLBACK_BY_SUFFIX, KOREAN_SUFFIXES
 
-        assert set(KOREAN_SUFFIXES) == {f".{s}" for s, p in FALLBACK_BY_SUFFIX.items() if p == DART}
+        assert set(KOREAN_SUFFIXES) == {f".{s}" for s, providers in FALLBACK_BY_SUFFIX.items() if DART in providers}

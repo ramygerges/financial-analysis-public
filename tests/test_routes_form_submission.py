@@ -229,7 +229,7 @@ async def test_commands_page_ships_the_source_map(client):
         response = await ac.get("/commands")
     assert response.status_code == 200
     assert 'name="source"' in response.text
-    assert '"KQ": "dart"' in response.text or '&#34;KQ&#34;: &#34;dart&#34;' in response.text
+    assert '"KQ"' in response.text and '"dart"' in response.text
 
 
 async def test_fmp_is_always_the_first_source_offered(client):

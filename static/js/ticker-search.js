@@ -37,11 +37,12 @@ function tickerSearch(endpoint, sources) {
       return value.includes('.') ? value.split('.').pop() : '';
     },
 
-    /* FMP always, plus the exchange's one fallback where it has one. */
+    /* FMP always, plus whatever fallbacks the exchange has, best first. An
+       exchange may name several - Hong Kong has two with different trade-offs. */
     availableSources() {
       if (!sources) return [];
-      const fallback = sources.fallbacks[this.suffix()];
-      return fallback ? ['fmp', fallback] : ['fmp'];
+      const fallbacks = sources.fallbacks[this.suffix()] || [];
+      return ['fmp', ...fallbacks];
     },
 
     sourceLabel(name) {

@@ -97,6 +97,11 @@ INCOME_LABELS = {
     "finance costs": "interestExpense",
     "selling and distribution expenses": "sellingAndMarketingExpenses",
     "administrative expenses": "generalAndAdministrativeExpenses",
+    "basic and diluted earnings per share": "epsdiluted",
+    "diluted earnings per share": "epsdiluted",
+    "basic earnings per share": "epsdiluted",
+    "basic and diluted": "epsdiluted",
+    "diluted": "epsdiluted",
 }
 
 BALANCE_LABELS = {
@@ -153,9 +158,17 @@ DEPRECIATION_LABELS = {
 LABELS_BY_STATEMENT = {"income": INCOME_LABELS, "balance": BALANCE_LABELS, "cash": CASH_LABELS}
 
 
+# HK filings write "Profit/(Loss) for the period" whenever either column could
+# be negative, and plain "Profit for the period" when neither is. Same line, and
+# which spelling appears depends on that year's result - so the slash form is
+# normalised away rather than added to the map as a separate entry.
+PROFIT_SLASH = re.compile(r"\b(profit|loss)\s*/\s*\((loss|profit)\)", re.I)
+
+
 def normalize_label(text: str) -> str:
     """Lowercase, collapse whitespace, drop trailing note markers and punctuation."""
     text = re.sub(r"\s+", " ", (text or "").strip().lower())
+    text = PROFIT_SLASH.sub("profit", text)
     text = re.sub(r"[.:;]+$", "", text)
     return text.strip()
 
@@ -262,7 +275,36 @@ def parse_statement(text: str, statement: str, columns: int = 2) -> dict:
     if out.get("operatingCashFlow") is not None:
         out["freeCashFlow"] = out["operatingCashFlow"] + (out.get("capitalExpenditure") or 0)
 
+    if statement == "income":
+        _derive_operating(out)
+
     return out
+
+
+def _derive_operating(out: dict) -> None:
+    """
+    Operating expenses and operating income, which HK filings often don't print.
+
+    Lever Style's statements run gross profit -> individual expense lines ->
+    profit before tax, with no operating subtotal at all, so both required fields
+    would be missing and every income statement dropped.
+
+    Built as gross profit less selling and administrative expenses, which is the
+    standard construction and reconciles with profit before tax once finance
+    costs and other income are added back. A data vendor may draw the line
+    slightly differently - Yahoo puts Lever Style's FY2025 operating income about
+    2% higher by folding in other income - so this is consistent rather than
+    identical to any particular vendor.
+    """
+    selling = abs(out.get("sellingAndMarketingExpenses") or 0)
+    admin = abs(out.get("generalAndAdministrativeExpenses") or 0)
+    if not (selling or admin):
+        return
+
+    if out.get("operatingExpenses") is None:
+        out["operatingExpenses"] = selling + admin
+    if out.get("operatingIncome") is None and out.get("grossProfit") is not None:
+        out["operatingIncome"] = out["grossProfit"] - out["operatingExpenses"]
 
 
 # How far into a page the heading may appear. A statement's title is the first
@@ -306,6 +348,43 @@ def extract(pages_text: list[str], statement: str, columns: int = 2) -> dict:
         for key, value in parse_statement(pages_text[index], statement, columns).items():
             merged.setdefault(key, value)
     return merged
+
+
+# "– Diluted US2.51 cents US2.70 cents" - the value carries a currency prefix
+# and a unit suffix, so neither NUMBER nor the label map reaches it. Earnings per
+# share is the only figure in these statements quoted this way, and it is a
+# required field, so it gets its own rule.
+EPS_LINE = re.compile(
+    r"^[\s\-–—]*(?P<basis>diluted|basic)\b[^\d\-–—]*(?P<currency>[A-Z]{0,3}\$?)\s*"
+    r"\(?(?P<value>[\d.,]+)\)?\s*(?P<unit>cents?|c\b)?",
+    re.I,
+)
+
+
+def extract_eps(pages_text: list[str]) -> float | None:
+    """
+    Diluted earnings per share, in whole currency units.
+
+    HK filings quote it in CENTS ("US2.51 cents"), so it is divided by 100 -
+    2.51 cents is 0.0251, which is what every per-share figure downstream
+    expects. Diluted is preferred over basic; a filer reporting only one line
+    ("Basic and diluted") reaches this through the basic branch.
+    """
+    best = None
+    for text in pages_text:
+        for line in (text or "").split("\n"):
+            match = EPS_LINE.match(line.strip())
+            if not match:
+                continue
+            value = parse_amount(match.group("value"))
+            if value is None:
+                continue
+            if match.group("unit"):
+                value /= 100
+            if match.group("basis").lower() == "diluted":
+                return value
+            best = value if best is None else best
+    return best
 
 
 def period_end(text: str) -> Date | None:

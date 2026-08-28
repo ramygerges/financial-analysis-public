@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     dart_corp_code_timeout_seconds: float = 300.0
     krx_timeout_seconds: float = 15.0
     yahoo_timeout_seconds: float = 20.0
+    # HKEX filings are multi-megabyte PDFs, so this is far longer than the rest.
+    hkex_timeout_seconds: float = 90.0
 
     secret_key: str = "dev-secret-key-change-in-production"
     app_port: int = 8000

@@ -23,7 +23,8 @@ logger = logging.getLogger(__name__)
 FMP = "fmp"
 DART = "dart"
 YAHOO = "yahoo"
-DATA_SOURCES = (FMP, DART, YAHOO)
+HKEX = "hkex"
+DATA_SOURCES = (FMP, DART, YAHOO, HKEX)
 
 # FMP is the primary source for every ticker. Each exchange suffix may name ONE
 # fallback for the cases FMP doesn't carry - DART covers the Korean exchanges,
@@ -32,19 +33,19 @@ DATA_SOURCES = (FMP, DART, YAHOO)
 #
 # Keyed on the suffix rather than the country because that is what the user
 # types, and it matches how FMP and Yahoo both name Korean listings.
+# An exchange may name MORE THAN ONE fallback, ordered best first. Hong Kong has
+# two with genuinely different trade-offs: HKEXnews is the filings themselves and
+# reads back further, Yahoo is shallower but complete and needs no PDF parsing.
 FALLBACK_BY_SUFFIX = {
-    "KQ": DART,   # KOSDAQ - FMP carries 448 of ~1,700 listings
-    "KS": DART,   # KOSPI
-    # Not a coverage gap: FMP covers HKEX thoroughly. Yahoo is here because
-    # FMP's v3 endpoints are legacy, and a second path that already works is
-    # worth more the day they are retired than a plan to build one.
-    "HK": YAHOO,  # Hong Kong
+    "KQ": (DART,),           # KOSDAQ - FMP carries 448 of ~1,700 listings
+    "KS": (DART,),           # KOSPI
+    "HK": (HKEX, YAHOO),     # Hong Kong
 }
 
 # Retained for `suggestion_for`, and derived from the map above so the two can't
 # drift apart. Filtered to the suffixes DART serves specifically - deriving from
 # every entry made `looks_korean` true for Hong Kong the moment Yahoo was added.
-KOREAN_SUFFIXES = tuple(f".{suffix}" for suffix, provider in FALLBACK_BY_SUFFIX.items() if provider == DART)
+KOREAN_SUFFIXES = tuple(f".{suffix}" for suffix, providers in FALLBACK_BY_SUFFIX.items() if DART in providers)
 
 
 class UnknownDataSource(ProviderError):
@@ -70,9 +71,15 @@ def exchange_suffix(ticker: str) -> str:
     return ticker.rsplit(".", 1)[1] if "." in ticker else ""
 
 
+def fallbacks_for(ticker: str) -> tuple[str, ...]:
+    """Alternative sources for this ticker's exchange, best first."""
+    return FALLBACK_BY_SUFFIX.get(exchange_suffix(ticker), ())
+
+
 def fallback_for(ticker: str) -> str | None:
-    """The one alternative source for this ticker's exchange, if it has one."""
-    return FALLBACK_BY_SUFFIX.get(exchange_suffix(ticker))
+    """The preferred alternative source, if the exchange has one."""
+    found = fallbacks_for(ticker)
+    return found[0] if found else None
 
 
 def available_sources(ticker: str) -> list[str]:
@@ -83,8 +90,7 @@ def available_sources(ticker: str) -> list[str]:
     including part of every exchange that has a fallback. The fallback is added
     only where the exchange has one, so a Hong Kong ticker gets FMP alone.
     """
-    fallback = fallback_for(ticker)
-    return [FMP] if fallback is None else [FMP, fallback]
+    return [FMP, *fallbacks_for(ticker)]
 
 
 def is_source_available(ticker: str, source: str) -> bool:
@@ -117,6 +123,13 @@ async def open_provider(source: str = FMP):
     """Yield a configured `StatementProvider` for `source`, closing it on exit."""
     source = normalize_source(source)
     settings = get_settings()
+
+    if source == HKEX:
+        from app.services.hkex_client import HKEXClient
+
+        async with HKEXClient(timeout=settings.hkex_timeout_seconds) as client:
+            yield client
+        return
 
     if source == YAHOO:
         from app.services.yahoo_client import YahooClient
@@ -158,11 +171,13 @@ def describe(source: str) -> str:
         FMP: "Financial Modeling Prep",
         DART: "DART (금융감독원 전자공시시스템)",
         YAHOO: "Yahoo Finance",
+        HKEX: "HKEXnews filings",
     }.get(source, source)
 
 
 __all__ = [
     "DART",
+    "HKEX",
     "YAHOO",
     "DATA_SOURCES",
     "FMP",
