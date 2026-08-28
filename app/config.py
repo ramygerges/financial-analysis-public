@@ -23,6 +23,16 @@ class Settings(BaseSettings):
 
     financial_modeling_prep_api_key: str
 
+    # OpenDART (opendart.fss.or.kr) supplies statements for Korean listings FMP
+    # doesn't carry - its KOSDAQ coverage is 448 of roughly 1,700. Optional:
+    # leave it unset and FMP-only ingestion works exactly as before.
+    dart_api_key: str | None = None
+    dart_timeout_seconds: float = 30.0
+    # The corp-code archive is ~3.6MB and needs far longer than a statement call;
+    # a 15s budget truncates it mid-download into an unopenable zip.
+    dart_corp_code_timeout_seconds: float = 300.0
+    krx_timeout_seconds: float = 15.0
+
     secret_key: str = "dev-secret-key-change-in-production"
     app_port: int = 8000
 

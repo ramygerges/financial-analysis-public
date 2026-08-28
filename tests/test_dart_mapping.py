@@ -1,0 +1,202 @@
+"""
+DART -> FMP-shaped mapping, against real 054950.KQ (JVM) filings.
+
+The fixture is three actual annual reports rather than a synthetic payload,
+chosen to span the variation that broke earlier drafts of this mapping:
+
+- 2024 tags accounts `ifrs-full_*`; 2016 tags the same accounts `ifrs_*`. Before
+  `canonical_account` collapsed the two, 2016 matched 1 of 13 key account ids.
+- Roughly half of all rows carry the literal id `-표준계정코드 미사용-`, and WHICH half
+  changes by year: 2016 tags 자본금 non-standard where 2020 gives it a real id.
+- Labels carry an optional "(손실)" suffix - the cash flow's net income is
+  당기순이익 in 2024 and 당기순이익(손실) in 2016, the same line either way.
+
+The assertion that matters most is the last one in each group: that the output
+survives `fmp_parsing`, because a dict that fails the required-field gate is
+silently dropped by ingestion rather than raising.
+"""
+
+import json
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from app.services.dart_mapping import (
+    canonical_account,
+    normalize_label,
+    to_balance_sheet,
+    to_cash_flow_statement,
+    to_income_statement,
+)
+from app.services.fmp_parsing import parse_balance_sheet, parse_cash_flow_statement, parse_income_statement
+
+FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "dart_jvm_054950.json").read_text())
+YEARS = sorted(int(year) for year in FIXTURE["years"])
+SHARES = 11_517_968
+
+
+def rows_for(year: int) -> list[dict]:
+    return FIXTURE["years"][str(year)]
+
+
+def fiscal(year: int) -> date:
+    return date(year, 12, 31)
+
+
+class TestCanonicalAccount:
+    @pytest.mark.parametrize(
+        "account_id,expected",
+        [
+            ("ifrs-full_Revenue", "Revenue"),
+            ("ifrs_Revenue", "Revenue"),
+            ("dart_OperatingIncomeLoss", "dart_OperatingIncomeLoss"),
+            ("-표준계정코드 미사용-", "-표준계정코드 미사용-"),
+            (None, ""),
+        ],
+    )
+    def test_collapses_taxonomy_vintages(self, account_id, expected):
+        assert canonical_account(account_id) == expected
+
+    def test_both_vintages_of_the_same_account_agree(self):
+        """The specific failure this exists to prevent: 2016 matching almost nothing."""
+        assert canonical_account("ifrs_Assets") == canonical_account("ifrs-full_Assets")
+
+
+class TestNormalizeLabel:
+    @pytest.mark.parametrize(
+        "label,expected",
+        [
+            ("당기순이익", "당기순이익"),
+            ("당기순이익(손실)", "당기순이익"),
+            ("영업이익(손실)", "영업이익"),
+            ("지배기업의 소유주에게 귀속되는 당기순이익(손실)", "지배기업의소유주에게귀속되는당기순이익"),
+            (None, ""),
+        ],
+    )
+    def test_strips_the_optional_loss_suffix(self, label, expected):
+        assert normalize_label(label) == expected
+
+
+@pytest.mark.parametrize("year", YEARS)
+class TestIncomeStatement:
+    def test_maps_the_headline_figures(self, year):
+        result = to_income_statement(rows_for(year), fiscal(year), SHARES)
+        for field in ("revenue", "costOfRevenue", "grossProfit", "operatingIncome", "netIncome"):
+            assert result.get(field) is not None, f"{field} missing for {year}"
+
+    def test_derives_operating_expenses(self, year):
+        """Never reported directly; gross profit less operating income is exact."""
+        result = to_income_statement(rows_for(year), fiscal(year), SHARES)
+        assert result["operatingExpenses"] == result["grossProfit"] - result["operatingIncome"]
+
+    def test_supplies_the_share_count_the_statement_lacks(self, year):
+        """
+        DART's income statement carries no share count at all. It comes from
+        stockTotqySttus, and without it every statement fails the required-field
+        gate on `weightedAverageShsOutDil` and is skipped.
+        """
+        assert to_income_statement(rows_for(year), fiscal(year), SHARES)["weightedAverageShsOutDil"] == SHARES
+
+    def test_falls_back_to_basic_eps(self, year):
+        """Korean filers usually report one combined 'basic and diluted' line."""
+        assert to_income_statement(rows_for(year), fiscal(year), SHARES).get("epsdiluted") is not None
+
+    def test_survives_the_real_parser(self, year):
+        parsed = parse_income_statement(to_income_statement(rows_for(year), fiscal(year), SHARES), 1, "annual")
+        assert parsed is not None, f"income statement for {year} would be silently dropped"
+        assert parsed.currency == "KRW"
+
+
+@pytest.mark.parametrize("year", YEARS)
+class TestBalanceSheet:
+    def test_maps_every_required_field(self, year):
+        result = to_balance_sheet(rows_for(year), fiscal(year))
+        for field in (
+            "totalAssets",
+            "totalCurrentAssets",
+            "totalNonCurrentAssets",
+            "propertyPlantEquipmentNet",
+            "totalLiabilities",
+            "totalCurrentLiabilities",
+            "commonStock",
+            "totalStockholdersEquity",
+        ):
+            assert result.get(field) is not None, f"{field} missing for {year}"
+
+    def test_balance_sheet_balances(self, year):
+        """Cheap integrity check that the mapping picked the right lines."""
+        result = to_balance_sheet(rows_for(year), fiscal(year))
+        assert result["totalAssets"] == pytest.approx(
+            result["totalLiabilities"] + result["totalEquity"], rel=0.001
+        )
+
+    def test_current_and_non_current_assets_sum_to_total(self, year):
+        result = to_balance_sheet(rows_for(year), fiscal(year))
+        assert result["totalCurrentAssets"] + result["totalNonCurrentAssets"] == pytest.approx(
+            result["totalAssets"], rel=0.001
+        )
+
+    def test_total_debt_is_populated_in_every_vintage(self, year):
+        """
+        Short-term borrowings carry three different account ids across these
+        three filings. A NULL here silently blanks Enterprise Value and DE Ratio
+        rather than failing, which is exactly the kind of gap worth pinning.
+        """
+        assert to_balance_sheet(rows_for(year), fiscal(year)).get("totalDebt") is not None
+
+    def test_survives_the_real_parser(self, year):
+        parsed = parse_balance_sheet(to_balance_sheet(rows_for(year), fiscal(year)), 1, "annual", None)
+        assert parsed is not None, f"balance sheet for {year} would be silently dropped"
+
+
+@pytest.mark.parametrize("year", YEARS)
+class TestCashFlowStatement:
+    def test_finds_net_income_despite_the_non_standard_code(self, year):
+        """
+        Net income on the cash flow statement is tagged `-표준계정코드 미사용-` in every
+        year, so it can only be matched on its Korean label - and that label
+        gains a "(손실)" suffix in older filings.
+        """
+        assert to_cash_flow_statement(rows_for(year), fiscal(year)).get("netIncome") is not None
+
+    def test_assembles_capex_as_a_negative_figure(self, year):
+        """DART reports positive outflows across two lines; FMP's convention is one negative."""
+        assert to_cash_flow_statement(rows_for(year), fiscal(year))["capitalExpenditure"] < 0
+
+    def test_free_cash_flow_is_operating_cash_flow_less_capex(self, year):
+        """This is what keeps the DCF working without depreciation."""
+        result = to_cash_flow_statement(rows_for(year), fiscal(year))
+        assert result["freeCashFlow"] == result["operatingCashFlow"] + result["capitalExpenditure"]
+        assert result["freeCashFlow"] < result["operatingCashFlow"]
+
+    def test_depreciation_is_deliberately_absent(self, year):
+        """
+        Korean filers roll it into a single 조정 ("adjustments") line, so there is
+        genuinely nothing to map. The column is nullable for this reason and the
+        seven columns that need it report N/A rather than treating it as zero.
+        """
+        assert to_cash_flow_statement(rows_for(year), fiscal(year)).get("depreciationAndAmortization") is None
+
+    def test_dividends_are_negative(self, year):
+        result = to_cash_flow_statement(rows_for(year), fiscal(year))
+        if result.get("dividendsPaid") is not None:
+            assert result["dividendsPaid"] <= 0
+
+    def test_survives_the_real_parser(self, year):
+        parsed = parse_cash_flow_statement(to_cash_flow_statement(rows_for(year), fiscal(year)), 1, "annual")
+        assert parsed is not None, f"cash flow statement for {year} would be silently dropped"
+        assert parsed.depreciation_and_amortization is None
+
+
+def test_amounts_parse_across_formatting_variants():
+    """DART sends strings: thousands separators, '-' for nil, parentheses for negatives."""
+    rows = [
+        {"sj_div": "BS", "account_id": "ifrs-full_Assets", "account_nm": "자산총계", "thstrm_amount": "1,234,567"},
+        {"sj_div": "BS", "account_id": "ifrs-full_Liabilities", "account_nm": "부채총계", "thstrm_amount": "(500)"},
+        {"sj_div": "BS", "account_id": "ifrs-full_Goodwill", "account_nm": "영업권", "thstrm_amount": "-"},
+    ]
+    result = to_balance_sheet(rows, date(2024, 12, 31))
+    assert result["totalAssets"] == 1_234_567
+    assert result["totalLiabilities"] == -500
+    assert result.get("goodwill") is None
