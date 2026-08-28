@@ -20,6 +20,48 @@ def fetch_all_tickers(conn: Connection) -> set[str]:
     return {ticker for (ticker,) in conn.execute(sa.select(table.c.ticker))}
 
 
+def search(conn: Connection, query: str, limit: int = 10) -> list[Company]:
+    """
+    Companies whose ticker or name contains `query`, best match first.
+
+    Ordered so the most useful suggestion is top: a ticker that STARTS with what
+    was typed, then a name that starts with it, then anything containing it.
+    Typing "05495" should offer 054950.KQ before a company that merely has those
+    digits somewhere in the middle.
+
+    LIKE with an escaped, parameterised pattern - the wildcards are ours, the
+    user's %/_ are literal.
+    """
+    query = (query or "").strip()
+    if not query:
+        return []
+
+    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    starts, contains = f"{escaped}%", f"%{escaped}%"
+
+    ranking = sa.case(
+        (table.c.ticker.ilike(starts, escape="\\"), 0),
+        (table.c.name.ilike(starts, escape="\\"), 1),
+        else_=2,
+    )
+    rows = (
+        conn.execute(
+            sa.select(table)
+            .where(
+                sa.or_(
+                    table.c.ticker.ilike(contains, escape="\\"),
+                    table.c.name.ilike(contains, escape="\\"),
+                )
+            )
+            .order_by(ranking, sa.func.length(table.c.ticker), table.c.ticker.asc())
+            .limit(limit)
+        )
+        .mappings()
+        .all()
+    )
+    return [row_to_model(row, Company) for row in rows]
+
+
 def fetch_all(conn: Connection) -> list[Company]:
     rows = conn.execute(sa.select(table).order_by(table.c.ticker.asc())).mappings()
     return [row_to_model(row, Company) for row in rows]

@@ -12,14 +12,48 @@
 
 <form method="get" action="{{ url_for('consolidated_analysis_page') }}" class="card mb-6 p-4">
   <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-    <div>
+    {#
+      Ticker autocomplete. Alpine owns the dropdown rather than htmx because the
+      highlighted row is client state - moving it with the arrow keys would
+      otherwise mean a round trip per keystroke.
+
+      The fiscal-date refresh stays on htmx and now fires on `change` only.
+      Picking a suggestion dispatches that event, and so does typing a ticker by
+      hand and leaving the field, so both paths still reload the date range -
+      without the old per-keystroke request.
+    #}
+    <div class="relative" x-data="tickerSearch()" @click.outside="close()" @keydown.escape="close()">
       <label for="ticker" class="field-label">Ticker</label>
-      <input id="ticker" name="ticker" value="{{ ticker }}" required placeholder="e.g. AAPL"
+      <input id="ticker" name="ticker" value="{{ ticker }}" required placeholder="e.g. AAPL or JVM"
              class="field-input uppercase" autocomplete="off"
+             x-ref="input"
+             @input.debounce.200ms="search($event.target.value)"
+             @focus="search($event.target.value)"
+             @keydown.arrow-down.prevent="move(1)"
+             @keydown.arrow-up.prevent="move(-1)"
+             @keydown.enter="choose($event)"
              hx-get="{{ url_for('fiscal_dates_fragment') }}"
-             hx-trigger="change, keyup changed delay:400ms"
+             hx-trigger="change"
              hx-include="[name='period']"
              hx-target="#date-range-fields" hx-swap="innerHTML">
+
+      <ul x-show="open && results.length" x-cloak
+          {# Sizes to its content rather than the input: the input is one of five
+             columns in a grid, and at that width every company name truncates. #}
+          class="absolute z-30 mt-1 max-h-72 w-96 min-w-full overflow-y-auto rounded-lg
+                 border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-600 dark:bg-slate-800">
+        <template x-for="(result, index) in results" :key="result.ticker">
+          <li>
+            <button type="button" @click="pick(result)" @mouseenter="highlighted = index"
+                    :class="index === highlighted ? 'bg-brand-50 dark:bg-slate-700' : ''"
+                    class="flex w-full items-baseline gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm">
+              <span class="shrink-0 font-mono font-medium" x-text="result.ticker"></span>
+              <span class="shrink-0 text-slate-400">-</span>
+              <span class="truncate text-slate-600 dark:text-slate-300" x-text="result.name"></span>
+            </button>
+          </li>
+        </template>
+      </ul>
     </div>
     <div>
       <label for="period" class="field-label">Period</label>
@@ -115,4 +149,74 @@
   <span>Enter a ticker above to see its full computed metric history.</span>
 </div>
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Ticker/name autocomplete for the form above.
+  //
+  // `pick` writes the ticker into the input and dispatches a `change` event,
+  // which is what the input's htmx binding listens for - so choosing a
+  // suggestion reloads the fiscal-date range exactly as typing one by hand and
+  // tabbing out does. Setting `.value` alone would not fire that.
+  function tickerSearch() {
+    return {
+      open: false,
+      results: [],
+      highlighted: -1,
+      controller: null,
+
+      close() {
+        this.open = false;
+        this.highlighted = -1;
+      },
+
+      async search(term) {
+        const query = (term || '').trim();
+        if (query.length < 2) {
+          this.results = [];
+          this.close();
+          return;
+        }
+        // Drop the previous request: keystrokes outrun the network, and a slow
+        // early response would otherwise overwrite a newer one.
+        if (this.controller) this.controller.abort();
+        this.controller = new AbortController();
+        try {
+          const response = await fetch(
+            '{{ url_for("company_search_fragment") }}?q=' + encodeURIComponent(query),
+            { signal: this.controller.signal }
+          );
+          if (!response.ok) return;
+          this.results = (await response.json()).results || [];
+          this.highlighted = -1;
+          this.open = this.results.length > 0;
+        } catch (error) {
+          if (error.name !== 'AbortError') this.results = [];
+        }
+      },
+
+      move(delta) {
+        if (!this.results.length) return;
+        this.open = true;
+        const count = this.results.length;
+        this.highlighted = (this.highlighted + delta + count) % count;
+      },
+
+      choose(event) {
+        // Enter with a row highlighted picks it; Enter with none submits the
+        // form as usual, so typing a known ticker and hitting return still works.
+        if (this.highlighted < 0 || !this.results.length) return;
+        event.preventDefault();
+        this.pick(this.results[this.highlighted]);
+      },
+
+      pick(result) {
+        this.$refs.input.value = result.ticker;
+        this.close();
+        this.$refs.input.dispatchEvent(new Event('change', { bubbles: true }));
+      },
+    };
+  }
+</script>
 {% endblock %}

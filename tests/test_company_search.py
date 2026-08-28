@@ -1,0 +1,120 @@
+"""
+Ticker/name autocomplete behind the consolidated-analysis form.
+
+The ordering is the part worth pinning. Typing "05495" has to offer 054950.KQ
+first, not a company that merely contains those digits somewhere - and with
+~14,000 companies stored, a search that ranks badly is as unusable as one that
+returns nothing.
+"""
+
+import httpx
+import pytest
+
+import app.db.engine as engine_module
+from app.db.repositories import companies
+from app.main import app as fastapi_app
+from tests.fixtures.sample_data import make_company
+
+
+@pytest.fixture
+def client(conn):
+    fastapi_app.dependency_overrides[engine_module.get_connection] = lambda: conn
+    yield httpx.AsyncClient(transport=httpx.ASGITransport(app=fastapi_app), base_url="http://test")
+    fastapi_app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def seeded(conn):
+    for ticker, name in [
+        ("054950.KQ", "JVMCO.,LTD"),
+        ("120240.KQ", "Daejung Chemicals & Metals Co., Ltd"),
+        ("0549.HK", "Some Other Holdings"),
+        ("AAPL", "Apple Inc."),
+        ("EMN", "Eastman Chemical Company"),
+    ]:
+        companies.insert(conn, make_company(ticker=ticker, name=name, stock_exchange_short_name=ticker.split(".")[-1]))
+    return conn
+
+
+class TestSearchRepository:
+    def test_matches_a_ticker_prefix(self, seeded):
+        assert [c.ticker for c in companies.search(seeded, "05495")] == ["054950.KQ"]
+
+    def test_matches_a_company_name(self, seeded):
+        assert "054950.KQ" in [c.ticker for c in companies.search(seeded, "JVM")]
+
+    def test_matches_a_name_in_the_middle(self, seeded):
+        found = [c.ticker for c in companies.search(seeded, "Chemical")]
+        assert "120240.KQ" in found and "EMN" in found
+
+    def test_is_case_insensitive(self, seeded):
+        assert companies.search(seeded, "apple") == companies.search(seeded, "APPLE")
+
+    def test_ticker_prefix_outranks_a_mid_string_match(self, seeded):
+        """Typing digits should surface the ticker that starts with them."""
+        results = [c.ticker for c in companies.search(seeded, "0549")]
+        assert results[0] == "0549.HK"
+        assert "054950.KQ" in results
+
+    def test_an_empty_query_returns_nothing(self, seeded):
+        assert companies.search(seeded, "") == []
+        assert companies.search(seeded, "   ") == []
+
+    def test_respects_the_limit(self, seeded):
+        assert len(companies.search(seeded, "0", limit=2)) <= 2
+
+    def test_wildcards_in_the_query_are_literal(self, seeded):
+        """A user typing % must not match everything."""
+        assert companies.search(seeded, "%") == []
+        assert companies.search(seeded, "_") == []
+
+
+class TestSearchEndpoint:
+    async def test_returns_ticker_name_and_exchange(self, client, seeded):
+        async with client as ac:
+            response = await ac.get("/fragments/company-search", params={"q": "05495"})
+        assert response.status_code == 200
+        results = response.json()["results"]
+        assert results[0]["ticker"] == "054950.KQ"
+        assert results[0]["name"] == "JVMCO.,LTD"
+        assert "exchange" in results[0]
+
+    async def test_an_empty_query_returns_an_empty_list(self, client, seeded):
+        async with client as ac:
+            response = await ac.get("/fragments/company-search", params={"q": ""})
+        assert response.status_code == 200
+        assert response.json()["results"] == []
+
+    async def test_no_match_is_an_empty_list_not_an_error(self, client, seeded):
+        async with client as ac:
+            response = await ac.get("/fragments/company-search", params={"q": "zzzzzz"})
+        assert response.status_code == 200
+        assert response.json()["results"] == []
+
+    @pytest.mark.parametrize("limit", [0, 26, -1])
+    def test_the_limit_is_bounded(self, limit):
+        """Guards against a query asking for the whole table."""
+        from fastapi.testclient import TestClient
+
+        with TestClient(fastapi_app) as sync_client:
+            assert sync_client.get("/fragments/company-search", params={"q": "a", "limit": limit}).status_code == 422
+
+
+class TestFormWiring:
+    async def test_the_page_renders_the_autocomplete(self, client, seeded):
+        async with client as ac:
+            response = await ac.get("/consolidated-analysis")
+        body = response.text
+        assert "tickerSearch()" in body
+        assert 'name="ticker"' in body
+
+    async def test_the_ticker_input_still_drives_the_fiscal_date_fields(self, client, seeded):
+        """
+        Selecting a suggestion dispatches `change`, which is what this htmx
+        binding listens for - if the trigger were dropped, picking a company
+        would silently stop reloading its date range.
+        """
+        async with client as ac:
+            response = await ac.get("/consolidated-analysis")
+        assert 'hx-trigger="change"' in response.text
+        assert "fiscal-dates" in response.text

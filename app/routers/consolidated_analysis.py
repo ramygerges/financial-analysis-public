@@ -108,6 +108,28 @@ def consolidated_analysis_csv(
     )
 
 
+@router.get("/fragments/company-search", name="company_search_fragment")
+def company_search_fragment(
+    q: str = Query(default=""),
+    limit: int = Query(default=8, ge=1, le=25),
+    conn=Depends(get_connection),
+):
+    """
+    Ticker/name suggestions for the analysis form's autocomplete.
+
+    JSON rather than an HTML fragment because the dropdown needs keyboard
+    navigation over the results, which is state the client owns - htmx would
+    have to re-fetch to move a highlight.
+    """
+    matches = companies.search(conn, q, limit)
+    return {
+        "results": [
+            {"ticker": company.ticker, "name": company.name, "exchange": company.stock_exchange_short_name}
+            for company in matches
+        ]
+    }
+
+
 @router.get("/fragments/fiscal-dates", name="fiscal_dates_fragment")
 def fiscal_dates_fragment(
     request: Request,
