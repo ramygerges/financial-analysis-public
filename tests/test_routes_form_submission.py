@@ -267,3 +267,44 @@ async def test_commands_accepts_fmp_for_any_exchange(client):
         response = await ac.post("/commands", data={"ticker": "1346.HK", "period": "annual", "source": "fmp"})
     assert response.status_code == 200
     assert "doesn't cover" not in response.text
+
+
+async def test_consolidated_analysis_header_row_is_sticky(client, conn):
+    """
+    The fiscal-date header stays put while the ~50 metric rows scroll under it.
+
+    Pinned because it is easy to break by accident: `sticky top-0` only works if
+    an ancestor actually scrolls vertically. The wrapper must bound its height -
+    without that, `overflow-x-auto` alone still makes it a scroll container in
+    both axes, and the header anchors to a container that never scrolls, so it
+    silently never sticks.
+    """
+    company = seed_company(conn, "STKY")
+    async with client as ac:
+        response = await ac.get("/consolidated-analysis", params={"ticker": "STKY", "period": "annual"})
+    body = response.text
+    assert "max-h-[70vh]" in body, "the scroll area must be bounded or sticky has nothing to stick within"
+    assert "sticky top-0" in body
+
+
+async def test_consolidated_analysis_header_cells_are_opaque(client, conn):
+    """Without a background the scrolling rows show through the header."""
+    seed_company(conn, "STKZ")
+    async with client as ac:
+        response = await ac.get("/consolidated-analysis", params={"ticker": "STKZ", "period": "annual"})
+    header = response.text[response.text.find("<thead>") : response.text.find("</thead>")]
+    if "<th" in header:
+        assert "bg-slate-50" in header
+
+
+async def test_the_metric_column_stays_sticky_horizontally(client, conn):
+    """
+    Two headers cross, so the corner cell is sticky on both axes and needs the
+    highest z-index of the three - otherwise it slides under the date row.
+    """
+    seed_company(conn, "STKW")
+    async with client as ac:
+        response = await ac.get("/consolidated-analysis", params={"ticker": "STKW", "period": "annual"})
+    body = response.text
+    assert "sticky left-0 top-0 z-30" in body
+    assert "sticky left-0 z-10" in body

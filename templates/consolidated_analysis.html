@@ -113,14 +113,28 @@
   No statements stored for {{ company.ticker }} in this period/date range.
 </div>
 {% else %}
+{#
+  The fiscal-date header stays put while the ~50 metric rows scroll under it.
+
+  That needs the scroll to happen INSIDE this wrapper rather than on the page:
+  `overflow-x-auto` alone already makes the element a scroll container in both
+  axes (a visible overflow-y computes to auto beside an auto overflow-x), which
+  would anchor `sticky top-0` to a container that never scrolls vertically - so
+  the header would simply never stick. Bounding the height gives it something to
+  stick within, and keeps the metric column's existing horizontal stickiness.
+
+  Three z-layers, because two headers cross: the corner cell is sticky on both
+  axes and must sit above the date row, which must sit above the metric column.
+#}
 <div class="card overflow-hidden">
-  <div class="overflow-x-auto">
+  <div class="max-h-[70vh] overflow-auto">
     <table class="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-700">
       <thead>
         <tr>
-          <th scope="col" class="sticky left-0 z-10 bg-slate-50 px-4 py-2.5 text-left font-medium text-slate-500 dark:bg-slate-800/95 dark:text-slate-400">Metric</th>
+          <th scope="col" class="sticky left-0 top-0 z-30 bg-slate-50 px-4 py-2.5 text-left font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">Metric</th>
           {% for row in rows | reverse %}
-          <th scope="col" class="whitespace-nowrap px-4 py-2.5 text-right font-medium text-slate-500 dark:text-slate-400">{{ row["Fiscal Date"] }}</th>
+          {# An opaque background is required: without it the scrolling rows show through. #}
+          <th scope="col" class="sticky top-0 z-20 whitespace-nowrap bg-slate-50 px-4 py-2.5 text-right font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">{{ row["Fiscal Date"] }}</th>
           {% endfor %}
         </tr>
       </thead>
