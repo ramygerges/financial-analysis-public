@@ -398,7 +398,15 @@ class HKEXClient:
 
     # Fields computed rather than read off a line, so they are not in the label
     # maps and would otherwise be filtered out of the statement they belong to.
-    DERIVED_INCOME = {"operatingExpenses", "operatingIncome", "weightedAverageShsOutDil", "epsdiluted"}
+    DERIVED_INCOME = {
+        "operatingExpenses",
+        "operatingIncome",
+        "weightedAverageShsOutDil",
+        "epsdiluted",
+        # `gross_profit_ratio` is NOT NULL in the schema, so omitting these
+        # fails the INSERT rather than storing an incomplete row.
+        *(name for name, _ in pdf_statements.INCOME_RATIOS),
+    }
     DERIVED_BALANCE = {"totalAssets", "totalLiabilities", "totalStockholdersEquity", "minorityInterest"}
 
     async def get_income_statements(self, ticker: str, period: str) -> list[dict]:

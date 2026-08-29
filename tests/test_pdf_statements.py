@@ -129,8 +129,48 @@ class TestParseStatement:
         """The comparative belongs to the previous filing, which already has it."""
         assert parse_statement(INCOME_PAGE, "income")["revenue"] != 222_929_009
 
-    def test_costs_stay_negative(self):
-        assert parse_statement(INCOME_PAGE, "income")["costOfRevenue"] < 0
+    def test_income_statement_expenses_are_stored_positive(self):
+        """
+        The filing brackets them, so the parser reads them negative - but FMP
+        stores costOfRevenue positive (143,143,540 for this very year), and a
+        PDF-sourced company must be comparable to an FMP-sourced one. The sign
+        error would not fail; it would invert every margin.
+        """
+        parsed = parse_statement(INCOME_PAGE, "income")
+        assert parsed["costOfRevenue"] == 143_143_540
+        assert parsed["incomeTaxExpense"] == 3_492_467
+        assert parsed["sellingAndMarketingExpenses"] == 20_352_876
+
+    def test_the_parenthetical_sign_is_still_read_correctly(self):
+        """Flipping the stored sign must not mean the brackets were ignored."""
+        from app.services.pdf_statements import split_row
+
+        assert split_row("Cost of sales (143,143,540) (161,286,161)")[1][0] < 0
+
+    def test_margins_are_derived_from_revenue(self):
+        """
+        `gross_profit_ratio` is NOT NULL in the schema, so an income statement
+        without it raises IntegrityError on insert rather than storing partially.
+        """
+        parsed = parse_statement(INCOME_PAGE, "income")
+        assert parsed["grossProfitRatio"] == pytest.approx(57_012_819 / 200_156_359)
+        assert parsed["netIncomeRatio"] == pytest.approx(15_870_991 / 200_156_359)
+        assert parsed["incomeBeforeTaxRatio"] == pytest.approx(19_363_458 / 200_156_359)
+
+    def test_every_field_the_schema_requires_is_present(self):
+        """The insert that failed: revenue and gross profit alone are not enough."""
+        from app.services.fmp_parsing import INCOME_STATEMENT_REQUIRED_FIELDS
+
+        parsed = parse_statement(INCOME_PAGE, "income")
+        parsed["date"] = "2025-12-31"
+        missing = [f for f in INCOME_STATEMENT_REQUIRED_FIELDS if parsed.get(f) is None]
+        # epsdiluted and the share count come from elsewhere in the document.
+        assert set(missing) <= {"epsdiluted", "weightedAverageShsOutDil"}
+        assert parsed.get("grossProfitRatio") is not None
+
+    def test_zero_revenue_does_not_divide(self):
+        page = INCOME_PAGE.replace("200,156,359 222,929,009", "0 0")
+        assert parse_statement(page, "income").get("grossProfitRatio") is None
 
     def test_thousands_headers_scale_the_figures(self):
         page = INCOME_PAGE.replace("NOTES US$ US$", "NOTES HK$'000 HK$'000")

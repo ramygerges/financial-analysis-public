@@ -157,6 +157,35 @@ DEPRECIATION_LABELS = {
 
 LABELS_BY_STATEMENT = {"income": INCOME_LABELS, "balance": BALANCE_LABELS, "cash": CASH_LABELS}
 
+# A filing brackets every expense, so the parser reads them negative. FMP stores
+# income-statement expenses POSITIVE - its costOfRevenue for 1346.HK FY2025 is
+# 143,143,540, not -143,143,540 - so they are flipped to match. Getting this
+# wrong does not fail: it silently inverts gross profit ratios and makes a
+# PDF-sourced company incomparable to every other one in the database.
+INCOME_POSITIVE = {
+    "costOfRevenue",
+    "operatingExpenses",
+    "interestExpense",
+    "incomeTaxExpense",
+    "sellingAndMarketingExpenses",
+    "generalAndAdministrativeExpenses",
+    "sellingGeneralAndAdministrativeExpenses",
+    "researchAndDevelopmentExpenses",
+}
+
+# Cash flow keeps the filing's own signs, because FMP does too: capex and
+# dividends paid are negative there, and depreciation is positive.
+
+# Ratios FMP publishes and the schema requires - `gross_profit_ratio` is NOT
+# NULL, so an income statement without it fails to insert rather than storing
+# incomplete.
+INCOME_RATIOS = (
+    ("grossProfitRatio", "grossProfit"),
+    ("operatingIncomeRatio", "operatingIncome"),
+    ("netIncomeRatio", "netIncome"),
+    ("incomeBeforeTaxRatio", "incomeBeforeTax"),
+)
+
 
 # HK filings write "Profit/(Loss) for the period" whenever either column could
 # be negative, and plain "Profit for the period" when neither is. Same line, and
@@ -276,9 +305,22 @@ def parse_statement(text: str, statement: str, columns: int = 2) -> dict:
         out["freeCashFlow"] = out["operatingCashFlow"] + (out.get("capitalExpenditure") or 0)
 
     if statement == "income":
+        for key in INCOME_POSITIVE & out.keys():
+            out[key] = abs(out[key])
         _derive_operating(out)
+        _derive_ratios(out)
 
     return out
+
+
+def _derive_ratios(out: dict) -> None:
+    """Margins as a fraction of revenue, the way FMP publishes them."""
+    revenue = out.get("revenue")
+    if not revenue:
+        return
+    for ratio, source in INCOME_RATIOS:
+        if out.get(ratio) is None and out.get(source) is not None:
+            out[ratio] = out[source] / revenue
 
 
 def _derive_operating(out: dict) -> None:

@@ -75,14 +75,22 @@ class TestFieldSets:
         """
         Lever Style's income statement runs gross profit straight to profit
         before tax with no operating subtotal, and states EPS in cents at the
-        foot rather than a share count. All four are required fields.
+        foot rather than a share count.
         """
-        assert HKEXClient.DERIVED_INCOME == {
-            "operatingExpenses",
-            "operatingIncome",
-            "weightedAverageShsOutDil",
-            "epsdiluted",
-        }
+        assert {"operatingExpenses", "operatingIncome", "weightedAverageShsOutDil", "epsdiluted"} <= (
+            HKEXClient.DERIVED_INCOME
+        )
+
+    def test_derived_income_carries_the_margins(self):
+        """
+        `gross_profit_ratio` is NOT NULL, so leaving the ratios out of this set
+        made the INSERT raise IntegrityError rather than storing a partial row -
+        the filter dropped them before they ever reached the parser.
+        """
+        from app.services.pdf_statements import INCOME_RATIOS
+
+        assert {name for name, _ in INCOME_RATIOS} <= HKEXClient.DERIVED_INCOME
+        assert "grossProfitRatio" in HKEXClient.DERIVED_INCOME
 
     def test_derived_balance_covers_the_interim_presentation(self):
         """Interim balance sheets print the two subtotals and no grand total."""
