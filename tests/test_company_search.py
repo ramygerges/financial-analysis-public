@@ -162,3 +162,47 @@ class TestExecuteCommandsAutocomplete:
         async with client as ac:
             response = await ac.get("/fragments/company-search", params={"q": "AAPL"})
         assert response.json()["results"][0]["source"] == "fmp"
+
+
+class TestDeleteStatementsAutocomplete:
+    """
+    Same component again, on the destructive page - where the suggestions ARE
+    the valid universe, since you can only delete what is stored.
+    """
+
+    async def test_the_delete_page_renders_the_autocomplete(self, client, seeded):
+        async with client as ac:
+            response = await ac.get("/delete-statements")
+        assert "tickerSearch(" in response.text
+
+    async def test_the_ticker_field_stays_free_text(self, client, seeded):
+        """
+        A closed list would make an unknown ticker unenterable; the page's own
+        "No company found" message is the better answer.
+        """
+        async with client as ac:
+            response = await ac.get("/delete-statements")
+        assert '<input id="ticker" name="ticker"' in response.text
+
+    async def test_picking_a_suggestion_re_arms_the_delete_confirmation(self, client, seeded):
+        """
+        The safety property. Deleting takes two clicks, and `confirming` is
+        reset on input - but picking a suggestion sets the value
+        programmatically, which fires no input event. Without the change handler
+        a second click would delete for a ticker that was never confirmed.
+        """
+        async with client as ac:
+            response = await ac.get("/delete-statements")
+        body = response.text
+        assert '@input="confirming = false"' in body
+        assert '@change="confirming = false"' in body
+
+    async def test_selecting_a_ticker_still_reloads_its_fiscal_dates(self, client, seeded):
+        """
+        Deleting a range you cannot see would be worse here than anywhere else,
+        so the date selects must follow the chosen company.
+        """
+        async with client as ac:
+            response = await ac.get("/delete-statements")
+        assert 'hx-trigger="change"' in response.text
+        assert "delete-fiscal-dates" in response.text
