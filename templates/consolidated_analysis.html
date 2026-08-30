@@ -98,6 +98,14 @@
 {% endif %}
 
 {% if company %}
+{#
+  The comparison gets a full-width strip of its own, ALWAYS present at a fixed
+  height. Reserving the space is what stops the table moving: an element that
+  appears on click would push the rows down under the cursor, and one squeezed
+  into the header row beside the company name truncated the metric to "O." at
+  1280px. Empty when nothing is selected, which costs one thin blank line.
+#}
+<div x-data="metricComparison()">
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
   <div class="flex items-center gap-2">
     <h2 class="text-lg font-semibold">{{ company.name }}</h2>
@@ -126,43 +134,33 @@
   Three z-layers, because two headers cross: the corner cell is sticky on both
   axes and must sit above the date row, which must sit above the metric column.
 #}
-<div class="card overflow-hidden" x-data="metricComparison()">
-  {# Comparison bar. Occupies no space until a cell is picked. #}
-  <div x-show="first" x-cloak
-       class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 bg-brand-50/60 px-4 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-700/40">
-    <span class="font-medium text-slate-700 dark:text-slate-200" x-text="first && first.metric"></span>
+<div class="mb-2 flex h-7 items-center gap-2 overflow-hidden whitespace-nowrap text-sm">
+  {# Only a completed comparison says anything. One selected cell shows its ring
+     and nothing else - there is no prompt to read. #}
+  <template x-if="ready">
+    <span class="flex min-w-0 items-center gap-2">
+      <span class="font-medium text-slate-700 dark:text-slate-200" x-text="first.metric"></span>
+      <span class="font-mono text-slate-500 dark:text-slate-400"
+            x-text="ordered[0].date + ' → ' + ordered[1].date"></span>
+      <span class="font-mono tabular-nums text-slate-700 dark:text-slate-200" x-text="summary"></span>
+      <template x-if="result.percent !== null">
+        <span class="rounded px-2 py-0.5 font-semibold tabular-nums"
+              :class="result.percent >= 0 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300'
+                                          : 'bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-300'"
+              x-text="(result.percent >= 0 ? '+' : '') + result.percent.toFixed(2) + '%'"></span>
+      </template>
+      <template x-if="result.note">
+        <span class="truncate text-amber-700 dark:text-amber-500" x-text="result.note"></span>
+      </template>
+      <button type="button" @click="clear()"
+              class="text-xs text-slate-500 underline hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200">
+        Clear
+      </button>
+    </span>
+  </template>
+</div>
 
-    <template x-if="!ready">
-      <span class="text-slate-500 dark:text-slate-400">
-        <span class="font-mono" x-text="first && first.date"></span>
-        <span class="font-mono" x-text="first && first.text"></span>
-        — now pick another date in the same row
-      </span>
-    </template>
-
-    <template x-if="ready">
-      <span class="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span class="font-mono text-slate-500 dark:text-slate-400"
-              x-text="ordered[0].date + ' → ' + ordered[1].date"></span>
-        <span class="font-mono tabular-nums text-slate-700 dark:text-slate-200" x-text="summary"></span>
-        <template x-if="result.percent !== null">
-          <span class="rounded px-2 py-0.5 font-semibold tabular-nums"
-                :class="result.percent >= 0 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300'
-                                            : 'bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-300'"
-                x-text="(result.percent >= 0 ? '+' : '') + result.percent.toFixed(2) + '%'"></span>
-        </template>
-        <template x-if="result.note">
-          <span class="text-amber-700 dark:text-amber-500" x-text="result.note"></span>
-        </template>
-      </span>
-    </template>
-
-    <button type="button" @click="clear()"
-            class="ml-auto text-xs text-slate-500 underline hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200">
-      Clear
-    </button>
-  </div>
-
+<div class="card overflow-hidden">
   <div class="max-h-[70vh] overflow-auto">
     <table class="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-700">
       <thead>
@@ -194,6 +192,7 @@
       </tbody>
     </table>
   </div>
+</div>
 </div>
 {% endif %}
 

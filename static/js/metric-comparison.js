@@ -116,14 +116,15 @@ function metricComparison() {
       return { from, to, change, percent: (change / Math.abs(from.value)) * 100, note: null };
     },
 
+    /* Values and absolute change only. The percentage is shown beside this as a
+       badge, and repeating it here made the line long enough to wrap the header
+       row - which moved the table under the cursor. */
     get summary() {
       const result = this.result;
       if (!result) return '';
-      const { from, to, change, percent } = result;
+      const { from, to, change } = result;
       const delta = from.isPercent ? `${formatSigned(change)} pts` : formatMagnitude(change);
-      return percent === null
-        ? `${from.text} → ${to.text} (${delta})`
-        : `${from.text} → ${to.text} (${delta}, ${formatSigned(percent)}%)`;
+      return `${from.text} → ${to.text} (${delta})`;
     },
   };
 }

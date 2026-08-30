@@ -324,13 +324,39 @@ async def test_metric_cells_are_clickable_for_comparison(client, conn):
     assert "select(" in body and "isSelected(" in body
 
 
-async def test_the_comparison_bar_is_hidden_until_a_cell_is_picked(client, conn):
-    """It must occupy no space on an untouched table."""
+async def test_the_comparison_strip_reserves_its_height(client, conn):
+    """
+    The table must not move when a cell is clicked. The strip is therefore
+    ALWAYS rendered at a fixed height rather than appearing on selection - an
+    element that appears would push the rows down under the cursor, moving the
+    very cells being clicked.
+
+    An earlier attempt put the result in the company header row instead, which
+    did not shift the table but squeezed the metric name down to "O." at 1280px.
+    """
     seed_company(conn, "CMPB")
     async with client as ac:
         response = await ac.get("/consolidated-analysis", params={"ticker": "CMPB", "period": "annual"})
-    assert 'x-show="first"' in response.text
-    assert "x-cloak" in response.text
+    body = response.text
+
+    assert "h-7" in body, "the strip must have a fixed height, not an implicit one"
+    # No x-show on the strip: hiding it would collapse the reserved space.
+    strip = body[body.index('class="mb-2 flex h-7') : body.index('class="card overflow-hidden"')]
+    assert "x-show" not in strip
+    assert 'x-if="ready"' in strip
+
+
+async def test_a_single_selection_shows_no_prompt(client, conn):
+    """
+    Only a completed comparison says anything. One selected cell shows its ring
+    and nothing else - there is no notice to read and nothing to reflow.
+    """
+    seed_company(conn, "CMPD")
+    async with client as ac:
+        response = await ac.get("/consolidated-analysis", params={"ticker": "CMPD", "period": "annual"})
+    body = response.text
+    assert "pick another" not in body.lower()
+    assert 'x-if="ready"' in body
 
 
 async def test_the_comparison_script_is_loaded(client, conn):
