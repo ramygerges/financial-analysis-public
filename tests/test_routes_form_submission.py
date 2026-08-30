@@ -308,3 +308,33 @@ async def test_the_metric_column_stays_sticky_horizontally(client, conn):
     body = response.text
     assert "sticky left-0 top-0 z-30" in body
     assert "sticky left-0 z-10" in body
+
+
+async def test_metric_cells_are_clickable_for_comparison(client, conn):
+    """
+    Each cell carries its metric and fiscal date so two clicks on one row can be
+    compared. The metric is passed explicitly rather than read from the DOM,
+    because the row header also holds the "unconverted" badge.
+    """
+    seed_company(conn, "CMPA")
+    async with client as ac:
+        response = await ac.get("/consolidated-analysis", params={"ticker": "CMPA", "period": "annual"})
+    body = response.text
+    assert "metricComparison()" in body
+    assert "select(" in body and "isSelected(" in body
+
+
+async def test_the_comparison_bar_is_hidden_until_a_cell_is_picked(client, conn):
+    """It must occupy no space on an untouched table."""
+    seed_company(conn, "CMPB")
+    async with client as ac:
+        response = await ac.get("/consolidated-analysis", params={"ticker": "CMPB", "period": "annual"})
+    assert 'x-show="first"' in response.text
+    assert "x-cloak" in response.text
+
+
+async def test_the_comparison_script_is_loaded(client, conn):
+    seed_company(conn, "CMPC")
+    async with client as ac:
+        response = await ac.get("/consolidated-analysis", params={"ticker": "CMPC", "period": "annual"})
+    assert "/static/js/metric-comparison.js" in response.text

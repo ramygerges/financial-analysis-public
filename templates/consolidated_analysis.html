@@ -126,7 +126,43 @@
   Three z-layers, because two headers cross: the corner cell is sticky on both
   axes and must sit above the date row, which must sit above the metric column.
 #}
-<div class="card overflow-hidden">
+<div class="card overflow-hidden" x-data="metricComparison()">
+  {# Comparison bar. Occupies no space until a cell is picked. #}
+  <div x-show="first" x-cloak
+       class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 bg-brand-50/60 px-4 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-700/40">
+    <span class="font-medium text-slate-700 dark:text-slate-200" x-text="first && first.metric"></span>
+
+    <template x-if="!ready">
+      <span class="text-slate-500 dark:text-slate-400">
+        <span class="font-mono" x-text="first && first.date"></span>
+        <span class="font-mono" x-text="first && first.text"></span>
+        — now pick another date in the same row
+      </span>
+    </template>
+
+    <template x-if="ready">
+      <span class="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span class="font-mono text-slate-500 dark:text-slate-400"
+              x-text="ordered[0].date + ' → ' + ordered[1].date"></span>
+        <span class="font-mono tabular-nums text-slate-700 dark:text-slate-200" x-text="summary"></span>
+        <template x-if="result.percent !== null">
+          <span class="rounded px-2 py-0.5 font-semibold tabular-nums"
+                :class="result.percent >= 0 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300'
+                                            : 'bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-300'"
+                x-text="(result.percent >= 0 ? '+' : '') + result.percent.toFixed(2) + '%'"></span>
+        </template>
+        <template x-if="result.note">
+          <span class="text-amber-700 dark:text-amber-500" x-text="result.note"></span>
+        </template>
+      </span>
+    </template>
+
+    <button type="button" @click="clear()"
+            class="ml-auto text-xs text-slate-500 underline hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200">
+      Clear
+    </button>
+  </div>
+
   <div class="max-h-[70vh] overflow-auto">
     <table class="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-700">
       <thead>
@@ -148,7 +184,10 @@
             {% endif %}
           </th>
           {% for row in rows | reverse %}
-          <td class="whitespace-nowrap px-4 py-2 text-right tabular-nums {{ 'text-slate-300 dark:text-slate-600' if row[column] == 'N/A' else 'text-slate-900 dark:text-slate-100' }}">{{ row[column] }}</td>
+          {# Click two cells on the same row to compare those two fiscal dates. #}
+          <td @click="select('{{ column | e }}', '{{ row["Fiscal Date"] }}', $el.textContent)"
+              :class="isSelected('{{ column | e }}', '{{ row["Fiscal Date"] }}') ? 'ring-2 ring-inset ring-brand-500 bg-brand-50 dark:bg-slate-700' : ''"
+              class="cursor-pointer whitespace-nowrap px-4 py-2 text-right tabular-nums hover:bg-slate-100 dark:hover:bg-slate-700/50 {{ 'text-slate-300 dark:text-slate-600' if row[column] == 'N/A' else 'text-slate-900 dark:text-slate-100' }}">{{ row[column] }}</td>
           {% endfor %}
         </tr>
         {% endif %}{% endfor %}
