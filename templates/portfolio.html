@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}My Portfolio - Financial Analysis{% endblock %}
+
+{% block content %}
+<div class="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-700">
+  <div>
+  <h1 class="text-2xl font-semibold tracking-tight">My Portfolio</h1>
+  <p class="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">
+    What you own, priced from the last daily close. Cost, value and gain show in USD by default &mdash;
+    click a column&rsquo;s badge for the currency you actually bought in. The USD cost converts at the rate on
+    the <em>purchase date</em>, so the gain includes the currency&rsquo;s move as well as the stock&rsquo;s.
+    The figures at the top are a <em>total return</em>: price movement, plus every dividend received, plus
+    anything realised on shares sold.
+  </p>
+  </div>
+  {# Where a recorded trade gets corrected. Removing a lot here is for an entry
+     that should never have existed; editing one is a different intent, and it
+     lives with the ledger of everything else that has happened. #}
+  <a href="{{ url_for('portfolio_transactions_page') }}" class="btn-secondary shrink-0 !py-1.5 !text-xs">
+    {{ m.icon("receipt", "h-3.5 w-3.5") }} Transactions
+  </a>
+</div>
+
+{% if error %}
+<div class="card mb-6 flex items-center gap-3 border-l-4 border-l-rose-500 p-4">
+  {{ m.icon("x-circle", "h-5 w-5 shrink-0 text-rose-500") }}
+  <p class="text-sm text-slate-700 dark:text-slate-200">{{ error }}</p>
+</div>
+{% endif %}
+
+{#
+  The ticker field suggests from companies you already track but does not
+  restrict to them - same call the other forms make, same reason it stays free
+  text on Execute Commands. A portfolio holds what you own, which is not the
+  same set as what you have ingested statements for: you can own an ETF, or
+  something you never screened. An unrecognised symbol is checked against Yahoo
+  on submit instead, so a typo is caught at entry rather than becoming a
+  permanently blank row.
+#}
+<form method="post" action="{{ url_for('portfolio_add_holding') }}" class="card mb-6 p-4">
+  <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div class="relative" x-data="tickerSearch('{{ url_for('company_search_fragment') }}')"
+         @click.outside="close()" @keydown.escape="close()">
+      <label for="ticker" class="field-label">Ticker</label>
+      <input id="ticker" name="ticker" required autocomplete="off"
+             value="{{ form.ticker if form else '' }}"
+             placeholder="e.g. AAPL or 1346.HK"
+             class="field-input uppercase"
+             x-ref="input"
+             @input.debounce.200ms="search($event.target.value)"
+             @focus="search($event.target.value)"
+             @keydown.arrow-down.prevent="move(1)"
+             @keydown.arrow-up.prevent="move(-1)"
+             @keydown.enter="choose($event)">
+
+      <ul x-show="open && results.length" x-cloak
+          class="absolute z-30 mt-1 max-h-72 w-96 min-w-full overflow-y-auto rounded-lg
+                 border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-600 dark:bg-slate-800">
+        <template x-for="(result, index) in results" :key="result.ticker">
+          <li>
+            <button type="button" @click="pick(result)" @mouseenter="highlighted = index"
+                    :class="index === highlighted ? 'bg-brand-50 dark:bg-slate-700' : ''"
+                    class="flex w-full items-baseline gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm">
+              <span class="shrink-0 font-mono font-medium" x-text="result.ticker"></span>
+              <span class="shrink-0 text-slate-400">-</span>
+              <span class="truncate text-slate-600 dark:text-slate-300" x-text="result.name"></span>
+            </button>
+          </li>
+        </template>
+      </ul>
+    </div>
+
+    <div>
+      <label for="purchase_date" class="field-label">Purchase date</label>
+      <input id="purchase_date" name="purchase_date" type="date" required
+             value="{{ form.purchase_date if form else '' }}" class="field-input">
+    </div>
+
+    <div>
+      <label for="average_purchase_price" class="field-label">
+        Average purchase price <span class="font-normal text-slate-400">(per share, in its own currency)</span>
+      </label>
+      <input id="average_purchase_price" name="average_purchase_price" type="number" step="any" min="0" required
+             value="{{ form.average_purchase_price if form else '' }}" placeholder="e.g. 187.50" class="field-input">
+    </div>
+
+    <div>
+      <label for="shares" class="field-label">Number of shares</label>
+      <input id="shares" name="shares" type="number" step="any" min="0" required
+             value="{{ form.shares if form else '' }}" placeholder="e.g. 25" class="field-input">
+    </div>
+  </div>
+
+  <div class="mt-4 flex items-center gap-3">
+    <button type="submit" class="btn-primary">{{ m.icon("plus", "h-4 w-4") }} Add holding</button>
+    <p class="text-xs text-slate-400">
+      Buying the same ticker twice is two rows, each with its own date and price &mdash; the totals add them up.
+    </p>
+  </div>
+</form>
+
+{#
+  The view state (sort, per-column currency, visible columns) is mounted HERE,
+  outside the fragment htmx replaces on a price refresh. Inside it, a refresh
+  would wipe the columns you picked and the order you sorted by every time
+  prices updated - including the automatic refresh that fires on page load.
+  See static/js/portfolio-table.js.
+#}
+<div x-data='portfolioView(
+       {{ ["name", "purchased", "shares", "avg_price", "last_close", "cost", "value", "weight", "gain", "gain_pct", "dividend", "div_pct", "div_usd", "total_usd", "total_pct"] | tojson }},
+       {{ ["name"] | tojson }}
+     )'>
+  {% include "partials/portfolio_table.html" with context %}
+</div>
+{% endblock %}

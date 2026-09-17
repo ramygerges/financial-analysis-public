@@ -1,0 +1,284 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Transactions - Financial Analysis{% endblock %}
+
+{#
+  The ledger: every buy and every sell, newest first, each one editable.
+
+  My Portfolio answers "what do I own" and nets the lots of a ticker down to one
+  row. This page does the opposite - nothing is netted, nothing is grouped, and
+  a position you have sold out of still shows every trade that got you there.
+
+  It is also the only place a recorded transaction can be CORRECTED. On the
+  portfolio page a lot can be removed and a sale undone, but a mistyped price
+  could only be fixed by deleting the row and entering it again, which throws
+  away its purchase-date FX rate and, for a lot, every sale hanging off it.
+#}
+
+{% macro signed_money(value) -%}
+{% if value is none %}<span class="text-slate-400">N/A</span>
+{%- else %}{{ "+" if value > 0 }}{{ value | format_ratio }}{% endif %}
+{%- endmacro %}
+
+{% macro gain_tone(value) -%}
+{{ 'text-emerald-600 dark:text-emerald-400' if value and value > 0 else ('text-rose-600 dark:text-rose-400' if value and value < 0) }}
+{%- endmacro %}
+
+{% block content %}
+<div class="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-700">
+  <div>
+    <h1 class="text-2xl font-semibold tracking-tight">Transactions</h1>
+    <p class="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">
+      Every purchase and sale in the order it happened. Edit a row to correct its date, price or share
+      count &mdash; the FX rate is re-fetched for the new date, and the dividends credited to the lot
+      are recalculated from it.
+    </p>
+  </div>
+  <a href="{{ url_for('portfolio_page') }}" class="btn-secondary shrink-0 !py-1.5 !text-xs">
+    {{ m.icon("briefcase", "h-3.5 w-3.5") }} My Portfolio
+  </a>
+</div>
+
+{% if error %}
+<div class="card mb-6 flex items-center gap-3 border-l-4 border-l-rose-500 p-4">
+  {{ m.icon("x-circle", "h-5 w-5 shrink-0 text-rose-500") }}
+  <p class="text-sm text-slate-700 dark:text-slate-200">{{ error }}</p>
+</div>
+{% endif %}
+
+{% if not transactions %}
+<div class="card p-6 text-sm text-slate-500 dark:text-slate-400">
+  No transactions yet. Adding a holding on
+  <a href="{{ url_for('portfolio_page') }}" class="text-brand-600 hover:underline dark:text-brand-400">My Portfolio</a>
+  records the purchase here.
+</div>
+
+{% else %}
+{#
+  GROSS FLOWS, not the portfolio's cost basis. Bought counts every purchase ever
+  made, including shares long since sold; the portfolio card nets those away.
+  Labelled so the two cannot be mistaken for the same number.
+#}
+<div class="card mb-4 overflow-hidden">
+  <dl class="grid grid-cols-2 gap-px bg-slate-200 sm:grid-cols-4 dark:bg-slate-700">
+    <div class="bg-white px-4 py-3 dark:bg-slate-800">
+      <dt class="text-xs uppercase tracking-wide text-slate-400">Transactions</dt>
+      <dd class="mt-0.5 text-lg font-semibold tabular-nums">{{ summary.transactions }}</dd>
+      <dd class="text-xs text-slate-400">
+        {{ summary.buys }} buy{{ "" if summary.buys == 1 else "s" }},
+        {{ summary.sells }} sell{{ "" if summary.sells == 1 else "s" }}
+        across {{ summary.tickers }} ticker{{ "" if summary.tickers == 1 else "s" }}
+      </dd>
+    </div>
+    <div class="bg-white px-4 py-3 dark:bg-slate-800">
+      <dt class="text-xs uppercase tracking-wide text-slate-400" title="Every purchase ever made, at the rate on its own purchase date - not the cost of what you still hold">
+        Bought (USD)
+      </dt>
+      <dd class="mt-0.5 text-lg font-semibold tabular-nums">{{ summary.bought_usd | format_ratio }}</dd>
+    </div>
+    <div class="bg-white px-4 py-3 dark:bg-slate-800">
+      <dt class="text-xs uppercase tracking-wide text-slate-400" title="Proceeds of every sale, at the rate on its own sale date">
+        Sold (USD)
+      </dt>
+      <dd class="mt-0.5 text-lg font-semibold tabular-nums">{{ summary.sold_usd | format_ratio }}</dd>
+    </div>
+    <div class="bg-white px-4 py-3 dark:bg-slate-800">
+      <dt class="text-xs uppercase tracking-wide text-slate-400">Realised (USD)</dt>
+      <dd class="mt-0.5 text-lg font-semibold tabular-nums {{ gain_tone(summary.realised_usd) }}">
+        {{ signed_money(summary.realised_usd) }}
+      </dd>
+    </div>
+  </dl>
+</div>
+
+<div class="card overflow-hidden">
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-400 dark:bg-slate-900/50">
+        <tr>
+          <th class="whitespace-nowrap px-3 py-2 text-left font-medium">Date</th>
+          <th class="whitespace-nowrap px-3 py-2 text-left font-medium">Ticker</th>
+          <th class="whitespace-nowrap px-3 py-2 text-left font-medium">Type</th>
+          <th class="whitespace-nowrap px-3 py-2 text-left font-medium">Lot</th>
+          <th class="whitespace-nowrap px-3 py-2 text-right font-medium">Shares</th>
+          <th class="whitespace-nowrap px-3 py-2 text-right font-medium">Price</th>
+          <th class="whitespace-nowrap px-3 py-2 text-right font-medium">Value (USD)</th>
+          <th class="whitespace-nowrap px-3 py-2 text-right font-medium"
+              title="Shares of this ticker you held immediately after this transaction">Held after</th>
+          <th class="whitespace-nowrap px-3 py-2 text-right font-medium">Realised (USD)</th>
+          <th class="whitespace-nowrap px-3 py-2 text-right font-medium"><span class="sr-only">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100 dark:divide-slate-700/60">
+        {% for t in transactions %}
+        <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30">
+          <td class="whitespace-nowrap px-3 py-2 tabular-nums">{{ t.on }}</td>
+
+          <td class="whitespace-nowrap px-3 py-2 font-mono font-medium" title="{{ t.name or '' }}">
+            {{ t.ticker }}
+          </td>
+
+          {# Buy and sell are not good and bad, so neither gets a green or a red.
+             They are two directions, and the colours only have to be told
+             apart. #}
+          <td class="whitespace-nowrap px-3 py-2">
+            <span class="rounded px-1.5 py-0.5 text-[11px] font-medium
+                         {{ 'bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300' if t.is_buy
+                            else 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300' }}">
+              {{ "Buy" if t.is_buy else "Sell" }}
+            </span>
+          </td>
+
+          {# Which lot, in the numbering the portfolio page's expanded sub-table
+             uses - a sell says which purchase the shares left. #}
+          <td class="whitespace-nowrap px-3 py-2 text-xs text-slate-400"
+              title="Lot bought {{ t.lot_purchase_date }} at {{ t.lot_price | format_ratio }} {{ t.currency or '' }}">
+            #{{ t.lot_number }}
+          </td>
+
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ t.shares | format_ratio }}</td>
+
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+            {{ t.price | format_ratio }}
+            <span class="text-slate-400">{{ t.currency or "" }}</span>
+          </td>
+
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums"
+              title="{{ t.value | format_ratio }} {{ t.currency or '' }} at the rate on {{ t.on }}">
+            {% if t.value_usd is none %}<span class="text-slate-400">N/A</span>
+            {% else %}{{ t.value_usd | format_ratio }}{% endif %}
+          </td>
+
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-slate-500 dark:text-slate-400">
+            {{ t.shares_after | format_ratio }}
+          </td>
+
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums {{ gain_tone(t.realised_usd) }}">
+            {% if t.is_buy %}<span class="text-slate-300 dark:text-slate-600">&mdash;</span>
+            {% else %}{{ signed_money(t.realised_usd) }}{% endif %}
+          </td>
+
+          <td class="whitespace-nowrap px-3 py-2 text-right">
+            <div class="inline-flex items-center gap-1">
+              {#
+                EDIT. A popover rather than a row that turns into inputs: the
+                table has ten columns and three of them are editable, so making
+                the row itself the form would put the fields under the wrong
+                headings.
+              #}
+              <span x-data="{ editing: false }" @keydown.escape.window="editing = false" class="relative">
+                <button type="button" @click="editing = !editing"
+                        :aria-expanded="editing ? 'true' : 'false'"
+                        title="Edit this {{ 'purchase' if t.is_buy else 'sale' }}"
+                        aria-label="Edit the {{ 'purchase' if t.is_buy else 'sale' }} of {{ t.shares | format_ratio }} {{ t.ticker }} on {{ t.on }}"
+                        class="inline-flex items-center rounded-md px-1.5 py-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700/60 dark:hover:text-slate-300">
+                  {{ m.icon("pencil", "h-4 w-4") }}
+                </button>
+
+                <div x-show="editing" x-cloak @click.outside="editing = false"
+                     class="absolute right-0 top-8 z-40 w-64 rounded-lg border border-slate-200 bg-white p-3 text-left shadow-lg dark:border-slate-600 dark:bg-slate-800">
+                  {% if t.is_buy %}
+                  <form method="post" action="{{ url_for('portfolio_edit_lot', holding_id=t.id) }}" class="space-y-2">
+                    <p class="text-[11px] text-slate-500 dark:text-slate-400">
+                      Purchase of {{ t.ticker }}, lot #{{ t.lot_number }}. Changing the date re-fetches
+                      the FX rate and re-credits the dividends this lot earned.
+                    </p>
+                    <label class="block">
+                      <span class="text-[11px] text-slate-500 dark:text-slate-400">Purchase date</span>
+                      <input type="date" name="purchase_date" required max="{{ today }}"
+                             value="{{ t.on }}" class="field-input !py-1 text-xs">
+                    </label>
+                    <label class="block">
+                      <span class="text-[11px] text-slate-500 dark:text-slate-400">Shares</span>
+                      <input type="number" name="shares" step="any" min="0" required
+                             value="{{ t.shares }}" class="field-input !py-1 text-xs">
+                    </label>
+                    <label class="block">
+                      <span class="text-[11px] text-slate-500 dark:text-slate-400">Price per share ({{ t.currency or "" }})</span>
+                      <input type="number" name="average_purchase_price" step="any" min="0" required
+                             value="{{ t.price }}" class="field-input !py-1 text-xs">
+                    </label>
+                    <button type="submit" class="btn-primary w-full !py-1 !text-xs">Save purchase</button>
+                  </form>
+                  {% else %}
+                  <form method="post" action="{{ url_for('portfolio_edit_sale', sale_id=t.id) }}" class="space-y-2">
+                    <p class="text-[11px] text-slate-500 dark:text-slate-400">
+                      Sale out of lot #{{ t.lot_number }}, bought {{ t.lot_purchase_date }} at
+                      {{ t.lot_price | format_ratio }} {{ t.currency or "" }}.
+                    </p>
+                    <label class="block">
+                      <span class="text-[11px] text-slate-500 dark:text-slate-400">Sale date</span>
+                      <input type="date" name="sold_on" required max="{{ today }}"
+                             min="{{ t.lot_purchase_date }}" value="{{ t.on }}"
+                             class="field-input !py-1 text-xs">
+                    </label>
+                    <label class="block">
+                      <span class="text-[11px] text-slate-500 dark:text-slate-400">Shares</span>
+                      <input type="number" name="shares" step="any" min="0" required
+                             value="{{ t.shares }}" class="field-input !py-1 text-xs">
+                    </label>
+                    <label class="block">
+                      <span class="text-[11px] text-slate-500 dark:text-slate-400">Price per share ({{ t.currency or "" }})</span>
+                      <input type="number" name="price" step="any" min="0" required
+                             value="{{ t.price }}" class="field-input !py-1 text-xs">
+                    </label>
+                    <button type="submit" class="btn-primary w-full !py-1 !text-xs">Save sale</button>
+                  </form>
+                  {% endif %}
+                </div>
+              </span>
+
+              {#
+                REMOVE, in two clicks, signalled by colour alone - the same
+                gesture as on the portfolio page, so the icon means the same
+                thing on both. Idle hover darkens to slate and never to red, or
+                "armed" would be indistinguishable from "pointed at". The title
+                and the accessible name change too, for anyone who cannot rely
+                on the colour.
+
+                Removing a BUY takes its sales with it (the foreign key
+                cascades), so when there are any, the button says how many.
+              #}
+              {% set cascades = sale_counts.get(t.id, 0) if t.is_buy else 0 %}
+              {% set kind = "purchase" if t.is_buy else "sale" %}
+              {% set what = "the %s of %s %s on %s"|format(kind, t.shares | format_ratio, t.ticker, t.on) %}
+              {% set also = " and its %d recorded sale%s"|format(cascades, "" if cascades == 1 else "s") if cascades else "" %}
+              <form method="post"
+                    action="{{ url_for('portfolio_delete_holding', holding_id=t.id) if t.is_buy
+                                else url_for('portfolio_delete_sale', sale_id=t.id) }}"
+                    x-data="{ confirming: false }"
+                    @click.outside="confirming = false"
+                    @keydown.escape.window="confirming = false"
+                    @submit="if (!confirming) { $event.preventDefault(); confirming = true }">
+                <input type="hidden" name="back" value="transactions">
+                {# SINGLE-quoted attributes, and they have to be. `tojson` emits a
+                   DOUBLE-quoted JavaScript string, which inside a double-quoted
+                   HTML attribute closes the attribute and leaves Alpine holding
+                   "confirming ?" - a syntax error, and a silent one. It escapes
+                   <>&' but never ", so single quotes outside are safe. #}
+                <button type="submit"
+                        :title='confirming ? {{ ("Click again to remove this " ~ kind ~ also) | tojson }} : {{ ("Remove this " ~ kind) | tojson }}'
+                        :aria-label='confirming ? {{ ("Confirm removing " ~ what ~ also) | tojson }} : {{ ("Remove " ~ what) | tojson }}'
+                        class="inline-flex items-center rounded-md px-1.5 py-1 transition-colors"
+                        :class="confirming
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-slate-300 hover:text-slate-500 dark:text-slate-600 dark:hover:text-slate-400'">
+                  {{ m.icon("x-circle", "h-4 w-4") }}
+                </button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<p class="mt-3 text-xs text-slate-500 dark:text-slate-400">
+  A ticker is not editable here. Changing it would mean a different currency, a different quote and a
+  different dividend history &mdash; remove the row and add the right one on
+  <a href="{{ url_for('portfolio_page') }}" class="text-brand-600 hover:underline dark:text-brand-400">My Portfolio</a>.
+</p>
+{% endif %}
+{% endblock %}

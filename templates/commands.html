@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Execute Commands - Financial Analysis{% endblock %}
+
+{% block content %}
+<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
+  <h1 class="text-2xl font-semibold tracking-tight">Execute Commands</h1>
+  <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+    Fetch every statement the chosen source has for a ticker and store the ones not already saved.
+  </p>
+</div>
+
+<div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+  <form class="card h-fit p-4 lg:col-span-1"
+        hx-post="{{ url_for('commands_run') }}"
+        hx-target="#job-progress"
+        hx-swap="outerHTML">
+    {#
+      One Alpine scope spans the ticker and the source select, because which
+      sources are on offer depends on the ticker's exchange: FMP always, plus
+      that exchange's one fallback where it has one. 054950.KQ offers DART;
+      1346.HK offers FMP alone.
+
+      Suggestions come from companies already stored and deliberately do NOT
+      restrict what can be typed - adding a company is the whole point of this
+      page, so an unrecognised ticker must still submit.
+    #}
+    {# Single-quoted attribute on purpose: Jinja's `tojson` escapes <>&' but not
+       ", so a double-quoted x-data would end at the first {" of the JSON. #}
+    <div class="space-y-4"
+         x-data='tickerSearch("{{ url_for("company_search_fragment") }}", {{ source_options | tojson }})'>
+      <div class="relative" @click.outside="close()" @keydown.escape="close()">
+        <label for="ticker" class="field-label">Ticker</label>
+        <input id="ticker" name="ticker" required placeholder="e.g. AAPL or 054950.KQ" autocomplete="off"
+               class="field-input uppercase"
+               x-ref="input"
+               @input.debounce.200ms="onTicker($event.target.value)"
+               @focus="search($event.target.value)"
+               @keydown.arrow-down.prevent="move(1)"
+               @keydown.arrow-up.prevent="move(-1)"
+               @keydown.enter="choose($event)">
+        <p class="mt-1 text-xs text-slate-400">The company is created automatically if it isn't tracked yet.</p>
+
+        <ul x-show="open && results.length" x-cloak
+            class="absolute z-30 mt-1 max-h-72 w-96 min-w-full overflow-y-auto rounded-lg
+                   border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-600 dark:bg-slate-800">
+          <template x-for="(result, index) in results" :key="result.ticker">
+            <li>
+              <button type="button" @click="pick(result)" @mouseenter="highlighted = index"
+                      :class="index === highlighted ? 'bg-brand-50 dark:bg-slate-700' : ''"
+                      class="flex w-full items-baseline gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm">
+                <span class="shrink-0 font-mono font-medium" x-text="result.ticker"></span>
+                <span class="shrink-0 text-slate-400">-</span>
+                <span class="truncate text-slate-600 dark:text-slate-300" x-text="result.name"></span>
+                <span class="ml-auto shrink-0 text-xs uppercase text-slate-400" x-text="result.source"></span>
+              </button>
+            </li>
+          </template>
+        </ul>
+      </div>
+      <div>
+        <label for="period" class="field-label">Period</label>
+        <select id="period" name="period" class="field-input">
+          <option value="annual">Annual</option>
+          <option value="quarter">Quarterly</option>
+        </select>
+      </div>
+      <div>
+        <label for="source" class="field-label">Data source</label>
+        <select id="source" name="source" class="field-input" x-model="source">
+          <template x-for="name in availableSources()" :key="name">
+            <option :value="name" x-text="sourceLabel(name)"></option>
+          </template>
+        </select>
+        <p class="mt-1 text-xs text-slate-400" x-show="availableSources().length === 1" x-cloak>
+          This exchange has no fallback source, so FMP is the only option.
+        </p>
+        {# Only when there is a choice to explain - otherwise the line above
+           already says FMP is the only option. #}
+        <p class="mt-1 text-xs text-slate-400" x-show="source === 'fmp' && availableSources().length > 1" x-cloak>
+          Default. Covers most markets, but only part of KOSDAQ.
+        </p>
+        <p class="mt-1 text-xs text-amber-600 dark:text-amber-500" x-show="source === 'dart'" x-cloak>
+          For Korean tickers FMP doesn't carry, e.g. 054950.KQ. Filings only, so
+          financial metrics are computed from the statements and depreciation is
+          unavailable.
+        </p>
+      </div>
+      <label class="flex items-start gap-2 text-sm">
+        <input type="checkbox" name="replace" value="1" class="mt-0.5 rounded border-slate-300 dark:border-slate-600">
+        <span>
+          Re-fetch what's already stored
+          <span class="block text-xs text-slate-400">
+            Only this ticker and period. Needed after a mapping fix - a normal run
+            stores only fiscal dates it doesn't already have.
+          </span>
+        </span>
+      </label>
+      <button type="submit" class="btn-primary w-full">
+        {{ m.icon("upload", "h-4 w-4") }} Fetch statements
+      </button>
+    </div>
+  </form>
+
+  <div class="lg:col-span-2">
+    <div id="job-progress">
+      <div class="card flex items-center gap-3 p-6 text-sm text-slate-500 dark:text-slate-400">
+        {{ m.icon("info-circle", "h-5 w-5 shrink-0") }}
+        <span>Enter a ticker and hit fetch. Progress appears here live.</span>
+      </div>
+    </div>
+
+    {% if recent_jobs %}
+    <div class="mt-4">
+      <h2 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Recent runs</h2>
+      <ul class="card divide-y divide-slate-100 text-sm dark:divide-slate-700/60">
+        {% for job in recent_jobs %}
+        <li class="flex items-center justify-between gap-3 px-4 py-2.5">
+          <a href="{{ url_for('job_progress_fragment', job_id=job.id) }}"
+             hx-get="{{ url_for('job_progress_fragment', job_id=job.id) }}"
+             hx-target="#job-progress" hx-swap="outerHTML"
+             class="truncate text-brand-600 hover:underline dark:text-brand-400">{{ job.title }}</a>
+          <span class="shrink-0 text-xs text-slate-400">{{ job.started_at.strftime('%H:%M:%S') }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,208 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Company Screener - Financial Analysis{% endblock %}
+
+{% macro range_row(label, name_min, name_max, vmin, vmax, step="any", placeholder_min="min", placeholder_max="max") %}
+<div>
+  <span class="field-label">{{ label }}</span>
+  <div class="flex items-center gap-2">
+    <input type="number" step="{{ step }}" name="{{ name_min }}" value="{{ vmin if vmin is not none else '' }}" placeholder="{{ placeholder_min }}" class="field-input">
+    <span class="text-slate-400">&ndash;</span>
+    <input type="number" step="{{ step }}" name="{{ name_max }}" value="{{ vmax if vmax is not none else '' }}" placeholder="{{ placeholder_max }}" class="field-input">
+  </div>
+</div>
+{% endmacro %}
+
+{% macro sort_header(label, key, align="right") %}
+{% set is_active = filters.sort_by == key %}
+{% set next_order = 'desc' if (is_active and filters.sort_order == 'asc') else ('asc' if is_active else 'desc') %}
+<th scope="col" class="whitespace-nowrap px-3 py-2.5 text-{{ align }} font-medium text-slate-500 dark:text-slate-400">
+  <a href="?{{ sort_link(key, next_order) }}" class="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 {{ 'text-slate-900 dark:text-slate-100' if is_active }}">
+    <span>{{ label }}</span>
+    {% if is_active %}
+      {{ m.icon('chevron-up' if filters.sort_order == 'asc' else 'chevron-down', 'h-3.5 w-3.5') }}
+    {% else %}
+      {{ m.icon('chevron-up-down', 'h-3.5 w-3.5 opacity-30') }}
+    {% endif %}
+  </a>
+</th>
+{% endmacro %}
+
+{% block content %}
+<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
+  <h1 class="text-2xl font-semibold tracking-tight">Company Screener</h1>
+  <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+    Filter companies on their most recent fiscal period. Results are shareable &mdash; the URL holds every filter.
+  </p>
+</div>
+
+<form method="get" action="{{ url_for('screener_page') }}" class="card mb-6" x-data="{ open: true }">
+  <input type="hidden" name="searched" value="true">
+  <input type="hidden" name="sort_by" value="{{ filters.sort_by }}">
+  <input type="hidden" name="sort_order" value="{{ filters.sort_order }}">
+
+  <button type="button" @click="open = !open"
+          class="flex w-full items-center justify-between px-4 py-3 text-left text-sm font-medium text-slate-700 dark:text-slate-200">
+    <span class="flex items-center gap-2">{{ m.icon("filter", "h-4 w-4 text-slate-400") }} Filters</span>
+    <span x-show="open">{{ m.icon("chevron-up", "h-4 w-4 text-slate-400") }}</span>
+    <span x-show="!open" x-cloak>{{ m.icon("chevron-down", "h-4 w-4 text-slate-400") }}</span>
+  </button>
+
+  <div x-show="open" class="border-t border-slate-200 p-4 dark:border-slate-700">
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div>
+        <label for="period" class="field-label">Period</label>
+        <select id="period" name="period" class="field-input">
+          <option value="annual" {% if filters.period == 'annual' %}selected{% endif %}>Annual</option>
+          <option value="quarter" {% if filters.period == 'quarter' %}selected{% endif %}>Quarterly</option>
+        </select>
+      </div>
+      <div>
+        <label for="exclude_seen" class="field-label">Already-seen companies</label>
+        <select id="exclude_seen" name="exclude_seen" class="field-input">
+          <option value="true" {% if filters.exclude_seen %}selected{% endif %}>Exclude</option>
+          <option value="false" {% if not filters.exclude_seen %}selected{% endif %}>Include</option>
+        </select>
+      </div>
+      <div>
+        <label for="stock_exchange" class="field-label">Stock exchange <span class="font-normal text-slate-400">(comma separated)</span></label>
+        <input id="stock_exchange" name="stock_exchange" value="{{ stock_exchange_raw }}" placeholder="NASDAQ, NYSE" class="field-input">
+      </div>
+
+      {{ range_row("PE ratio", "pe_ratio_min", "pe_ratio_max", filters.pe_ratio_min, filters.pe_ratio_max) }}
+      {{ range_row("EV / Operating Income", "ev_oi_min", "ev_oi_max", filters.ev_oi_min, filters.ev_oi_max) }}
+      {{ range_row("Market cap", "market_cap_min", "market_cap_max", filters.market_cap_min, filters.market_cap_max, step="1") }}
+      {{ range_row("ROCE (%)", "roce_min", "roce_max", filters.roce_min, filters.roce_max) }}
+      {{ range_row("Net profit margin (%)", "net_profit_margin_min", "net_profit_margin_max", filters.net_profit_margin_min, filters.net_profit_margin_max) }}
+      {{ range_row("Fiscal year", "fiscal_year_min", "fiscal_year_max", filters.fiscal_year_min, filters.fiscal_year_max, step="1", placeholder_min="from", placeholder_max="to") }}
+
+      <div>
+        <label for="market_cap_less_than_cash" class="field-label">Market cap &lt; cash</label>
+        <select id="market_cap_less_than_cash" name="market_cap_less_than_cash" class="field-input">
+          <option value="" {% if not filters.market_cap_less_than_cash %}selected{% endif %}>Any</option>
+          <option value="true" {% if filters.market_cap_less_than_cash == 'true' %}selected{% endif %}>Yes</option>
+          <option value="false" {% if filters.market_cap_less_than_cash == 'false' %}selected{% endif %}>No</option>
+        </select>
+      </div>
+      <div>
+        <label for="market_cap_less_than_net_cash" class="field-label">Market cap &lt; net cash</label>
+        <select id="market_cap_less_than_net_cash" name="market_cap_less_than_net_cash" class="field-input">
+          <option value="" {% if not filters.market_cap_less_than_net_cash %}selected{% endif %}>Any</option>
+          <option value="true" {% if filters.market_cap_less_than_net_cash == 'true' %}selected{% endif %}>Yes</option>
+          <option value="false" {% if filters.market_cap_less_than_net_cash == 'false' %}selected{% endif %}>No</option>
+        </select>
+      </div>
+    </div>
+
+    <fieldset class="mt-4 border-t border-slate-100 pt-4 dark:border-slate-700/60">
+      <legend class="sr-only">Deep-value screens</legend>
+      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {% for name, label, checked in [
+          ('tangible_book_greater_than_price', 'Tangible book / share > price / share', filters.tangible_book_greater_than_price),
+          ('operating_income_greater_than_market_cap', 'Operating income > market cap', filters.operating_income_greater_than_market_cap),
+          ('market_cap_less_than_working_capital', 'Market cap < working capital', filters.market_cap_less_than_working_capital),
+          ('shares_dropping_cagr_5pct', 'Share count shrinking ≥5%/yr over 5 years', filters.shares_dropping_cagr_5pct),
+        ] %}
+        <label class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-slate-700 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-700/40">
+          <input type="checkbox" name="{{ name }}" value="true" {% if checked %}checked{% endif %}
+                 class="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500 dark:border-slate-600 dark:bg-slate-700">
+          <span>{{ label }}</span>
+        </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+
+    <div class="mt-4 flex flex-wrap items-center gap-2">
+      <button type="submit" class="btn-primary">{{ m.icon("search", "h-4 w-4") }} Search</button>
+      <a href="{{ url_for('screener_page') }}" class="btn-secondary">Reset</a>
+      {% if rows %}
+      <a class="btn-secondary" href="{{ url_for('screener_csv') }}?{{ query_string }}">{{ m.icon("download", "h-4 w-4") }} Export all {{ total }} as CSV</a>
+      {% endif %}
+    </div>
+  </div>
+</form>
+
+{% if error %}
+<div class="card mb-6 flex items-center gap-3 border-l-4 border-l-rose-500 p-4">
+  {{ m.icon("x-circle", "h-5 w-5 text-rose-500 shrink-0") }}
+  <p class="text-sm text-slate-700 dark:text-slate-200">{{ error }}</p>
+</div>
+{% endif %}
+
+{% if rows is not none %}
+<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+  <p class="text-sm text-slate-600 dark:text-slate-300">
+    <span class="font-semibold">{{ total | format_number }}</span> compan{{ "y" if total == 1 else "ies" }} matched
+    {% if total_pages > 1 %}<span class="text-slate-400">&middot; page {{ page }} of {{ total_pages }}</span>{% endif %}
+  </p>
+</div>
+
+{% if not rows %}
+<div class="card p-6 text-sm text-slate-500 dark:text-slate-400">No companies match these filters.</div>
+{% else %}
+<div class="card overflow-hidden">
+  <div class="overflow-x-auto">
+    <table class="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-700">
+      <thead class="bg-slate-50 dark:bg-slate-800/60">
+        <tr>
+          {{ sort_header("Ticker", "ticker", "left") }}
+          {{ sort_header("Company", "name", "left") }}
+          {{ sort_header("Fiscal date", "fiscal_date") }}
+          {{ sort_header("Market cap", "market_cap") }}
+          {{ sort_header("Revenue", "revenue") }}
+          {{ sort_header("Op. income", "operating_income") }}
+          {{ sort_header("PE", "pe_ratio") }}
+          {{ sort_header("EV/OI", "ev_oi") }}
+          {{ sort_header("ROCE", "roce") }}
+          {{ sort_header("Net margin", "net_profit_margin") }}
+          {{ sort_header("5y share CAGR", "shares_buyback_cagr_5y") }}
+          <th scope="col" class="px-3 py-2.5 text-right font-medium text-slate-500 dark:text-slate-400">Seen</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100 dark:divide-slate-700/60">
+        {% for row in rows %}
+        <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30">
+          <td class="whitespace-nowrap px-3 py-2 font-mono text-xs font-semibold">
+            <a href="{{ url_for('metrics_detail_page', company_id=row.company_id) }}" class="text-brand-600 hover:underline dark:text-brand-400">{{ row.ticker }}</a>
+          </td>
+          <td class="max-w-xs truncate px-3 py-2" title="{{ row.name }}{% if row.industry %} — {{ row.industry }}{% endif %}">
+            {{ row.name }}
+            <span class="block truncate text-xs text-slate-400">{{ row.industry or "—" }} &middot; {{ row.stock_exchange_short_name }}</span>
+          </td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-slate-500 dark:text-slate-400">{{ row.fiscal_date }}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ row.market_cap | format_number }}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ row.revenue | format_number }}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums {{ 'text-rose-600 dark:text-rose-400' if row.operating_income is not none and row.operating_income < 0 }}">{{ row.operating_income | format_number }}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ row.pe_ratio | format_ratio }}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ row.ev_oi | format_ratio }}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ row.roce | format_ratio }}{% if row.roce is not none %}%{% endif %}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ row.net_profit_margin | format_ratio }}{% if row.net_profit_margin is not none %}%{% endif %}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums {{ 'text-emerald-600 dark:text-emerald-400' if row.shares_buyback_cagr_5y is not none and row.shares_buyback_cagr_5y < 0 }}">
+            {{ row.shares_buyback_cagr_5y | format_ratio }}{% if row.shares_buyback_cagr_5y is not none %}%{% endif %}
+          </td>
+          <td class="whitespace-nowrap px-3 py-2 text-right">
+            {% include "partials/seen_toggle.html" %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if total_pages > 1 %}
+<nav class="mt-4 flex items-center justify-between">
+  <a class="btn-secondary {{ 'pointer-events-none opacity-40' if page <= 1 }}" href="?{{ page_link(page - 1) }}">Previous</a>
+  <span class="text-sm text-slate-500 dark:text-slate-400">Page {{ page }} of {{ total_pages }}</span>
+  <a class="btn-secondary {{ 'pointer-events-none opacity-40' if page >= total_pages }}" href="?{{ page_link(page + 1) }}">Next</a>
+</nav>
+{% endif %}
+{% endif %}
+
+{% elif not error %}
+<div class="card flex items-center gap-3 p-6 text-sm text-slate-500 dark:text-slate-400">
+  {{ m.icon("info-circle", "h-5 w-5 shrink-0") }}
+  <span>Set your filters above and hit Search.</span>
+</div>
+{% endif %}
+{% endblock %}

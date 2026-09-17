@@ -1,373 +1,234 @@
 {% extends "base.html" %}
-
-{% block title %}Consolidated Financial Analysis - Financial Analysis Admin{% endblock %}
+{% import "_macros.html" as m %}
+{% block title %}Consolidated Analysis - Financial Analysis{% endblock %}
 
 {% block content %}
-<div class="d-flex justify-content-between flex-wrap flex-md-nowrap align-items-center pt-3 pb-2 mb-3 border-bottom">
-    <h1 class="h2">Consolidated Financial Analysis</h1>
+<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
+  <h1 class="text-2xl font-semibold tracking-tight">Consolidated Analysis</h1>
+  <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+    Every computed metric per fiscal date, combining all four statement types.
+  </p>
 </div>
 
-<div class="row">
-    <div class="col-md-6">
-        <div class="card">
-            <div class="card-header">
-                <h5 class="mb-0"><i class="fas fa-search"></i> Select Company & Period</h5>
-            </div>
-            <div class="card-body">
-                <form method="POST">
-                    {{ form.hidden_tag() }}
+<form method="get" action="{{ url_for('consolidated_analysis_page') }}" class="card mb-6 p-4">
+  <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+    {#
+      Ticker autocomplete. Alpine owns the dropdown rather than htmx because the
+      highlighted row is client state - moving it with the arrow keys would
+      otherwise mean a round trip per keystroke.
 
-                    <div class="mb-3">
-                        {{ form.ticker.label(class="form-label") }}
-                        {{ form.ticker(class="form-control", placeholder="Enter ticker symbol (e.g., AAPL, MSFT)") }}
-                        {% if form.ticker.errors %}
-                            <div class="text-danger">
-                                {% for error in form.ticker.errors %}
-                                    <small>{{ error }}</small>
-                                {% endfor %}
-                            </div>
-                        {% endif %}
-                    </div>
+      The fiscal-date refresh stays on htmx and now fires on `change` only.
+      Picking a suggestion dispatches that event, and so does typing a ticker by
+      hand and leaving the field, so both paths still reload the date range -
+      without the old per-keystroke request.
+    #}
+    <div class="relative" x-data="tickerSearch('{{ url_for('company_search_fragment') }}')"
+         @click.outside="close()" @keydown.escape="close()">
+      <label for="ticker" class="field-label">Ticker</label>
+      <input id="ticker" name="ticker" value="{{ ticker }}" required placeholder="e.g. AAPL or JVM"
+             class="field-input uppercase" autocomplete="off"
+             x-ref="input"
+             @input.debounce.200ms="search($event.target.value)"
+             @focus="search($event.target.value)"
+             @keydown.arrow-down.prevent="move(1)"
+             @keydown.arrow-up.prevent="move(-1)"
+             @keydown.enter="choose($event)"
+             hx-get="{{ url_for('fiscal_dates_fragment') }}"
+             hx-trigger="change"
+             hx-include="[name='period']"
+             hx-target="#date-range-fields" hx-swap="innerHTML">
 
-                    <div class="mb-3">
-                        {{ form.period.label(class="form-label") }}
-                        {{ form.period(class="form-select") }}
-                        {% if form.period.errors %}
-                            <div class="text-danger">
-                                {% for error in form.period.errors %}
-                                    <small>{{ error }}</small>
-                                {% endfor %}
-                            </div>
-                        {% endif %}
-                    </div>
-
-                    <div class="row">
-                        <div class="col-md-6">
-                            <div class="mb-3">
-                                {{ form.from_date.label(class="form-label") }}
-                                {{ form.from_date(class="form-select") }}
-                                {% if form.from_date.errors %}
-                                    <div class="text-danger">
-                                        {% for error in form.from_date.errors %}
-                                            <small>{{ error }}</small>
-                                        {% endfor %}
-                                    </div>
-                                {% endif %}
-                                <small class="form-text text-muted">Select "None" for no start date filter</small>
-                            </div>
-                        </div>
-                        <div class="col-md-6">
-                            <div class="mb-3">
-                                {{ form.to_date.label(class="form-label") }}
-                                {{ form.to_date(class="form-select") }}
-                                {% if form.to_date.errors %}
-                                    <div class="text-danger">
-                                        {% for error in form.to_date.errors %}
-                                            <small>{{ error }}</small>
-                                        {% endfor %}
-                                    </div>
-                                {% endif %}
-                                <small class="form-text text-muted">Select "None" for no end date filter</small>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="mb-3">
-                        {{ form.conversion_multiplier.label(class="form-label") }}
-                        {{ form.conversion_multiplier(class="form-control", placeholder="e.g., 1.25 for EUR to USD") }}
-                        {% if form.conversion_multiplier.errors %}
-                            <div class="text-danger">
-                                {% for error in form.conversion_multiplier.errors %}
-                                    <small>{{ error }}</small>
-                                {% endfor %}
-                            </div>
-                        {% endif %}
-                        <small class="form-text text-muted">{{ form.conversion_multiplier.description }}</small>
-                    </div>
-
-                    <div class="d-grid">
-                        {{ form.submit(class="btn btn-primary") }}
-                    </div>
-                </form>
-
-                {% if error %}
-                    <div class="alert alert-danger mt-3" role="alert">
-                        <i class="fas fa-exclamation-triangle"></i> {{ error }}
-                    </div>
-                {% endif %}
-            </div>
-        </div>
+      <ul x-show="open && results.length" x-cloak
+          {# Sizes to its content rather than the input: the input is one of five
+             columns in a grid, and at that width every company name truncates. #}
+          class="absolute z-30 mt-1 max-h-72 w-96 min-w-full overflow-y-auto rounded-lg
+                 border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-600 dark:bg-slate-800">
+        <template x-for="(result, index) in results" :key="result.ticker">
+          <li>
+            <button type="button" @click="pick(result)" @mouseenter="highlighted = index"
+                    :class="index === highlighted ? 'bg-brand-50 dark:bg-slate-700' : ''"
+                    class="flex w-full items-baseline gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm">
+              <span class="shrink-0 font-mono font-medium" x-text="result.ticker"></span>
+              <span class="shrink-0 text-slate-400">-</span>
+              <span class="truncate text-slate-600 dark:text-slate-300" x-text="result.name"></span>
+            </button>
+          </li>
+        </template>
+      </ul>
     </div>
-
-    <div class="col-md-6">
-        <div class="card">
-            <div class="card-header">
-                <h5 class="mb-0"><i class="fas fa-info-circle"></i> Analysis Information</h5>
-            </div>
-            <div class="card-body">
-                <p class="small text-muted">
-                    This page displays comprehensive financial analysis combining data from income statements, balance sheets, cash flow statements, and financial metrics.
-                </p>
-                <p class="small text-muted">
-                    All calculations are performed using the same formulas as the SQL query, providing consistent analysis across all financial periods.
-                </p>
-                <hr>
-                <h6>Key Metrics Included:</h6>
-                <ul class="list-unstyled small">
-                    <li><i class="fas fa-chart-line text-primary"></i> Valuation ratios (PE, Price, EV/OI)</li>
-                    <li><i class="fas fa-chart-bar text-success"></i> Profitability metrics (ROE, ROA, ROCE)</li>
-                    <li><i class="fas fa-coins text-warning"></i> Cash flow analysis (FCF, Operating Cash Flow)</li>
-                    <li><i class="fas fa-balance-scale text-info"></i> Balance sheet ratios (DE Ratio, Current Ratio)</li>
-                </ul>
-            </div>
-        </div>
+    <div>
+      <label for="period" class="field-label">Period</label>
+      <select id="period" name="period" class="field-input"
+              hx-get="{{ url_for('fiscal_dates_fragment') }}"
+              hx-trigger="change"
+              hx-include="[name='ticker']"
+              hx-target="#date-range-fields" hx-swap="innerHTML">
+        <option value="annual" {% if period == 'annual' %}selected{% endif %}>Annual</option>
+        <option value="quarter" {% if period == 'quarter' %}selected{% endif %}>Quarterly</option>
+      </select>
     </div>
+    <div id="date-range-fields" class="contents">
+      {% include "partials/fiscal_date_fields.html" with context %}
+    </div>
+    <div>
+      <label for="conversion_multiplier" class="field-label">
+        Currency multiplier
+        <span class="font-normal text-slate-400" title="Multiplies monetary values only. Ratios and percentages are left alone. Leave blank to use the reported currency.">(optional)</span>
+      </label>
+      <input id="conversion_multiplier" name="conversion_multiplier" type="number" step="any" min="0"
+             value="{{ conversion_multiplier if conversion_multiplier is not none else '' }}"
+             placeholder="e.g. 1.25" class="field-input">
+    </div>
+  </div>
+  <div class="mt-4 flex flex-wrap items-center gap-2">
+    <button type="submit" class="btn-primary">{{ m.icon("search", "h-4 w-4") }} Analyze</button>
+    {#
+      Fetches whatever isn't stored yet for the ticker and period in the form,
+      from the source the company was added with - Execute Commands' normal run,
+      without leaving the page. type="button", so Enter still means Analyze.
+
+      htmx posts the enclosing form's fields for a non-GET request, so this
+      reads the same inputs Analyze does; only the ticker and period matter.
+    #}
+    <button type="button" class="btn-secondary"
+            hx-post="{{ url_for('consolidated_analysis_update') }}"
+            hx-target="#analysis-update" hx-swap="innerHTML"
+            hx-disabled-elt="this"
+            title="Fetch statements not stored yet for this ticker and period, from the company's own data source">
+      {{ m.icon("refresh", "h-4 w-4") }} Update
+    </button>
+    {# Its own element so a finished Update can bring it in when the first rows arrive. #}
+    <span id="analysis-export" class="contents">
+    {% if rows %}
+    <a class="btn-secondary" href="{{ url_for('consolidated_analysis_csv') }}?ticker={{ ticker }}&period={{ period }}{% if from_date %}&from_date={{ from_date }}{% endif %}{% if to_date %}&to_date={{ to_date }}{% endif %}{% if conversion_multiplier is not none %}&conversion_multiplier={{ conversion_multiplier }}{% endif %}">
+      {{ m.icon("download", "h-4 w-4") }} Export CSV
+    </a>
+    {% endif %}
+    </span>
+  </div>
+</form>
+
+{# Update's progress card. Kept empty until then - no whitespace inside, or
+   `empty:hidden` never applies and its margin opens a gap above the results. #}
+<div id="analysis-update" class="mb-6 empty:hidden"></div>
+
+{#
+  What a finished Update re-renders: it fetches this same page and keeps only
+  this element, by id. So it has to stay one well-formed element - an unclosed
+  div in here would carry the rest of the page along with it.
+#}
+<div id="analysis-results">
+{% if error %}
+<div class="card mb-6 flex items-center gap-3 border-l-4 border-l-rose-500 p-4">
+  {{ m.icon("x-circle", "h-5 w-5 text-rose-500 shrink-0") }}
+  <p class="text-sm text-slate-700 dark:text-slate-200">{{ error }}</p>
 </div>
+{% endif %}
 
 {% if company %}
-<div class="row mt-4">
-    <div class="col-12">
-        <div class="card">
-            <div class="card-header">
-                <h5 class="mb-0"><i class="fas fa-building"></i> Company Information</h5>
-            </div>
-            <div class="card-body">
-                                <div class="row">
-                    <div class="col-md-2">
-                        <p><strong>Ticker:</strong> {{ company.ticker }}</p>
-                    </div>
-                    <div class="col-md-3">
-                        <p><strong>Company Name:</strong> {{ company.name }}</p>
-                    </div>
-                    <div class="col-md-2">
-                        <p><strong>Currency:</strong> {{ company.currency or 'N/A' }}</p>
-                    </div>
-                    <div class="col-md-2">
-                        <p><strong>Fiscal Period:</strong> {{ form.period.data.title() }}</p>
-                    </div>
-                                        <div class="col-md-3">
-                        <p><strong>Date Range:</strong>
-                            {% if form.from_date.data or form.to_date.data %}
-                                {% if form.from_date.data and form.to_date.data and form.from_date.data != '' and form.to_date.data != '' %}
-                                    {{ form.from_date.data }} to {{ form.to_date.data }}
-                                {% elif form.from_date.data and form.from_date.data != '' %}
-                                    From {{ form.from_date.data }}
-                                {% elif form.to_date.data and form.to_date.data != '' %}
-                                    Until {{ form.to_date.data }}
-                                {% else %}
-                                    All dates
-                                {% endif %}
-                            {% else %}
-                                All dates
-                            {% endif %}
-                        </p>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-{% endif %}
-
-{% if analysis_data %}
-<div class="row mt-4">
-    <div class="col-12">
-        <div class="card">
-            <div class="card-header d-flex justify-content-between align-items-center">
-                <h5 class="mb-0"><i class="fas fa-table"></i> Consolidated Financial Analysis</h5>
-                <small class="text-muted">{{ analysis_data|length }} periods of data</small>
-            </div>
-            <div class="card-body">
-                <div class="table-responsive" style="overflow-x: auto;">
-                    <style>
-                        .sticky-fiscal-date {
-                            position: sticky;
-                            left: 0;
-                            background-color: inherit;
-                            z-index: 10;
-                        }
-                        thead .sticky-fiscal-date {
-                            background-color: #212529 !important; /* Bootstrap table-dark background */
-                            z-index: 11;
-                        }
-                        tbody tr:nth-child(odd) .sticky-fiscal-date {
-                            background-color: rgba(0, 0, 0, 0.05); /* Bootstrap table-striped odd row */
-                        }
-                        tbody tr:nth-child(even) .sticky-fiscal-date {
-                            background-color: rgba(0, 0, 0, 0); /* Bootstrap table-striped even row */
-                        }
-                        tbody tr:hover .sticky-fiscal-date {
-                            background-color: rgba(0, 0, 0, 0.075) !important; /* Bootstrap table-hover */
-                        }
-                    </style>
-                    <table class="table table-striped table-hover table-sm">
-                        <thead class="table-dark sticky-top">
-                            <tr>
-                                {% for column, value in analysis_data[0].items() %}
-                                    {% if not column.startswith('_') %}
-                                    <th class="text-nowrap {% if column == 'Fiscal Date' %}sticky-fiscal-date{% endif %}">{{ column }}</th>
-                                    {% endif %}
-                                {% endfor %}
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for row in analysis_data %}
-                            <tr>
-                                {% for column, value in row.items() %}
-                                    {% if not column.startswith('_') %}
-                                    <td class="text-nowrap {% if column == 'Fiscal Date' %}sticky-fiscal-date{% endif %}">
-                                        {% if value == "N/A" %}
-                                            <span class="text-muted">{{ value }}</span>
-                                        {% elif value is string and "%" in value %}
-                                            <span class="text-primary">{{ value }}</span>
-                                        {% elif value is string and ("B" in value or "M" in value or "K" in value or "T" in value) %}
-                                            <span class="text-success">{{ value }}</span>
-                                        {% elif value is number and value < 0 %}
-                                            <span class="text-danger">{{ value }}</span>
-                                        {% else %}
-                                            {{ value }}
-                                        {% endif %}
-                                    </td>
-                                    {% endif %}
-                                {% endfor %}
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-    </div>
+{#
+  The comparison gets a full-width strip of its own, ALWAYS present at a fixed
+  height. Reserving the space is what stops the table moving: an element that
+  appears on click would push the rows down under the cursor, and one squeezed
+  into the header row beside the company name truncated the metric to "O." at
+  1280px. Empty when nothing is selected, which costs one thin blank line.
+#}
+<div x-data="metricComparison()">
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+  <div class="flex items-center gap-2">
+    <h2 class="text-lg font-semibold">{{ company.name }}</h2>
+    <span class="font-mono text-sm text-slate-400">{{ company.ticker }}</span>
+    {{ m.badge(period | capitalize, "blue") }}
+    {% if conversion_multiplier is not none %}{{ m.badge("×" ~ conversion_multiplier ~ " on monetary values", "amber") }}{% endif %}
+  </div>
+  <p class="text-sm text-slate-500 dark:text-slate-400">{{ rows | length }} period{{ "" if rows | length == 1 else "s" }}</p>
 </div>
 
-<div class="row mt-4">
-    <div class="col-12">
-        <div class="card">
-            <div class="card-header">
-                <h5 class="mb-0"><i class="fas fa-chart-line"></i> Key Insights</h5>
-            </div>
-            <div class="card-body">
-                <div class="row">
-                    <div class="col-md-3 mb-3">
-                        <div class="text-center">
-                            <h6 class="text-muted">Latest PE Ratio</h6>
-                            <h4 class="text-primary">
-                                {{ analysis_data[0]['PE'] if analysis_data[0]['PE'] != "N/A" else "N/A" }}
-                            </h4>
-                        </div>
-                    </div>
-                    <div class="col-md-3 mb-3">
-                        <div class="text-center">
-                            <h6 class="text-muted">Latest ROE</h6>
-                            <h4 class="text-success">
-                                {{ analysis_data[0]['ROE'] if analysis_data[0]['ROE'] != "N/A" else "N/A" }}
-                            </h4>
-                        </div>
-                    </div>
-                    <div class="col-md-3 mb-3">
-                        <div class="text-center">
-                            <h6 class="text-muted">DE Ratio</h6>
-                            <h4 class="text-{{ 'danger' if analysis_data[0]['DE Ratio'] != 'N/A' and analysis_data[0]['DE Ratio'] > 1 else 'info' }}">
-                                {{ analysis_data[0]['DE Ratio'] if analysis_data[0]['DE Ratio'] != "N/A" else "N/A" }}
-                            </h4>
-                        </div>
-                    </div>
-                    <div class="col-md-3 mb-3">
-                        <div class="text-center">
-                            <h6 class="text-muted">FCF Yield</h6>
-                            <h4 class="text-warning">
-                                {{ analysis_data[0]['FCF Yield'] if analysis_data[0]['FCF Yield'] != "N/A" else "N/A" }}
-                            </h4>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
+{% if not rows %}
+<div class="card p-6 text-sm text-slate-500 dark:text-slate-400">
+  No statements stored for {{ company.ticker }} in this period/date range.
 </div>
 {% else %}
-<div class="row mt-4">
-    <div class="col-12">
-        <div class="card">
-            <div class="card-body text-center">
-                <i class="fas fa-chart-line fa-3x text-muted mb-3"></i>
-                <h5 class="text-muted">No Analysis Data</h5>
-                <p class="text-muted">Enter a ticker symbol and select a period to view consolidated financial analysis.</p>
-            </div>
-        </div>
-    </div>
+{#
+  The fiscal-date header stays put while the ~50 metric rows scroll under it.
+
+  That needs the scroll to happen INSIDE this wrapper rather than on the page:
+  `overflow-x-auto` alone already makes the element a scroll container in both
+  axes (a visible overflow-y computes to auto beside an auto overflow-x), which
+  would anchor `sticky top-0` to a container that never scrolls vertically - so
+  the header would simply never stick. Bounding the height gives it something to
+  stick within, and keeps the metric column's existing horizontal stickiness.
+
+  Three z-layers, because two headers cross: the corner cell is sticky on both
+  axes and must sit above the date row, which must sit above the metric column.
+#}
+<div class="mb-2 flex h-7 items-center gap-2 overflow-hidden whitespace-nowrap text-sm">
+  {# Only a completed comparison says anything. One selected cell shows its ring
+     and nothing else - there is no prompt to read. #}
+  <template x-if="ready">
+    <span class="flex min-w-0 items-center gap-2">
+      <span class="font-medium text-slate-700 dark:text-slate-200" x-text="first.metric"></span>
+      <span class="font-mono text-slate-500 dark:text-slate-400"
+            x-text="ordered[0].date + ' → ' + ordered[1].date"></span>
+      <span class="font-mono tabular-nums text-slate-700 dark:text-slate-200" x-text="summary"></span>
+      <template x-if="result.percent !== null">
+        <span class="rounded px-2 py-0.5 font-semibold tabular-nums"
+              :class="result.percent >= 0 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300'
+                                          : 'bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-300'"
+              x-text="(result.percent >= 0 ? '+' : '') + result.percent.toFixed(2) + '%'"></span>
+      </template>
+      <template x-if="result.note">
+        <span class="truncate text-amber-700 dark:text-amber-500" x-text="result.note"></span>
+      </template>
+      <button type="button" @click="clear()"
+              class="text-xs text-slate-500 underline hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200">
+        Clear
+      </button>
+    </span>
+  </template>
+</div>
+
+<div class="card overflow-hidden">
+  <div class="max-h-[70vh] overflow-auto">
+    <table class="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-700">
+      <thead>
+        <tr>
+          <th scope="col" class="sticky left-0 top-0 z-30 bg-slate-50 px-4 py-2.5 text-left font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">Metric</th>
+          {% for row in rows | reverse %}
+          {# An opaque background is required: without it the scrolling rows show through. #}
+          <th scope="col" class="sticky top-0 z-20 whitespace-nowrap bg-slate-50 px-4 py-2.5 text-right font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">{{ row["Fiscal Date"] }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100 dark:divide-slate-700/60">
+        {% for column in columns %}{% if column != "Fiscal Date" %}
+        <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30">
+          <th scope="row" class="sticky left-0 z-10 whitespace-nowrap bg-white px-4 py-2 text-left font-normal text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+            {{ column }}
+            {% if conversion_multiplier is not none and column in non_monetary_columns %}
+            <span class="ml-1 text-xs text-slate-400" title="Unitless - the currency multiplier is not applied to this metric">unconverted</span>
+            {% endif %}
+          </th>
+          {% for row in rows | reverse %}
+          {# Click two cells on the same row to compare those two fiscal dates. #}
+          <td @click="select('{{ column | e }}', '{{ row["Fiscal Date"] }}', $el.textContent)"
+              :class="isSelected('{{ column | e }}', '{{ row["Fiscal Date"] }}') ? 'ring-2 ring-inset ring-brand-500 bg-brand-50 dark:bg-slate-700' : ''"
+              class="cursor-pointer whitespace-nowrap px-4 py-2 text-right tabular-nums hover:bg-slate-100 dark:hover:bg-slate-700/50 {{ 'text-slate-300 dark:text-slate-600' if row[column] == 'N/A' else 'text-slate-900 dark:text-slate-100' }}">{{ row[column] }}</td>
+          {% endfor %}
+        </tr>
+        {% endif %}{% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
 {% endif %}
+</div>
 
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-    const tickerField = document.getElementById('ticker');
-    const periodField = document.getElementById('period');
-    const fromDateField = document.getElementById('from_date');
-    const toDateField = document.getElementById('to_date');
-
-    function updateDateDropdowns() {
-        const ticker = tickerField.value.trim();
-        const period = periodField.value;
-
-        // Store current selections before updating
-        const currentFromDate = fromDateField.value;
-        const currentToDate = toDateField.value;
-
-        if (!ticker) {
-            // Reset dropdowns if no ticker
-            fromDateField.innerHTML = '<option value="">None</option>';
-            toDateField.innerHTML = '<option value="">None</option>';
-            return;
-        }
-
-        // Show loading state
-        fromDateField.innerHTML = '<option value="">Loading...</option>';
-        toDateField.innerHTML = '<option value="">Loading...</option>';
-
-        // Fetch available dates
-        fetch('/admin/get-available-dates', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
-            },
-            body: `ticker=${encodeURIComponent(ticker)}&period=${encodeURIComponent(period)}`
-        })
-        .then(response => response.json())
-        .then(data => {
-            if (data.error) {
-                console.error('Error fetching dates:', data.error);
-                fromDateField.innerHTML = '<option value="">Error loading dates</option>';
-                toDateField.innerHTML = '<option value="">Error loading dates</option>';
-                return;
-            }
-
-            // Populate both dropdowns with the same date choices
-            const fromDateOptions = data.dates.map(date =>
-                `<option value="${date[0]}" ${date[0] === currentFromDate ? 'selected' : ''}>${date[1]}</option>`
-            ).join('');
-            const toDateOptions = data.dates.map(date =>
-                `<option value="${date[0]}" ${date[0] === currentToDate ? 'selected' : ''}>${date[1]}</option>`
-            ).join('');
-
-            fromDateField.innerHTML = fromDateOptions;
-            toDateField.innerHTML = toDateOptions;
-        })
-        .catch(error => {
-            console.error('Error:', error);
-            fromDateField.innerHTML = '<option value="">Error loading dates</option>';
-            toDateField.innerHTML = '<option value="">Error loading dates</option>';
-        });
-    }
-
-    // Update dropdowns when ticker or period changes
-    tickerField.addEventListener('input', updateDateDropdowns);
-    periodField.addEventListener('change', updateDateDropdowns);
-
-    // Initial population if ticker is already filled
-    if (tickerField.value.trim()) {
-        updateDateDropdowns();
-    }
-});
-</script>
+{% elif not error %}
+<div class="card flex items-center gap-3 p-6 text-sm text-slate-500 dark:text-slate-400">
+  {{ m.icon("info-circle", "h-5 w-5 shrink-0") }}
+  <span>Enter a ticker above to see its full computed metric history.</span>
+</div>
+{% endif %}
+</div>
 {% endblock %}

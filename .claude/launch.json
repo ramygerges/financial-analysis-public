@@ -1,0 +1,22 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "financial-analysis-dev",
+      "runtimeExecutable": ".venv/bin/uvicorn",
+      "runtimeArgs": [
+        "app.main:app",
+        "--reload",
+        "--port",
+        "8000"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "financial-analysis-devdb",
+      "runtimeExecutable": "scripts/run_against_devdb.sh",
+      "runtimeArgs": [],
+      "port": 8001
+    }
+  ]
+}

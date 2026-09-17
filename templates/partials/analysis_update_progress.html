@@ -1,0 +1,39 @@
+{% extends "partials/job_progress.html" %}
+{#
+  Consolidated Analysis' Update, shown with Execute Commands' own progress card.
+
+  It polls its own route instead of /jobs/{id} for one reason: the card that
+  arrives once the job has finished is where the page catches up. That card
+  arrives exactly once - it has no polling attributes, so nothing fetches it
+  again - which makes it a one-shot trigger with no client-side bookkeeping.
+#}
+{% block poll_url %}{{ url_for('consolidated_analysis_update_progress', job_id=job.id) }}{% endblock %}
+
+{% block after_card %}
+{#
+  Only when something new was stored. "Already up to date" and a failure leave
+  the page exactly as it was - including any cells clicked for a comparison.
+
+  The card stays. What the fetch skipped or couldn't reconcile is in its log,
+  and that is worth reading next to the numbers it explains.
+#}
+{% if job.state.value == 'succeeded' and job.summary.get('total') %}
+{#
+  The results: the page re-requests itself and keeps only #analysis-results. An
+  empty hx-get is the current URL, which is the analysis on screen. The CSV link
+  rides along because it only exists once there are rows to export.
+#}
+<div hx-get="" hx-trigger="load"
+     hx-select="#analysis-results" hx-target="#analysis-results" hx-swap="outerHTML"
+     hx-select-oob="#analysis-export"></div>
+{#
+  The fiscal-date options, from the form's CURRENT values rather than the page's.
+  The options always follow whatever ticker and period the form holds, so
+  re-rendering them from the URL would undo anything changed in the form while
+  the fetch ran. The chosen from/to dates are sent along so they stay selected.
+#}
+<div hx-get="{{ url_for('fiscal_dates_fragment') }}" hx-trigger="load"
+     hx-include="#ticker, #period, #from_date, #to_date"
+     hx-target="#date-range-fields" hx-swap="innerHTML"></div>
+{% endif %}
+{% endblock %}

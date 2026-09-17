@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Dashboard - Financial Analysis{% endblock %}
+
+{% block content %}
+<div class="mb-6 flex items-center justify-between border-b border-slate-200 pb-4 dark:border-slate-700">
+  <h1 class="text-2xl font-semibold tracking-tight">Dashboard</h1>
+</div>
+
+<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+  {% for href, title, desc, icon_name, tone in [
+    (url_for('commands_page'), 'Execute Commands', 'Fetch and store statements for a single ticker.', 'terminal', 'text-brand-600 bg-brand-50 dark:bg-brand-900/30 dark:text-brand-300'),
+    (url_for('populate_companies_page'), 'Populate Companies', 'Screen stocks and bulk-populate matching companies.', 'database', 'text-violet-600 bg-violet-50 dark:bg-violet-900/30 dark:text-violet-300'),
+    (url_for('screener_page'), 'Company Screener', 'Filter and rank companies by valuation and quality metrics.', 'filter', 'text-amber-600 bg-amber-50 dark:bg-amber-900/30 dark:text-amber-300'),
+    (url_for('consolidated_analysis_page'), 'Consolidated Analysis', 'Full computed-metric history for one company.', 'table', 'text-emerald-600 bg-emerald-50 dark:bg-emerald-900/30 dark:text-emerald-300'),
+    (url_for('metrics_list_page'), 'View Metrics', 'Browse raw statements and trend charts per company.', 'chart-bar', 'text-sky-600 bg-sky-50 dark:bg-sky-900/30 dark:text-sky-300'),
+    (url_for('delete_statements_page'), 'Delete Statements', 'Remove statements for a ticker within a date range.', 'trash', 'text-rose-600 bg-rose-50 dark:bg-rose-900/30 dark:text-rose-300'),
+  ] %}
+  <a href="{{ href }}" class="card group flex flex-col gap-3 p-5 transition hover:-translate-y-0.5 hover:shadow-md">
+    <div class="flex items-center justify-between">
+      <span class="inline-flex rounded-lg p-2.5 {{ tone }}">{{ m.icon(icon_name, "h-5 w-5") }}</span>
+      {{ m.icon("arrow-right", "h-4 w-4 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-slate-400") }}
+    </div>
+    <div>
+      <h2 class="font-medium text-slate-900 dark:text-slate-100">{{ title }}</h2>
+      <p class="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{{ desc }}</p>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+
+<div class="mt-6 card p-5" hx-get="{{ url_for('db_status_fragment') }}" hx-trigger="load, every 30s" hx-swap="innerHTML">
+  <div class="flex items-center gap-3 text-slate-400">
+    {{ m.icon("spinner", "h-6 w-6 animate-spin") }}
+    <span class="text-sm">Checking database connection&hellip;</span>
+  </div>
+</div>
+{% endblock %}
