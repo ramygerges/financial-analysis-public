@@ -1,0 +1,169 @@
+{% import "_macros.html" as m %}
+{#
+  The comparison itself, as one swappable fragment: two headline percentages,
+  the gap between them, the chart, and what the figures are built from.
+
+  It is a partial because the controls above it must survive a recompute -
+  swapping the whole page on every date change would re-render the date field
+  you just typed into. See routers/benchmark.py for why the work happens here
+  rather than in the page request.
+
+  The chart series rides along as JSON on the canvas's data attribute, and
+  static/js/benchmark-chart.js draws it on htmx:afterSettle. No inline script:
+  the fragment is swapped repeatedly, and a chart re-created without destroying
+  the old one leaks a canvas each time.
+#}
+
+{% macro signed(value, places=2) -%}
+{% if value is none %}<span class="text-slate-400">N/A</span>
+{%- else %}{{ "+" if value > 0 }}{{ value | format_ratio(places) }}%{% endif %}
+{%- endmacro %}
+
+{% macro tone(value) -%}
+{{ 'text-emerald-600 dark:text-emerald-400' if value is not none and value > 0
+   else ('text-rose-600 dark:text-rose-400' if value is not none and value < 0 else '') }}
+{%- endmacro %}
+
+{% if error %}
+<div class="card flex items-center gap-3 border-l-4 border-l-rose-500 p-4">
+  {{ m.icon("x-circle", "h-5 w-5 shrink-0 text-rose-500") }}
+  <p class="text-sm text-slate-700 dark:text-slate-200">{{ error }}</p>
+</div>
+
+{% elif comparison is none or comparison.portfolio_percent is none %}
+<div class="card p-6 text-sm text-slate-500 dark:text-slate-400">
+  Nothing to compare over that window &mdash; no holding was priced on any day in it.
+  {% if comparison and comparison.missing %}
+  Yahoo served no price history for {{ comparison.missing | join(", ") }}.
+  {% endif %}
+</div>
+
+{% else %}
+{% if notice %}
+<div class="card mb-4 flex items-start gap-3 border-l-4 border-l-amber-400 p-4">
+  {{ m.icon("info-circle", "h-5 w-5 shrink-0 text-amber-500") }}
+  <p class="text-sm text-slate-700 dark:text-slate-200">{{ notice }}</p>
+</div>
+{% endif %}
+
+{# --------------------------------------------------------- the two numbers #}
+<div class="mb-4 grid grid-cols-1 gap-4 md:grid-cols-3">
+  <div class="card p-5">
+    <p class="text-xs uppercase tracking-wide text-slate-400">My portfolio</p>
+    <p class="mt-1 text-4xl font-semibold tabular-nums {{ tone(comparison.portfolio_percent) }}">
+      {{ signed(comparison.portfolio_percent) }}
+    </p>
+    <p class="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+      Time-weighted{{ ", dividends included" if comparison.total_return else ", price only" }}
+      {%- if comparison.portfolio_annualised is not none %},
+      {{ signed(comparison.portfolio_annualised, 1) }} a year{% endif %}
+    </p>
+  </div>
+
+  <div class="card p-5">
+    <p class="text-xs uppercase tracking-wide text-slate-400">{{ comparison.benchmark_name }}</p>
+    <p class="mt-1 text-4xl font-semibold tabular-nums {{ tone(comparison.benchmark_percent) }}">
+      {{ signed(comparison.benchmark_percent) }}
+    </p>
+    <p class="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+      <span class="font-mono">{{ comparison.benchmark_symbol }}</span> over the same days
+      {%- if comparison.benchmark_annualised is not none %},
+      {{ signed(comparison.benchmark_annualised, 1) }} a year{% endif %}
+    </p>
+  </div>
+
+  {# The subtraction is the point of the page: two returns side by side still
+     leave the reader doing the arithmetic. #}
+  <div class="card p-5 {{ 'border-l-4 border-l-emerald-500' if comparison.ahead else 'border-l-4 border-l-rose-500' }}">
+    <p class="text-xs uppercase tracking-wide text-slate-400">
+      {{ "Ahead of" if comparison.ahead else "Behind" }} the index
+    </p>
+    <p class="mt-1 text-4xl font-semibold tabular-nums {{ tone(comparison.difference) }}">
+      {{ signed(comparison.difference) }}
+    </p>
+    {# Months under a year, because "1.0 years" next to a card that is
+       deliberately not annualising reads as a bug rather than as 51 weeks. #}
+    <p class="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+      Percentage points, {{ comparison.start.strftime("%-d %b %Y") }} &ndash;
+      {{ comparison.end.strftime("%-d %b %Y") }}
+      ({% if comparison.years < 1 %}{{ (comparison.days / 30.44) | round | int }} months
+      {%- else %}{{ "%.1f"|format(comparison.years) }} years{% endif %})
+    </p>
+  </div>
+</div>
+
+{% if comparison.missing %}
+<div class="card mb-4 flex items-start gap-3 border-l-4 border-l-amber-400 p-4">
+  {{ m.icon("info-circle", "h-5 w-5 shrink-0 text-amber-500") }}
+  <p class="text-sm text-slate-700 dark:text-slate-200">
+    {{ comparison.missing | join(", ") }}
+    {{ "is" if comparison.missing | length == 1 else "are" }} not in these figures &mdash;
+    Yahoo served no usable price history over this window. The percentages above cover the
+    other {{ comparison.included | length }}
+    position{{ "" if comparison.included | length == 1 else "s" }}.
+  </p>
+</div>
+{% endif %}
+
+{# ---------------------------------------------------------------- the chart #}
+<div class="card mb-4 p-4">
+  <div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+    <h2 class="text-sm font-medium text-slate-700 dark:text-slate-200">
+      Growth since {{ comparison.start.strftime("%-d %b %Y") }}, both from zero
+    </h2>
+    <p class="text-xs text-slate-400">Cumulative %, not annualised</p>
+  </div>
+  <div class="relative h-80">
+    <canvas id="benchmark-chart"
+            data-series='{{ {
+              "labels": comparison.points | map(attribute="day") | map("string") | list,
+              "portfolio": comparison.points | map(attribute="portfolio_percent") | map("round", 3) | list,
+              "benchmark": comparison.points | map(attribute="benchmark_percent") | map("round", 3) | list,
+              "value": comparison.points | map(attribute="portfolio_value_usd") | map("round", 2) | list,
+              "benchmark_label": comparison.benchmark_name,
+            } | tojson }}'></canvas>
+  </div>
+</div>
+
+{# ------------------------------------------------------ what it is built on #}
+<div class="card overflow-hidden">
+  <dl class="grid grid-cols-2 gap-px bg-slate-200 sm:grid-cols-4 dark:bg-slate-700">
+    <div class="bg-white px-4 py-3 dark:bg-slate-800">
+      <dt class="text-xs uppercase tracking-wide text-slate-400">Value at start</dt>
+      <dd class="mt-0.5 text-lg font-semibold tabular-nums">{{ comparison.start_value_usd | format_ratio }}</dd>
+    </div>
+    <div class="bg-white px-4 py-3 dark:bg-slate-800">
+      <dt class="text-xs uppercase tracking-wide text-slate-400">Value now</dt>
+      <dd class="mt-0.5 text-lg font-semibold tabular-nums">{{ comparison.end_value_usd | format_ratio }}</dd>
+    </div>
+    <div class="bg-white px-4 py-3 dark:bg-slate-800">
+      <dt class="text-xs uppercase tracking-wide text-slate-400">Bought / sold since</dt>
+      <dd class="mt-0.5 text-lg font-semibold tabular-nums">
+        {{ comparison.contributions_usd | format_ratio }}
+        <span class="text-sm font-normal text-slate-400">/ {{ comparison.withdrawals_usd | format_ratio }}</span>
+      </dd>
+    </div>
+    <div class="bg-white px-4 py-3 dark:bg-slate-800">
+      <dt class="text-xs uppercase tracking-wide text-slate-400">Dividends received</dt>
+      <dd class="mt-0.5 text-lg font-semibold tabular-nums">
+        {% if comparison.total_return %}{{ comparison.dividends_usd | format_ratio }}
+        {% else %}<span class="text-slate-400">excluded</span>{% endif %}
+      </dd>
+    </div>
+  </dl>
+  {#
+    The line that stops the two numbers above being misread. Value now minus
+    value at start is NOT the return - most of the difference is usually the
+    money that was added - and saying so here is cheaper than having to work it
+    out from the figures.
+  #}
+  <p class="border-t border-slate-200 px-4 py-3 text-xs leading-relaxed text-slate-500 dark:border-slate-700 dark:text-slate-400">
+    The value moved by {{ (comparison.end_value_usd - comparison.start_value_usd) | format_ratio }} USD,
+    but {{ comparison.contributions_usd | format_ratio }} of buying and
+    {{ comparison.withdrawals_usd | format_ratio }} of selling happened inside the window &mdash;
+    so that difference is not the return. The {{ signed(comparison.portfolio_percent) }} above measures
+    each day against the capital actually at work that day and chains the days together, which is the
+    only way it compares to an index.
+  </p>
+</div>
+{% endif %}

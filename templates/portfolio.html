@@ -17,9 +17,17 @@
   {# Where a recorded trade gets corrected. Removing a lot here is for an entry
      that should never have existed; editing one is a different intent, and it
      lives with the ledger of everything else that has happened. #}
-  <a href="{{ url_for('portfolio_transactions_page') }}" class="btn-secondary shrink-0 !py-1.5 !text-xs">
-    {{ m.icon("receipt", "h-3.5 w-3.5") }} Transactions
-  </a>
+  <div class="flex shrink-0 gap-2">
+    {# The figures here are what the position is worth NOW. What it has done
+       against the market since you bought it is a different question and a
+       different page. #}
+    <a href="{{ url_for('benchmark_page') }}" class="btn-secondary !py-1.5 !text-xs">
+      {{ m.icon("trending-up", "h-3.5 w-3.5") }} vs S&amp;P 500
+    </a>
+    <a href="{{ url_for('portfolio_transactions_page') }}" class="btn-secondary !py-1.5 !text-xs">
+      {{ m.icon("receipt", "h-3.5 w-3.5") }} Transactions
+    </a>
+  </div>
 </div>
 
 {% if error %}
