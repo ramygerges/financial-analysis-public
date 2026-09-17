@@ -153,8 +153,10 @@ cash_flow_statements = sa.Table(
     sa.Column("fiscal_date", sa.Date, nullable=False),
     sa.Column("net_income", sa.BigInteger, nullable=False),
     # Nullable since DART: Korean filers report a single "adjustments" line in
-    # the cash flow statement rather than itemising depreciation, so no value
-    # exists to store. FMP rows always carry one.
+    # the cash flow statement rather than itemising depreciation. It is recovered
+    # from the filing's expenses-by-nature note instead (see `dart_notes`), but
+    # only for annual periods, and only back to the first year that note exists -
+    # so a DART row can still legitimately have none. FMP rows always carry one.
     sa.Column("depreciation_and_amortization", sa.BigInteger),
     sa.Column("deferred_income_tax", sa.BigInteger),
     sa.Column("stock_based_compensation", sa.BigInteger),
@@ -255,4 +257,147 @@ financial_metrics = sa.Table(
     sa.Column("capex_per_share", sa.Numeric(20, 2)),
     sa.Column("created", sa.TIMESTAMP, server_default=sa.text("CURRENT_TIMESTAMP")),
     sa.UniqueConstraint("company_id", "fiscal_date", "period"),
+)
+
+# The two portfolio tables are the only ones here NOT tied to `companies`. A
+# portfolio holds what you own, which is not the same set as what you have
+# ingested statements for - you can own an ETF or a company you never screened -
+# so `ticker` is the key rather than a foreign key, and nothing cascades.
+portfolio_holdings = sa.Table(
+    "portfolio_holdings",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True),
+    sa.Column("ticker", sa.String(50), nullable=False),
+    sa.Column("purchase_date", sa.Date, nullable=False),
+    # One row is one LOT, not one position: buying the same ticker twice at
+    # different prices is two rows, and the table totals them. Merging them at
+    # entry would throw away the purchase dates, which is half of what makes a
+    # lot worth recording.
+    #
+    # DECIMAL, not BIGINT: unlike the statement tables (whose figures are whole
+    # currency units), a share price has cents and a holding can be fractional.
+    sa.Column("average_purchase_price", sa.Numeric(20, 6), nullable=False),
+    sa.Column("shares", sa.Numeric(20, 6), nullable=False),
+    # USD per 1 unit of the security's currency ON THE PURCHASE DATE. What makes
+    # the USD gain the return a dollar-based investor actually earned rather
+    # than the local gain restated in dollars: the cost basis converts at this
+    # rate and the market value at today's, so a move in the currency itself
+    # shows up in the gain instead of cancelling out.
+    #
+    # Per LOT, not per ticker - two lots of the same stock bought years apart
+    # have different ones. A historical fact, so it is fetched once and kept;
+    # NULL means not looked up yet, and the next refresh backfills it.
+    sa.Column("purchase_usd_rate", sa.Numeric(20, 10)),
+    sa.Column("created", sa.TIMESTAMP, server_default=sa.text("CURRENT_TIMESTAMP")),
+)
+
+# Market data cached per TICKER, not per holding - two lots of the same stock
+# share one quote, and one refresh serves both.
+portfolio_quotes = sa.Table(
+    "portfolio_quotes",
+    metadata,
+    sa.Column("ticker", sa.String(50), primary_key=True),
+    sa.Column("name", sa.String(255)),
+    # The currency the security TRADES in, which is the one its purchase price
+    # and last close are both quoted in.
+    sa.Column("currency", sa.String(10)),
+    sa.Column("last_close", sa.Numeric(20, 6)),
+    sa.Column("last_close_date", sa.Date),
+    # USD per 1 unit of `currency`, as of the refresh. Stored rather than
+    # recomputed at render so a page load never depends on the network, and so
+    # the displayed USD figure is reproducible from the row alone.
+    sa.Column("usd_rate", sa.Numeric(20, 10)),
+    # Yahoo's chart events carry EX-dividend dates; payment follows a few weeks
+    # later. Both directions are kept: the next one is what you want if the
+    # stock still pays, the last one is the only answer if it has stopped.
+    sa.Column("next_dividend_date", sa.Date),
+    sa.Column("last_dividend_date", sa.Date),
+    # Per share, in the security's own currency, over the trailing 365 days.
+    # TRAILING because no forward schedule is published anywhere - a company
+    # declares one dividend at a time. NULL means it has never paid; 0 means it
+    # has paid before but not in the last year.
+    sa.Column("dividend_ttm", sa.Numeric(20, 6)),
+    sa.Column("dividend_ttm_payments", sa.Integer, nullable=False, server_default=sa.text("0")),
+    # The single already-declared future payment, when there is one.
+    sa.Column("next_dividend_amount", sa.Numeric(20, 6)),
+    # What "every 24 hours" is measured against. NOT NULL because a row only
+    # exists once a refresh has written it.
+    sa.Column("fetched_at", sa.DateTime, nullable=False),
+    sa.Column("error", sa.String(255)),
+)
+
+# The migration ledger: which files in migrations/ have been applied to THIS
+# database. It is the one table the application itself creates, and only ever
+# from `financial-analysis migrate` - never from a request (see
+# app/db/migrations.py). Declared here so the read-only status check can query
+# it through the same typed vocabulary as everything else.
+schema_migrations = sa.Table(
+    "schema_migrations",
+    metadata,
+    # The filename, not an integer version: the files are the source of truth
+    # and their names already sort correctly.
+    sa.Column("filename", sa.String(255), primary_key=True),
+    sa.Column("applied_at", sa.DateTime, nullable=False),
+    # SHA-256 of the file as applied, so editing a migration after the fact is
+    # visible in `migrate-status` instead of silently diverging.
+    #
+    # NULL means "recorded, but not verifiable": the initial-schema migration
+    # writes its own ledger row (so applying it by hand with `mysql <` leaves a
+    # correctly-recorded database), and a file cannot contain its own hash. The
+    # CLI fills the real value in when it is the one applying it.
+    sa.Column("checksum", sa.String(64)),
+    # TRUE when the row was written by `--baseline` - recorded as applied
+    # without being run, because the schema showed it had already been applied
+    # before this ledger existed.
+    sa.Column("baselined", sa.Boolean, nullable=False, server_default=sa.text("0")),
+)
+
+
+# Every dividend a held ticker has paid, one row per payment. Separate from
+# `portfolio_quotes` because that table is one row per ticker and this is many;
+# and needed at all because "what has this position paid ME" cannot be answered
+# from a trailing total - it needs each payment's date, to credit only the lots
+# that were already held when it went ex.
+portfolio_dividends = sa.Table(
+    "portfolio_dividends",
+    metadata,
+    sa.Column("ticker", sa.String(50), primary_key=True),
+    # EX-date, which is the date that decides entitlement: you receive a payment
+    # only if you owned the shares BEFORE this date.
+    sa.Column("ex_date", sa.Date, primary_key=True),
+    # Per share, in the security's own currency.
+    sa.Column("amount", sa.Numeric(20, 6), nullable=False),
+    # USD per unit of that currency ON the ex-date - the same reasoning as
+    # `portfolio_holdings.purchase_usd_rate`. Income earned in 2023 was worth
+    # 2023 dollars.
+    sa.Column("usd_rate", sa.Numeric(20, 10)),
+)
+
+
+# Shares sold out of a specific lot. Keyed to `holding_id` rather than to a
+# ticker because the BROKER decides which lot a sale came from, and re-deriving
+# that with FIFO or average cost would disagree with its records.
+#
+# A lot is never shortened in place: `portfolio_holdings.shares` remains the
+# number acquired, and what is still held is that minus these rows. Keeping the
+# original count is what lets a dividend be credited against the shares held on
+# ITS ex-date rather than whatever survives today.
+portfolio_sales = sa.Table(
+    "portfolio_sales",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True),
+    sa.Column(
+        "holding_id", sa.Integer, sa.ForeignKey("portfolio_holdings.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    sa.Column("sold_on", sa.Date, nullable=False),
+    sa.Column("shares", sa.Numeric(20, 6), nullable=False),
+    # Per share, in the security's own currency - the same units as the lot's
+    # purchase price, so the two subtract directly.
+    sa.Column("price", sa.Numeric(20, 6), nullable=False),
+    # USD per unit of that currency ON the sale date. Proceeds convert at what
+    # they were worth when received; the lot's cost at what it was worth when
+    # paid. Same two-rate rule as everywhere else.
+    sa.Column("usd_rate", sa.Numeric(20, 10)),
+    sa.Column("created", sa.TIMESTAMP, server_default=sa.text("CURRENT_TIMESTAMP")),
 )

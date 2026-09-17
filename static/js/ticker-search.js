@@ -122,3 +122,66 @@ function tickerSearch(endpoint, sources) {
     },
   };
 }
+
+/*
+ * The company switcher in the View Metrics heading.
+ *
+ * Same suggestions as `tickerSearch`, but the heading is not a form field:
+ * clicking the company name turns it into the search box, and picking a result
+ * navigates to that company's metrics page. Switching without a detour through
+ * the company list is the whole point, so the open tab rides along in the
+ * hash - leave one company on Valuation and the next one opens on Valuation.
+ *
+ * `detailUrl` is the detail route with `__ID__` where the company id goes,
+ * built by url_for in the template so the path stays the router's business.
+ */
+function tickerSwitcher(endpoint, detailUrl) {
+  return {
+    ...tickerSearch(endpoint),
+
+    editing: false,
+
+    /* The input is x-show'd rather than created on demand, so focusing it has
+       to wait for Alpine to unhide it. Selecting the text means typing
+       replaces the current ticker instead of appending to it. */
+    edit() {
+      this.editing = true;
+      this.$nextTick(() => {
+        this.$refs.input.focus();
+        this.$refs.input.select();
+        this.search(this.$refs.input.value);
+      });
+    },
+
+    /* Escape or a click outside puts the heading back, discarding whatever was
+       half-typed - the page is still showing the company it always was. */
+    cancel() {
+      if (!this.editing) return;
+      this.editing = false;
+      this.results = [];
+      this.close();
+      this.$refs.input.value = this.$refs.input.defaultValue;
+    },
+
+    /* Enter takes the highlighted row, or the top one when the ticker was
+       typed in full and the arrows never touched. There is no form to submit
+       here, so the form pages' fall-through would just be a dead end. */
+    submit(event) {
+      event.preventDefault();
+      const result = this.results[this.highlighted] || this.results[0];
+      if (result) this.pick(result);
+    },
+
+    pick(result) {
+      const target = new URL(detailUrl.replace('__ID__', result.id), window.location.href);
+      // Opening the switcher pre-fills the current ticker, so the company
+      // already on screen is the first thing the dropdown offers. Picking it
+      // is not a navigation - close the box and leave the page alone.
+      if (target.pathname === window.location.pathname) return this.cancel();
+
+      // The hash is the open tab, and it rides along to the next company.
+      target.hash = window.location.hash;
+      window.location.href = target.href;
+    },
+  };
+}

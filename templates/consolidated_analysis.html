@@ -80,16 +80,44 @@
              placeholder="e.g. 1.25" class="field-input">
     </div>
   </div>
-  <div class="mt-4 flex items-center gap-2">
+  <div class="mt-4 flex flex-wrap items-center gap-2">
     <button type="submit" class="btn-primary">{{ m.icon("search", "h-4 w-4") }} Analyze</button>
+    {#
+      Fetches whatever isn't stored yet for the ticker and period in the form,
+      from the source the company was added with - Execute Commands' normal run,
+      without leaving the page. type="button", so Enter still means Analyze.
+
+      htmx posts the enclosing form's fields for a non-GET request, so this
+      reads the same inputs Analyze does; only the ticker and period matter.
+    #}
+    <button type="button" class="btn-secondary"
+            hx-post="{{ url_for('consolidated_analysis_update') }}"
+            hx-target="#analysis-update" hx-swap="innerHTML"
+            hx-disabled-elt="this"
+            title="Fetch statements not stored yet for this ticker and period, from the company's own data source">
+      {{ m.icon("refresh", "h-4 w-4") }} Update
+    </button>
+    {# Its own element so a finished Update can bring it in when the first rows arrive. #}
+    <span id="analysis-export" class="contents">
     {% if rows %}
     <a class="btn-secondary" href="{{ url_for('consolidated_analysis_csv') }}?ticker={{ ticker }}&period={{ period }}{% if from_date %}&from_date={{ from_date }}{% endif %}{% if to_date %}&to_date={{ to_date }}{% endif %}{% if conversion_multiplier is not none %}&conversion_multiplier={{ conversion_multiplier }}{% endif %}">
       {{ m.icon("download", "h-4 w-4") }} Export CSV
     </a>
     {% endif %}
+    </span>
   </div>
 </form>
 
+{# Update's progress card. Kept empty until then - no whitespace inside, or
+   `empty:hidden` never applies and its margin opens a gap above the results. #}
+<div id="analysis-update" class="mb-6 empty:hidden"></div>
+
+{#
+  What a finished Update re-renders: it fetches this same page and keeps only
+  this element, by id. So it has to stay one well-formed element - an unclosed
+  div in here would carry the rest of the page along with it.
+#}
+<div id="analysis-results">
 {% if error %}
 <div class="card mb-6 flex items-center gap-3 border-l-4 border-l-rose-500 p-4">
   {{ m.icon("x-circle", "h-5 w-5 text-rose-500 shrink-0") }}
@@ -193,8 +221,8 @@
     </table>
   </div>
 </div>
-</div>
 {% endif %}
+</div>
 
 {% elif not error %}
 <div class="card flex items-center gap-3 p-6 text-sm text-slate-500 dark:text-slate-400">
@@ -202,4 +230,5 @@
   <span>Enter a ticker above to see its full computed metric history.</span>
 </div>
 {% endif %}
+</div>
 {% endblock %}

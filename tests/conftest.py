@@ -63,9 +63,15 @@ def _clean_database(request):
     """
     Every test starts from an empty database. Deleting `companies` cascades
     (ON DELETE CASCADE) to the 4 statement tables, so one statement clears
-    everything. Skipped for tests that never touch the database (e.g.
-    pure-function unit tests) to avoid an unnecessary connection - note this
-    fixture deliberately does NOT take `test_engine` as a parameter, since
+    those. The portfolio tables hang off no company - a portfolio holds what you
+    own, not what you have ingested - so nothing cascades to them and they have
+    to be cleared by name, or one test's holdings become the next test's opening
+    balance. `portfolio_dividends` is keyed on the TICKER rather than a holding,
+    so it does not even cascade from `portfolio_holdings` the way sales do: left
+    out of this list, a dividend history outlives not just the test that wrote
+    it but the whole run. Skipped for tests that never touch the database
+    (e.g. pure-function unit tests) to avoid an unnecessary connection - note
+    this fixture deliberately does NOT take `test_engine` as a parameter, since
     that would itself add it to `request.fixturenames` below and defeat the
     check for every test.
     """
@@ -75,7 +81,18 @@ def _clean_database(request):
         return
     engine = request.getfixturevalue("test_engine")
     with engine.connect() as conn:
-        conn.execute(sa.text("DELETE FROM companies"))
+        # `schema_migrations` is cleared too: the test database gets its schema
+        # from tests/schema.sql fully-formed, never by running migrations, so an
+        # empty ledger is its true state - and it is what the baseline tests in
+        # test_migrations.py need to start from.
+        for table in (
+            "companies",
+            "portfolio_holdings",  # cascades to portfolio_sales
+            "portfolio_quotes",
+            "portfolio_dividends",
+            "schema_migrations",
+        ):
+            conn.execute(sa.text(f"DELETE FROM {table}"))
         conn.commit()
     yield
 

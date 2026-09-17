@@ -2,7 +2,7 @@ import csv
 import io
 from datetime import date
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.db.engine import get_connection
@@ -15,6 +15,8 @@ from app.db.repositories import (
     income_statements,
 )
 from app.query_types import OptionalDate, OptionalFloat
+from app.routers.commands import run_ingestion
+from app.services import jobs
 from app.services.consolidated_analysis import COLUMN_ORDER, NON_MONETARY_COLUMNS, build_consolidated_rows
 from app.templating import templates
 
@@ -108,6 +110,65 @@ def consolidated_analysis_csv(
     )
 
 
+@router.post("/consolidated-analysis/update", name="consolidated_analysis_update")
+async def consolidated_analysis_update(
+    request: Request,
+    ticker: str = Form(default=""),
+    period: str = Form(default="annual"),
+    conn=Depends(get_connection),
+):
+    """
+    Fetch the statements not stored yet for the ticker and period in the form -
+    Execute Commands' normal run, without leaving the analysis.
+
+    The source is the one the company was ADDED with rather than a choice made
+    here: a DART company updated through FMP fails on a profile FMP doesn't
+    have, and the analysis form has no business offering that mistake. For the
+    same reason a ticker that isn't stored yet is refused - adding a company is
+    where its source gets chosen, and that is Execute Commands' job.
+
+    A second click while the first fetch is still running shows that fetch's
+    card rather than racing it: both would find the same dates missing, and the
+    loser's insert would fail on the unique (company, date, period) key.
+    """
+    ticker = ticker.strip().upper()
+    period = period if period in ("annual", "quarter") else "annual"
+
+    def progress(job=None, error=None):
+        return templates.TemplateResponse(
+            request, "partials/analysis_update_progress.html", {"job": job, "error": error}
+        )
+
+    if not ticker:
+        return progress(error="Enter a ticker symbol.")
+
+    company = companies.fetch_from_ticker(conn, ticker)
+    if company is None:
+        return progress(
+            error=f"No company found with ticker '{ticker}'. Add it from Execute Commands, where its data source is chosen."
+        )
+
+    key = f"update:{company.ticker}:{period}"
+    job = jobs.registry.running(key)
+    if job is None:
+        source = company.data_source
+        job = jobs.registry.create(f"Update {company.ticker} ({period}, {source})", total=1, key=key)
+        jobs.run_in_background(run_ingestion(job, company.ticker, period, source))
+
+    return progress(job)
+
+
+@router.get("/consolidated-analysis/update/{job_id}", name="consolidated_analysis_update_progress")
+def consolidated_analysis_update_progress(request: Request, job_id: str):
+    """Same as Execute Commands' progress fragment, but the finished card refreshes the analysis."""
+    job = jobs.registry.get(job_id)
+    return templates.TemplateResponse(
+        request,
+        "partials/analysis_update_progress.html",
+        {"job": job, "error": None if job else "That job is no longer available."},
+    )
+
+
 @router.get("/fragments/company-search", name="company_search_fragment")
 def company_search_fragment(
     q: str = Query(default=""),
@@ -125,6 +186,10 @@ def company_search_fragment(
     return {
         "results": [
             {
+                # Only the metrics page's company switcher uses this, to build
+                # the /metrics/{id} link it navigates to - every other consumer
+                # of this endpoint keys off the ticker.
+                "id": company.id,
                 "ticker": company.ticker,
                 "name": company.name,
                 "exchange": company.stock_exchange_short_name,

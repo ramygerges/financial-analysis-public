@@ -16,9 +16,10 @@ compile; no JavaScript bundler.
 | **Execute Commands** | Fetch every statement FMP has for one ticker and store what's missing, with live progress. |
 | **Populate Companies** | Run FMP's stock screener and ingest all newly-discovered tickers concurrently. |
 | **Delete Statements** | Remove stored statements for a ticker/period, optionally within a fiscal-date range. |
-| **Consolidated Analysis** | ~50 computed metrics per fiscal date for one company, with an optional currency multiplier and CSV export. |
+| **Consolidated Analysis** | ~50 computed metrics per fiscal date for one company, with an optional currency multiplier and CSV export. **Update** fetches whatever that ticker and period are missing, from the source the company was added with (FMP, or DART for a Korean filer), and refreshes the table in place. |
 | **Company Screener** | ~20 filters over each company's latest fiscal period, sortable and paginated, with CSV export. |
 | **View Metrics** | Per-company trend charts, a DCF valuation, and raw statement tables. |
+| **My Portfolio** | Positions you own, built from individual purchase lots and priced from the last daily close. Shows price gain and total return (price plus dividends received), in the local currency and USD. |
 
 ## Setup
 
@@ -74,15 +75,105 @@ python -m app.cli screen --roce-min 15 --pe-max 20 --limit 20
 
 ## The database schema is fixed
 
-The five tables (`companies`, `income_statements`, `balance_sheets`,
+The five statement tables (`companies`, `income_statements`, `balance_sheets`,
 `cash_flow_statements`, `financial_metrics`) already exist and are **never**
-created or altered by this application.
+created or altered by this application. The two portfolio tables
+(`portfolio_holdings`, `portfolio_quotes`) are newer, but the rule is the same:
+they are created by running a migration yourself, not by the app.
 
 - `app/db/tables.py` *describes* the schema so queries can be built against it.
-  It is never passed to `create_all()` or any other DDL, anywhere.
+  It is never passed to `create_all()` or any other DDL from a request. The one
+  piece of DDL the application issues is the migration ledger, created by
+  `financial-analysis migrate` - a command you type, never a page you load.
 - `tests/schema.sql` is the only table-creating SQL in the repo, and it only
   ever runs against the disposable test database described below.
 - `tests/test_schema_drift.py` fails if those two descriptions ever diverge.
+
+### Migrations
+
+`migrations/` holds **one file**, `001_initial_schema.sql`: the entire schema,
+including the `schema_migrations` ledger itself. The incremental migrations that
+came before it were squashed into it - their effects are all folded in, but the
+step-by-step history is gone, which is the trade a squash always makes.
+
+Two properties make it safe to point at a database that already exists:
+
+- **Every statement is `CREATE TABLE IF NOT EXISTS`**, so it creates what is
+  missing and leaves the rest alone.
+- **It records itself.** The last statement writes its own ledger row, so
+  `mysql -u "$DB_USER" -p "$DB_NAME" < migrations/001_initial_schema.sql` leaves
+  a correctly-recorded database with no further step. That row's checksum is
+  NULL - a file cannot contain its own hash - and `migrate-status` shows it as
+  `[self-recorded; checksum not verified]`. Applying it through the CLI instead
+  fills the real checksum in.
+
+The one thing it **cannot** do: MySQL has no `ADD COLUMN IF NOT EXISTS`, so it
+can create a missing table but not a missing column on a table that already
+exists. `financial-analysis migrate` re-checks the schema after applying and
+fails loudly, naming the column, if anything is still missing.
+
+A `schema_migrations` ledger records what this database has had, and two CLI
+commands manage it:
+
+```bash
+financial-analysis migrate-status
+```
+
+Read-only. Reports every migration as one of:
+
+| State | Meaning |
+| --- | --- |
+| `applied` | Recorded in the ledger. Nothing to do. |
+| `PENDING` | Not applied. `migrate` will run it. |
+| `unrecorded` | Already applied, but not recorded - the normal state of a database that predates the ledger. Needs `--baseline`. |
+| `UNKNOWN` | Not recorded, and it has no probe, so the schema cannot be asked whether it ran. |
+
+```bash
+financial-analysis migrate            # apply what is pending
+financial-analysis migrate --baseline # record what is already applied, without running it
+financial-analysis migrate --dry-run  # either of the above, but change nothing
+```
+
+**On a database that predates the ledger, run `migrate-status` first.** Its
+ledger is empty, so a migration that has already been applied looks unapplied. To
+tell the two cases apart, each migration carries a *probe*: a read-only question
+to the live schema that answers "has this already been applied?". The initial
+schema's probe checks every declared table **and column**, so a database that is
+merely close does not get quietly marked complete.
+
+- Reported `unrecorded` (schema already complete): `financial-analysis migrate --baseline`.
+- Reported `PENDING` (something is genuinely missing): `financial-analysis migrate`.
+
+`migrate` refuses to run while unrecorded migrations exist, and points you at
+`--baseline`, rather than failing partway down the list.
+
+After a squash, rows naming a file that no longer exists are listed by
+`migrate-status` as orphans. Nothing reads them; deleting them is optional.
+
+Adding a migration later means adding its probe in `app/db/migrations.py`;
+`tests/test_migrations.py` fails if one is missing, and separately fails if
+`001_initial_schema.sql` drifts from `app/db/tables.py` or `tests/schema.sql`.
+
+Migrations are **not** atomic, and cannot be: MySQL commits DDL implicitly, so a
+file whose second statement fails leaves the first applied. The ledger row is
+written only on full success, so a partial failure stays outstanding rather than
+being wrongly marked done.
+
+The schema is now written down in three places - `app/db/tables.py` (to build
+queries against), `tests/schema.sql` (to create the test database) and
+`migrations/001_initial_schema.sql` (to create a real one). `test_schema_drift.py`
+and `test_migrations.py` between them fail if any of the three disagree.
+
+### Knowing when a database is behind
+
+`app/db/schema_check.py` compares the live database against `app/db/tables.py`
+on every dashboard load and once at startup. A missing table or column, or an
+outstanding migration, is named on the dashboard's status card and in the
+startup log, with the command that fixes it. It is read-only and never raises -
+it reports what to run, it never runs it.
+
+Before this existed the only symptom of a behind database was a 500 mid-request
+on whichever page first touched the missing column.
 
 ## Testing
 
@@ -131,10 +222,12 @@ against any database other than the throwaway one.
 ```
 app/
   config.py              settings, validated at startup
-  models.py              five plain dataclasses, one per table
+  models.py              one plain dataclass per table
   db/
     engine.py            pooled engine
     tables.py            schema description (never DDL)
+    migrations.py        the migrations/ ledger and runner (CLI only)
+    schema_check.py      is the live database up to date? (read-only)
     repositories/        all SQL lives here, including screener.py
   services/
     fmp_client.py        async FMP client: timeouts, retries, bounded concurrency
@@ -142,6 +235,8 @@ app/
     ingestion.py         fetch-and-store orchestration
     consolidated_analysis.py   the per-fiscal-date metric engine (pure)
     dcf_valuation.py     perpetuity-growth DCF (pure)
+    portfolio.py         lot -> position valuation, total return (pure)
+    portfolio_refresh.py daily closes, FX and dividends for the portfolio
     jobs.py              in-process job/progress tracking
   routers/               one module per page
   cli.py                 Typer commands

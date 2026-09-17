@@ -1,9 +1,13 @@
 {% import "_macros.html" as m %}
 {# Polls itself while the job is running; the swapped-in terminal version has no
-   hx-* attributes, so polling stops without any client-side bookkeeping. #}
+   hx-* attributes, so polling stops without any client-side bookkeeping.
+
+   Another page can reuse this card by extending it: `poll_url` is where it
+   polls, and `after_card` renders beneath the job's card, inside the element
+   the polling replaces. See partials/analysis_update_progress.html. #}
 <div id="job-progress"
      {% if job and not job.is_terminal %}
-     hx-get="{{ url_for('job_progress_fragment', job_id=job.id) }}"
+     hx-get="{% block poll_url %}{{ url_for('job_progress_fragment', job_id=job.id) }}{% endblock %}"
      hx-trigger="every 1s"
      hx-swap="outerHTML"
      {% endif %}>
@@ -76,5 +80,6 @@
       {% endfor %}
     </div>
   </div>
+  {% block after_card %}{% endblock %}
   {% endif %}
 </div>

@@ -206,10 +206,12 @@ def calculate_row(
 
     # --- FCF net of the average of D&A and capex (needs a cash flow statement) ---
     # D&A is nullable since DART, which reports a single "adjustments" line in the
-    # cash flow statement rather than itemising depreciation. Treating a missing
-    # D&A as zero would halve the deduction and inflate every figure derived from
-    # it, so anything that needs D&A reports "N/A" instead of a plausible wrong
-    # number. FMP payloads always carry it, so FMP-sourced rows are unaffected.
+    # cash flow statement rather than itemising depreciation. `dart_notes` recovers
+    # it from the filing's notes for annual periods, but quarterly DART rows and
+    # years with no such note still have none. Treating a missing D&A as zero would
+    # halve the deduction and inflate every figure derived from it, so anything
+    # that needs D&A reports "N/A" instead of a plausible wrong number. FMP
+    # payloads always carry it, so FMP-sourced rows are unaffected.
     if cf_data and _v(cf_data, "operating_cash_flow") is not None and _v(cf_data, "depreciation_and_amortization") is not None:
         da_capex_avg = (abs(_v(cf_data, "depreciation_and_amortization")) + abs(_v(cf_data, "capital_expenditure") or 0)) / 2
         fcf_da_capex = safe_multiply(_v(cf_data, "operating_cash_flow") - da_capex_avg, conversion_multiplier)

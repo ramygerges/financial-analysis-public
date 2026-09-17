@@ -206,3 +206,52 @@ class TestDeleteStatementsAutocomplete:
             response = await ac.get("/delete-statements")
         assert 'hx-trigger="change"' in response.text
         assert "delete-fiscal-dates" in response.text
+
+
+class TestMetricsCompanySwitcher:
+    """
+    Same component again, this time as the View Metrics heading. Every tab on
+    that page is one company's data, and until this existed changing which
+    company meant going back to the list - so the heading itself became the
+    picker, and picking navigates rather than filling a field.
+    """
+
+    async def test_results_carry_the_company_id(self, client, seeded):
+        """The only consumer that needs it: /metrics/{id} is keyed by id, not ticker."""
+        async with client as ac:
+            response = await ac.get("/fragments/company-search", params={"q": "AAPL"})
+        result = response.json()["results"][0]
+        assert result["id"] == companies.fetch_from_ticker(seeded, "AAPL").id
+
+    async def test_the_heading_renders_the_switcher(self, client, seeded):
+        company = companies.fetch_from_ticker(seeded, "AAPL")
+        async with client as ac:
+            response = await ac.get(f"/metrics/{company.id}")
+        assert response.status_code == 200
+        assert "tickerSwitcher(" in response.text
+
+    async def test_it_gets_the_detail_route_with_an_id_placeholder(self, client, seeded):
+        """
+        The component builds the destination by substituting `__ID__`, so the
+        path itself stays url_for's business rather than being hardcoded in JS.
+        """
+        company = companies.fetch_from_ticker(seeded, "AAPL")
+        async with client as ac:
+            response = await ac.get(f"/metrics/{company.id}")
+        assert "/metrics/__ID__" in response.text
+
+    async def test_the_open_tab_is_kept_in_the_hash(self, client, seeded):
+        """
+        What makes switching from the heading worth having: land on Valuation
+        for one company and the next one opens on Valuation too, instead of
+        bouncing back to Trends.
+        """
+        company = companies.fetch_from_ticker(seeded, "AAPL")
+        async with client as ac:
+            response = await ac.get(f"/metrics/{company.id}")
+        body = response.text
+        assert "location.hash.slice(1)" in body
+        assert "history.replaceState" in body
+        # Every tab key the buttons set must also be one the hash can restore.
+        for key in ["trends", "valuation", "metrics", "income", "balance", "cashflow"]:
+            assert f'"{key}"' in body

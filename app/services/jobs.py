@@ -45,6 +45,9 @@ class Job:
     error: str | None = None
     started_at: datetime = field(default_factory=datetime.now)
     finished_at: datetime | None = None
+    # What the job is doing, for a caller that must not start the same work
+    # twice at once - see `JobRegistry.running`. None for jobs that don't care.
+    key: str | None = None
 
     @property
     def is_terminal(self) -> bool:
@@ -72,8 +75,8 @@ class JobRegistry:
         self._jobs: dict[str, Job] = {}
         self._max_jobs = max_jobs
 
-    def create(self, title: str, total: int = 0) -> Job:
-        job = Job(id=uuid.uuid4().hex[:12], title=title, total=total)
+    def create(self, title: str, total: int = 0, key: str | None = None) -> Job:
+        job = Job(id=uuid.uuid4().hex[:12], title=title, total=total, key=key)
         self._jobs[job.id] = job
         while len(self._jobs) > self._max_jobs:
             self._jobs.pop(next(iter(self._jobs)))
@@ -81,6 +84,10 @@ class JobRegistry:
 
     def get(self, job_id: str) -> Job | None:
         return self._jobs.get(job_id)
+
+    def running(self, key: str) -> Job | None:
+        """The unfinished job doing `key`, if one is still under way."""
+        return next((job for job in self._jobs.values() if job.key == key and not job.is_terminal), None)
 
     def recent(self, limit: int = 5) -> list[Job]:
         return sorted(self._jobs.values(), key=lambda j: j.started_at, reverse=True)[:limit]

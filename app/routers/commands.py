@@ -27,20 +27,34 @@ def commands_page(request: Request):
     )
 
 
-async def _run_ingestion(
+async def run_ingestion(
     job: jobs.Job, ticker: str, period: str, source: str = providers.FMP, replace: bool = False
 ) -> None:
-    """Background worker. Uses its own connection - the request's is long gone."""
+    """
+    Background worker. Uses its own connection - the request's is long gone.
+
+    Public because Consolidated Analysis' Update runs it too, so a fetch started
+    from that page logs exactly what one started here does.
+    """
     job.state = jobs.JobState.RUNNING
     job.log(f"Fetching {period} statements for {ticker} from {providers.describe(source)}…")
     if source == providers.DART:
         # Worth saying up front rather than leaving the operator to wonder why
-        # eight consolidated-analysis columns came back empty.
+        # some consolidated-analysis columns came back empty - and, now that the
+        # notes are read too, why a DART ingest takes noticeably longer than it
+        # used to.
         job.log(
-            "DART publishes filings only, so financial metrics are computed from the "
-            "statements and depreciation is unavailable.",
+            "DART publishes filings only, so financial metrics are computed from the statements.",
             "info",
         )
+        if period == "annual":
+            job.log(
+                "Reading depreciation from each year's filing notes — one extra document "
+                "per fiscal year, so this takes a minute or so longer.",
+                "info",
+            )
+        else:
+            job.log("Depreciation is annual-only: quarterly filings report it year-to-date.", "info")
 
     try:
         async with providers.open_provider(source) as client:
@@ -142,7 +156,7 @@ async def commands_run(
     replacing = bool(replace)
     title = f"Populate {ticker} ({period}, {source}{', replace' if replacing else ''})"
     job = jobs.registry.create(title, total=1)
-    jobs.run_in_background(_run_ingestion(job, ticker, period, source, replacing))
+    jobs.run_in_background(run_ingestion(job, ticker, period, source, replacing))
 
     return templates.TemplateResponse(request, "partials/job_progress.html", {"job": job})
 

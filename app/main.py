@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from app.db.engine import dispose_engine, get_engine
+from app.db.schema_check import log_startup_report
 from app.routers import (
     commands,
     consolidated_analysis,
@@ -11,6 +12,7 @@ from app.routers import (
     delete_statements,
     metrics,
     populate_companies,
+    portfolio,
     screener,
 )
 from app.security import SameOriginMiddleware
@@ -18,7 +20,12 @@ from app.security import SameOriginMiddleware
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    get_engine()  # warm the connection pool
+    engine = get_engine()  # warm the connection pool
+    # Warns, never refuses to start. A missing migration used to surface as a
+    # 500 mid-request on whichever page happened to touch the missing column;
+    # this names it in the log at boot, and the dashboard card explains it. The
+    # app still has to come up for that card to be readable.
+    log_startup_report(engine)
     yield
     dispose_engine()
 
@@ -35,3 +42,4 @@ app.include_router(delete_statements.router)
 app.include_router(consolidated_analysis.router)
 app.include_router(screener.router)
 app.include_router(metrics.router)
+app.include_router(portfolio.router)

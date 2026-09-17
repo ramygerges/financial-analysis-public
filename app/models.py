@@ -229,3 +229,95 @@ class FinancialMetrics:
     capex_per_share: float | None = None
     created: datetime | None = None
     id: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioHolding:
+    """
+    One LOT you own, not one position: two purchases of the same ticker are two
+    of these, and the portfolio page totals them. Merging at entry would discard
+    the purchase dates.
+
+    `average_purchase_price` is in the security's own trading currency - the
+    currency you actually paid in - and is never converted for storage. Only the
+    gain is expressed in USD, and only for display.
+    """
+
+    ticker: str
+    purchase_date: date
+    average_purchase_price: float
+    shares: float
+    # USD per 1 unit of the security's currency ON `purchase_date`. None until a
+    # refresh has looked it up, or when no rate could be found for that date.
+    purchase_usd_rate: float | None = None
+    created: datetime | None = None
+    id: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioQuote:
+    """
+    Cached market data for one ticker, shared by every lot of it.
+
+    Every field but `ticker` and `fetched_at` is optional, because a refresh
+    that fails is still worth recording: the row keeps `error` and the previous
+    values, so the page can say when it last had good data instead of silently
+    showing a stale number as current.
+    """
+
+    ticker: str
+    fetched_at: datetime
+    name: str | None = None
+    currency: str | None = None
+    last_close: float | None = None
+    last_close_date: date | None = None
+    usd_rate: float | None = None
+    next_dividend_date: date | None = None
+    last_dividend_date: date | None = None
+    # Per share, own currency, trailing 365 days. None = never paid a dividend;
+    # 0 = has paid before, but nothing in the last year.
+    dividend_ttm: float | None = None
+    dividend_ttm_payments: int = 0
+    next_dividend_amount: float | None = None
+    error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DividendPayment:
+    """
+    One dividend, per share, in the security's own currency.
+
+    `ex_date` is what decides entitlement: a lot receives this payment only if
+    it was bought BEFORE this date. `usd_rate` is the rate on that day, so the
+    income converts at the rate it was actually worth.
+    """
+
+    ticker: str
+    ex_date: date
+    amount: float
+    usd_rate: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class LotSale:
+    """
+    Shares sold out of one lot.
+
+    `price` is per share in the security's own currency - the same units as the
+    lot's purchase price, so realised gain is a direct subtraction. `usd_rate`
+    is the rate on `sold_on`, so proceeds convert at what they were worth when
+    received rather than at today's rate.
+    """
+
+    holding_id: int
+    sold_on: date
+    shares: float
+    price: float
+    usd_rate: float | None = None
+    created: datetime | None = None
+    id: int | None = None
+
+    @property
+    def proceeds(self) -> float:
+        """In the security's own currency."""
+        return self.shares * self.price

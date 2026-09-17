@@ -26,6 +26,11 @@ dependencies = [
 pdf = [
     "pdfplumber>=0.11",
 ]
+# Only needed by scripts/probe_ibkr_dividends.py, a one-off diagnostic. Nothing
+# in app/ imports it, and the portfolio page works without it.
+ibkr = [
+    "ib_async>=2.0",
+]
 dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",

@@ -16,6 +16,7 @@ import asyncio
 import typer
 
 from app.config import get_settings
+from app.db import migrations, schema_check
 from app.db.engine import get_engine
 from app.db.repositories import screener
 from app.db.repositories.screener import ScreenerFilters
@@ -175,6 +176,210 @@ def screen(
             f"{row['ticker']:<10} {row['market_cap'] or 0:>18,} {fmt(row['pe_ratio']):>8} "
             f"{fmt(row['ev_oi']):>8} {fmt(row['roce']):>8}  {row['name'][:40]}"
         )
+
+
+# ------------------------------------------------------------------ migrations
+
+
+_STATE_LABEL = {
+    migrations.State.APPLIED: ("applied", typer.colors.GREEN),
+    migrations.State.PENDING: ("PENDING", typer.colors.YELLOW),
+    migrations.State.UNRECORDED: ("unrecorded", typer.colors.CYAN),
+    migrations.State.UNKNOWN: ("UNKNOWN", typer.colors.RED),
+}
+
+
+def _print_status(entries) -> None:
+    for entry in entries:
+        label, colour = _STATE_LABEL[entry.state]
+        detail = ""
+        if entry.state is migrations.State.APPLIED:
+            detail = f"  {entry.applied_at:%Y-%m-%d %H:%M}"
+            if entry.baselined:
+                detail += " (baselined)"
+            if entry.checksum_changed:
+                detail += typer.style("  [file changed since it was applied]", fg=typer.colors.YELLOW)
+            elif not entry.checksum_recorded:
+                detail += typer.style("  [self-recorded; checksum not verified]", fg=typer.colors.BRIGHT_BLACK)
+        typer.echo(f"  {typer.style(label, fg=colour):<22} {entry.filename}{detail}")
+
+
+@cli.command("migrate-status")
+def migrate_status():
+    """
+    Show which migrations this database has had.
+
+    Read-only: it does not create the ledger, so it is safe to point at anything.
+    """
+    with get_engine().connect() as conn:
+        entries = migrations.status(conn)
+        has_ledger = migrations.ledger_exists(conn)
+        orphans = migrations.orphaned(conn)
+
+    if not entries:
+        typer.echo("No migrations found in migrations/.")
+        return
+
+    if not has_ledger:
+        typer.secho(
+            "No migration ledger on this database yet - state below is inferred from the schema itself.",
+            fg=typer.colors.YELLOW,
+        )
+    _print_status(entries)
+
+    pending = [e for e in entries if e.state in (migrations.State.PENDING, migrations.State.UNKNOWN)]
+    unrecorded = [e for e in entries if e.state is migrations.State.UNRECORDED]
+
+    typer.echo("")
+    if pending:
+        typer.secho(f"{len(pending)} to apply:  financial-analysis migrate", fg=typer.colors.YELLOW)
+    if unrecorded:
+        typer.secho(
+            f"{len(unrecorded)} already applied but unrecorded (this database predates the ledger):"
+            "  financial-analysis migrate --baseline",
+            fg=typer.colors.CYAN,
+        )
+    if not pending and not unrecorded:
+        typer.secho("Up to date.", fg=typer.colors.GREEN)
+
+    if orphans:
+        # The normal aftermath of a squash. Nothing reads these rows; saying so
+        # is better than leaving them to be discovered and puzzled over.
+        typer.secho(
+            f"\n{len(orphans)} ledger row(s) name a migration no longer in migrations/ "
+            "(expected after a squash; harmless):",
+            fg=typer.colors.BRIGHT_BLACK,
+        )
+        for name in orphans:
+            typer.secho(f"  {name}", fg=typer.colors.BRIGHT_BLACK)
+
+
+@cli.command("migrate")
+def migrate(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would run, change nothing."),
+    baseline: bool = typer.Option(
+        False,
+        "--baseline",
+        help="Record migrations the schema shows are ALREADY applied, without running them. "
+        "For a database that predates the ledger.",
+    ),
+    force_unknown: bool = typer.Option(
+        False,
+        "--force-unknown",
+        help="Also run migrations with no probe, which cannot be checked against the schema first.",
+    ),
+):
+    """
+    Apply the migrations in migrations/ that this database has not had.
+
+    The only command in this application that runs DDL. Nothing served over HTTP
+    creates or alters a table.
+    """
+    engine = get_engine()
+    with engine.connect() as conn:
+        entries = migrations.status(conn)
+
+        if baseline:
+            targets = [e for e in entries if e.state is migrations.State.UNRECORDED]
+            if not targets:
+                typer.secho("Nothing to baseline - no migration is applied-but-unrecorded.", fg=typer.colors.GREEN)
+                raise typer.Exit()
+
+            typer.echo("These are already applied according to the schema, and will be RECORDED, not run:")
+            for entry in targets:
+                typer.echo(f"  {entry.filename}")
+            if dry_run:
+                typer.secho("\n--dry-run: nothing written.", fg=typer.colors.YELLOW)
+                raise typer.Exit()
+
+            migrations.ensure_ledger(conn)
+            for entry in targets:
+                migrations.record(conn, entry.migration, baselined=True)
+            typer.secho(f"\nRecorded {len(targets)} migration(s) as already applied.", fg=typer.colors.GREEN)
+            raise typer.Exit()
+
+        unrecorded = [e for e in entries if e.state is migrations.State.UNRECORDED]
+        if unrecorded:
+            # Running these would fail on a duplicate column or an existing
+            # table, so stop before touching anything rather than half-way
+            # through the list.
+            typer.secho(
+                f"{len(unrecorded)} migration(s) have already been applied but are not recorded:",
+                fg=typer.colors.RED,
+            )
+            for entry in unrecorded:
+                typer.echo(f"  {entry.filename}")
+            typer.secho(
+                "\nRun `financial-analysis migrate --baseline` first to record them, then migrate again.",
+                fg=typer.colors.YELLOW,
+            )
+            raise typer.Exit(code=1)
+
+        unknown = [e for e in entries if e.state is migrations.State.UNKNOWN]
+        if unknown and not force_unknown:
+            typer.secho(
+                f"{len(unknown)} migration(s) have no probe, so whether they have already run "
+                "cannot be checked against the schema:",
+                fg=typer.colors.RED,
+            )
+            for entry in unknown:
+                typer.echo(f"  {entry.filename}")
+            typer.secho(
+                "\nAdd a probe in app/db/migrations.py, or re-run with --force-unknown if you are "
+                "certain they have not run.",
+                fg=typer.colors.YELLOW,
+            )
+            raise typer.Exit(code=1)
+
+        targets = [e for e in entries if e.state in (migrations.State.PENDING, migrations.State.UNKNOWN)]
+        if not targets:
+            typer.secho("Up to date - nothing to apply.", fg=typer.colors.GREEN)
+            raise typer.Exit()
+
+        typer.echo(f"{len(targets)} migration(s) to apply, in order:")
+        for entry in targets:
+            typer.echo(f"  {entry.filename}")
+        if dry_run:
+            typer.secho("\n--dry-run: nothing applied.", fg=typer.colors.YELLOW)
+            raise typer.Exit()
+
+        migrations.ensure_ledger(conn)
+        typer.echo("")
+        for entry in targets:
+            try:
+                count = migrations.apply(conn, entry.migration)
+            except Exception as exc:
+                # MySQL commits DDL implicitly, so a failure part-way through a
+                # file leaves what ran in place and nothing recorded. Say so -
+                # the next run will report it as still outstanding.
+                typer.secho(f"  FAILED  {entry.filename}: {exc}", fg=typer.colors.RED)
+                typer.secho(
+                    "\nStopped. Any statements before the failing one in that file HAVE been applied "
+                    "(MySQL commits DDL implicitly) and it is NOT recorded as applied. "
+                    "Fix it, then run `financial-analysis migrate-status`.",
+                    fg=typer.colors.YELLOW,
+                )
+                raise typer.Exit(code=1)
+            typer.secho(f"  applied {entry.filename} ({count} statement(s))", fg=typer.colors.GREEN)
+
+        typer.secho(f"\nApplied {len(targets)} migration(s).", fg=typer.colors.GREEN)
+
+        # The squashed schema is all CREATE TABLE IF NOT EXISTS, which cannot add
+        # a COLUMN to a table that already exists - MySQL has no
+        # `ADD COLUMN IF NOT EXISTS`. So "applied" is not the same as "correct",
+        # and the only honest thing is to look again and say what is still wrong.
+        report = schema_check.check(conn)
+        if report.has_schema_gap:
+            typer.secho(
+                "\nBUT THE SCHEMA IS STILL INCOMPLETE - these could not be created by a "
+                "CREATE TABLE IF NOT EXISTS, and need adding by hand:",
+                fg=typer.colors.RED,
+            )
+            for name in report.missing_tables:
+                typer.echo(f"  missing table:  {name}")
+            for name in report.missing_columns:
+                typer.echo(f"  missing column: {name}")
+            raise typer.Exit(code=1)
 
 
 if __name__ == "__main__":

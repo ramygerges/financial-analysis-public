@@ -15,9 +15,54 @@
 {% else %}
 <div class="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-700">
   <div>
+    {#
+      The heading doubles as the company switcher: every tab below is one
+      company's data, so going back to the list just to change which company
+      that is was the long way round. Clicking the name swaps it for the same
+      autocomplete the forms use, and picking a suggestion navigates.
+    #}
     <div class="flex items-center gap-2">
-      <h1 class="text-2xl font-semibold tracking-tight">{{ company.name }}</h1>
-      <span class="font-mono text-sm text-slate-400">{{ company.ticker }}</span>
+      <div class="relative"
+           x-data="tickerSwitcher('{{ url_for('company_search_fragment') }}', '{{ url_for('metrics_detail_page', company_id='__ID__') }}')"
+           @click.outside="cancel()" @keydown.escape="cancel()">
+        {# The h1 wraps the button rather than the other way round - a heading
+           is not phrasing content and cannot live inside a button. #}
+        <h1 x-show="!editing" class="text-2xl font-semibold tracking-tight">
+          <button type="button" @click="edit()" title="Switch company"
+                  class="group -mx-2 flex items-center gap-2 rounded-lg px-2 py-0.5 text-left transition-colors hover:bg-slate-100 dark:hover:bg-slate-700/50">
+            <span>{{ company.name }}</span>
+            <span class="shrink-0 font-mono text-sm font-normal text-slate-400">{{ company.ticker }}</span>
+            {{ m.icon("chevron-down", "h-4 w-4 shrink-0 text-slate-300 transition-colors group-hover:text-slate-500 dark:text-slate-600 dark:group-hover:text-slate-300") }}
+          </button>
+        </h1>
+
+        <div x-show="editing" x-cloak>
+          <input type="text" value="{{ company.ticker }}" autocomplete="off" spellcheck="false"
+                 aria-label="Switch company" placeholder="Search by ticker or name&hellip;"
+                 class="field-input w-72 !py-1 text-base"
+                 x-ref="input"
+                 @input.debounce.200ms="search($event.target.value)"
+                 @keydown.arrow-down.prevent="move(1)"
+                 @keydown.arrow-up.prevent="move(-1)"
+                 @keydown.enter="submit($event)">
+
+          <ul x-show="open && results.length" x-cloak
+              class="absolute z-30 mt-1 max-h-72 w-96 min-w-full overflow-y-auto rounded-lg
+                     border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-600 dark:bg-slate-800">
+            <template x-for="(result, index) in results" :key="result.ticker">
+              <li>
+                <button type="button" @click="pick(result)" @mouseenter="highlighted = index"
+                        :class="index === highlighted ? 'bg-brand-50 dark:bg-slate-700' : ''"
+                        class="flex w-full items-baseline gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm">
+                  <span class="shrink-0 font-mono font-medium" x-text="result.ticker"></span>
+                  <span class="shrink-0 text-slate-400">-</span>
+                  <span class="truncate text-slate-600 dark:text-slate-300" x-text="result.name"></span>
+                </button>
+              </li>
+            </template>
+          </ul>
+        </div>
+      </div>
       {% if company.seen %}{{ m.badge("Seen", "slate") }}{% endif %}
     </div>
     <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
@@ -31,16 +76,26 @@
   </div>
 </div>
 
-<div x-data="{ tab: 'trends' }">
+{% set tabs = [
+  ('trends', 'Trends', None),
+  ('valuation', 'Valuation', None),
+  ('metrics', 'Financial Metrics', metrics | length),
+  ('income', 'Income Statement', income_statements | length),
+  ('balance', 'Balance Sheet', balance_sheets | length),
+  ('cashflow', 'Cash Flow', cash_flow_statements | length),
+] %}
+{#
+  The open tab lives in the hash so switching company from the heading above
+  lands on the tab you were reading, rather than dropping you back on Trends.
+  Read in x-data rather than x-init, which would paint Trends first; an
+  unrecognised hash falls back to Trends instead of showing nothing at all.
+  replaceState, not push - the back button belongs to the company you came
+  from, not to the last six tabs you clicked.
+#}
+<div x-data='{ tab: {{ tabs | map(attribute=0) | list | tojson }}.includes(location.hash.slice(1)) ? location.hash.slice(1) : "trends" }'
+     x-init="$watch('tab', value => history.replaceState(null, '', '#' + value))">
   <div class="mb-4 flex gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1 dark:bg-slate-800" role="tablist">
-    {% for key, label, count in [
-      ('trends', 'Trends', None),
-      ('valuation', 'Valuation', None),
-      ('metrics', 'Financial Metrics', metrics | length),
-      ('income', 'Income Statement', income_statements | length),
-      ('balance', 'Balance Sheet', balance_sheets | length),
-      ('cashflow', 'Cash Flow', cash_flow_statements | length),
-    ] %}
+    {% for key, label, count in tabs %}
     <button @click="tab = '{{ key }}'"
             :class="tab === '{{ key }}' ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white' : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'"
             class="whitespace-nowrap rounded-md px-3.5 py-1.5 text-sm font-medium transition-colors">

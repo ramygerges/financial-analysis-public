@@ -229,3 +229,67 @@ CREATE TABLE financial_metrics (
     FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE,
     UNIQUE (company_id, fiscal_date, period)
 );
+
+-- Portfolio: the only tables here not tied to `companies`. What you own is not
+-- the same set as what you have ingested statements for, so `ticker` is a plain
+-- column rather than a foreign key and nothing cascades.
+CREATE TABLE portfolio_holdings (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    ticker VARCHAR(50) NOT NULL,
+    purchase_date DATE NOT NULL,
+    average_purchase_price DECIMAL(20,6) NOT NULL,
+    shares DECIMAL(20,6) NOT NULL,
+    purchase_usd_rate DECIMAL(20,10),
+    created TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX (ticker)
+);
+
+CREATE TABLE portfolio_quotes (
+    ticker VARCHAR(50) PRIMARY KEY,
+    name VARCHAR(255),
+    currency VARCHAR(10),
+    last_close DECIMAL(20,6),
+    last_close_date DATE,
+    usd_rate DECIMAL(20,10),
+    next_dividend_date DATE,
+    last_dividend_date DATE,
+    dividend_ttm DECIMAL(20,6),
+    dividend_ttm_payments INT NOT NULL DEFAULT 0,
+    next_dividend_amount DECIMAL(20,6),
+    fetched_at DATETIME NOT NULL,
+    error VARCHAR(255)
+);
+
+-- The migration ledger (see app/db/migrations.py). Created here for the test
+-- database; on a real database `financial-analysis migrate` creates it itself,
+-- since a ledger cannot record the migration that would have created it.
+CREATE TABLE schema_migrations (
+    filename VARCHAR(255) PRIMARY KEY,
+    applied_at DATETIME NOT NULL,
+    checksum VARCHAR(64),
+    baselined BOOLEAN NOT NULL DEFAULT 0
+);
+
+-- Every dividend a held ticker has paid, so each lot can be credited with only
+-- the payments that went ex after it was bought (see migrations/004).
+CREATE TABLE portfolio_dividends (
+    ticker VARCHAR(50) NOT NULL,
+    ex_date DATE NOT NULL,
+    amount DECIMAL(20,6) NOT NULL,
+    usd_rate DECIMAL(20,10),
+    PRIMARY KEY (ticker, ex_date)
+);
+
+-- Sales recorded against a specific lot (see migrations/005). A lot is never
+-- shortened in place; what remains is `shares` minus the sales here.
+CREATE TABLE portfolio_sales (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    holding_id INT NOT NULL,
+    sold_on DATE NOT NULL,
+    shares DECIMAL(20,6) NOT NULL,
+    price DECIMAL(20,6) NOT NULL,
+    usd_rate DECIMAL(20,10),
+    created TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (holding_id) REFERENCES portfolio_holdings(id) ON DELETE CASCADE,
+    INDEX (holding_id)
+);

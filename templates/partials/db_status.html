@@ -1,4 +1,10 @@
 {% import "_macros.html" as m %}
+{#
+  Two questions, not one: can we reach the database, and does it have the schema
+  this build expects. The second used to have no answer anywhere - a database
+  missing a migration looked perfectly healthy here and then 500'd on whichever
+  page first touched the missing column.
+#}
 <div class="flex items-center gap-3">
   {% if status.connected %}
     {{ m.icon("check-circle", "h-8 w-8 text-emerald-500 shrink-0") }}
@@ -17,3 +23,52 @@
     </div>
   {% endif %}
 </div>
+
+{% if schema and not schema.ok %}
+{#
+  Amber, not red: everything the missing migration doesn't touch still works, so
+  this is "do this next", not "the app is down". A genuine structural gap
+  (a missing table or column) is called out separately below, because that one
+  WILL fail at runtime.
+#}
+<div class="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-900/50 dark:bg-amber-900/20">
+  <div class="flex items-start gap-2.5">
+    {{ m.icon("info-circle", "h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400") }}
+    <div class="min-w-0 flex-1">
+      <p class="text-sm font-medium text-amber-900 dark:text-amber-200">{{ schema.summary }}</p>
+
+      {% if schema.missing_tables or schema.missing_columns %}
+      <p class="mt-1 text-xs text-amber-800 dark:text-amber-300">
+        Missing from the database, so any page that reads them will fail:
+        <span class="font-mono">{{ (schema.missing_tables + schema.missing_columns) | join(", ") }}</span>
+      </p>
+      {% endif %}
+
+      {% if schema.pending_migrations %}
+      <p class="mt-1 text-xs text-amber-800 dark:text-amber-300">
+        Not applied: <span class="font-mono">{{ schema.pending_migrations | join(", ") }}</span>
+      </p>
+      {% endif %}
+
+      {% if schema.unrecorded_migrations %}
+      <p class="mt-1 text-xs text-amber-800 dark:text-amber-300">
+        Already applied but not recorded &mdash; this database predates the migration ledger:
+        <span class="font-mono">{{ schema.unrecorded_migrations | join(", ") }}</span>
+      </p>
+      {% endif %}
+
+      {% if schema.remedy %}
+      <p class="mt-2 text-xs text-amber-800 dark:text-amber-300">
+        Run <code class="rounded bg-amber-100 px-1.5 py-0.5 font-mono dark:bg-amber-900/40">{{ schema.remedy }}</code>
+      </p>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% elif schema and schema.ok %}
+<p class="mt-3 flex items-center gap-1.5 text-xs text-slate-400">
+  {{ m.icon("check-circle", "h-3.5 w-3.5 text-emerald-500") }}
+  Schema up to date &mdash; every migration applied and recorded.
+</p>
+{% endif %}

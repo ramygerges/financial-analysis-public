@@ -1,3 +1,5 @@
+from urllib.parse import urlencode
+
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.db.engine import get_connection
@@ -15,13 +17,61 @@ from app.templating import templates
 router = APIRouter()
 
 
+PAGE_SIZE = 20
+
+
+def _company_list_context(conn, query: str, page: int) -> dict:
+    """
+    One page of the company list, shared by the full page and the htmx fragment.
+
+    `page` is clamped rather than trusted: narrowing the search from page 7 of a
+    browse down to a two-page result has to land somewhere real.
+    """
+    total = companies.count_matching(conn, query)
+    total_pages = max(1, -(-total // PAGE_SIZE))
+    page = min(max(page, 1), total_pages)
+    return {
+        "active_page": "metrics",
+        "companies": companies.fetch_page(conn, query, limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE),
+        "query": query,
+        "total": total,
+        "page": page,
+        "total_pages": total_pages,
+    }
+
+
 @router.get("/metrics", name="metrics_list_page")
-def metrics_list_page(request: Request, conn=Depends(get_connection)):
-    return templates.TemplateResponse(
-        request,
-        "metrics_list.html",
-        {"active_page": "metrics", "companies": companies.fetch_all(conn)},
-    )
+def metrics_list_page(
+    request: Request,
+    q: str = Query(default=""),
+    page: int = Query(default=1, ge=1),
+    conn=Depends(get_connection),
+):
+    return templates.TemplateResponse(request, "metrics_list.html", _company_list_context(conn, q, page))
+
+
+@router.get("/fragments/metrics-companies", name="metrics_companies_fragment")
+def metrics_companies_fragment(
+    request: Request,
+    q: str = Query(default=""),
+    page: int = Query(default=1, ge=1),
+    conn=Depends(get_connection),
+):
+    """
+    The list on its own, re-fetched as you type or page.
+
+    Under /fragments rather than /metrics/... so `metrics_detail_page`'s path
+    parameter can never mistake it for a company id.
+    """
+    context = _company_list_context(conn, q, page)
+    response = templates.TemplateResponse(request, "partials/company_list.html", context)
+
+    # Point the address bar at the page, not at this fragment, so a reload - or
+    # the back button after opening a company - returns to the same search and
+    # page rather than to a bare list of rows.
+    params = urlencode({k: v for k, v in (("q", q), ("page", context["page"])) if v and v != 1})
+    response.headers["HX-Push-Url"] = f"{request.url_for('metrics_list_page').path}{'?' + params if params else ''}"
+    return response
 
 
 @router.get("/metrics/{company_id}", name="metrics_detail_page")

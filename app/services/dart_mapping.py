@@ -404,14 +404,51 @@ def to_cash_flow_statement(rows: list[dict], fiscal_date: Date) -> dict:
     if out.get("dividendsPaid") is not None:
         out["dividendsPaid"] = -abs(out["dividendsPaid"])
 
-    # Deliberately absent: `depreciationAndAmortization`. Korean filers roll it
-    # into a single 조정 ("adjustments") line rather than itemising it, so there
-    # is no value to map. It is nullable for exactly this reason, and the seven
-    # consolidated-analysis columns that need it report "N/A" instead of zero.
+    # `depreciationAndAmortization` is NOT mapped here, because it is not in this
+    # statement to map: Korean filers roll it into the single 조정 ("adjustments")
+    # line above rather than itemising it. It is published in the notes instead,
+    # and `apply_depreciation` puts it on afterwards - see `dart_notes`.
 
     out["date"] = fiscal_date.isoformat()
     out["reportedCurrency"] = "KRW"
     return out
+
+
+def apply_depreciation(payload: dict, depreciation: int | None) -> dict:
+    """
+    Add D&A - and, on an income statement, the EBITDA it unlocks - to a payload.
+
+    Separate from `to_income_statement` / `to_cash_flow_statement` because those
+    convert one filing's statement rows and this figure comes from a different
+    document entirely. Mutates and returns the payload, so it composes onto
+    either converter without either knowing about the notes.
+
+    `None` leaves the payload untouched rather than writing zero: a company with
+    no expenses-by-nature note has UNKNOWN depreciation, and zero would claim
+    EBITDA equals EBIT - true for no one, and invisible once stored.
+
+    EBITDA is operating income plus D&A, which is FMP's own definition on current
+    data: across AAPL's last five annual filings `ebitda` equals
+    `operatingIncome + depreciationAndAmortization` to the dollar, where the
+    net-income route (NI + interest + tax + D&A) misses every year. Matching FMP
+    matters more than picking a textbook variant, because these columns are
+    screened and sorted against every FMP-sourced company in the database.
+    """
+    if depreciation is None:
+        return payload
+
+    payload["depreciationAndAmortization"] = depreciation
+    operating_income = payload.get("operatingIncome")
+    if operating_income is None:
+        # A cash flow statement, or an income statement that lost its operating
+        # income line. D&A stands on its own; EBITDA needs both.
+        return payload
+
+    payload["ebitda"] = operating_income + depreciation
+    revenue = payload.get("revenue")
+    if revenue:
+        payload["ebitdaratio"] = payload["ebitda"] / revenue
+    return payload
 
 
 def unmapped_accounts(rows: list[dict], section: str, accounts: dict, name_fallbacks: dict | None = None):

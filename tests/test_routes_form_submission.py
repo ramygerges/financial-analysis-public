@@ -364,3 +364,76 @@ async def test_the_comparison_script_is_loaded(client, conn):
     async with client as ac:
         response = await ac.get("/consolidated-analysis", params={"ticker": "CMPC", "period": "annual"})
     assert "/static/js/metric-comparison.js" in response.text
+
+
+def _update_button(body: str) -> str:
+    """The opening tag of the analysis form's Update button."""
+    at = body.index('/consolidated-analysis/update"')
+    return body[body.rindex("<button", 0, at) : body.index(">", at) + 1]
+
+
+async def test_update_sits_beside_analyze_without_taking_over_enter(client, conn):
+    """
+    Enter in the ticker field submits the form's first submit button. Update is
+    type="button", so Enter still analyzes rather than starting a fetch.
+    """
+    seed_company(conn, "UPDW")
+    async with client as ac:
+        response = await ac.get("/consolidated-analysis", params={"ticker": "UPDW", "period": "annual"})
+    body = response.text
+
+    button = _update_button(body)
+    assert 'type="button"' in button
+    assert body.index('<button type="submit" class="btn-primary">') < body.index(button)
+    # Inside the form, so htmx posts the same ticker and period Analyze reads.
+    assert body.index(button) < body.index("</form>")
+    assert 'hx-target="#analysis-update"' in button
+
+
+async def test_update_is_offered_before_anything_is_analyzed(client):
+    async with client as ac:
+        response = await ac.get("/consolidated-analysis")
+    assert '/consolidated-analysis/update"' in response.text
+
+
+async def test_the_progress_slot_is_empty_until_an_update_starts(client, conn):
+    """`empty:hidden` only applies to a truly empty element - whitespace counts."""
+    seed_company(conn, "UPDS")
+    async with client as ac:
+        response = await ac.get("/consolidated-analysis", params={"ticker": "UPDS", "period": "annual"})
+    assert '<div id="analysis-update" class="mb-6 empty:hidden"></div>' in response.text
+
+
+async def test_the_csv_link_can_be_swapped_in_by_a_finished_update(client, conn):
+    seed_company(conn, "UPDX")
+    async with client as ac:
+        response = await ac.get("/consolidated-analysis", params={"ticker": "UPDX", "period": "annual"})
+    body = response.text
+    start = body.index('<span id="analysis-export"')
+    assert "/consolidated-analysis.csv" in body[start : body.index("</span>", start)]
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"ticker": "UPDR", "period": "annual"},  # a company with rows
+        {"ticker": "UPDR", "period": "quarter"},  # a company with no rows in this period
+        {"ticker": "GHOST", "period": "annual"},  # the error card
+        {},  # nothing analyzed yet
+    ],
+)
+async def test_the_results_region_is_one_well_formed_element(client, conn, params):
+    """
+    A finished Update keeps only #analysis-results out of a fresh copy of the
+    page, so every branch inside it must close what it opens. The no-rows branch
+    used to leave the comparison's wrapper open, which would have dragged the
+    rest of the page into the swap.
+
+    Counted up to </main>: the one extra close is the page container's.
+    """
+    seed_company(conn, "UPDR")
+    async with client as ac:
+        response = await ac.get("/consolidated-analysis", params=params)
+    body = response.text
+    region = body[body.index('<div id="analysis-results">') : body.index("</main>")]
+    assert region.count("</div>") == region.count("<div") + 1

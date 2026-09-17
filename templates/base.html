@@ -16,6 +16,7 @@
   <script src="/static/js/vendor/htmx.min.js" defer></script>
   <script src="/static/js/ticker-search.js" defer></script>
   <script src="/static/js/metric-comparison.js" defer></script>
+  <script src="/static/js/portfolio-table.js" defer></script>
   <script src="/static/js/vendor/alpine.min.js" defer></script>
   {% block extra_head %}{% endblock %}
 </head>
@@ -53,6 +54,8 @@
           {{ m.nav_link(url_for('consolidated_analysis_page'), "Consolidated Analysis", "table", active=(active_page == "consolidated")) }}
           {{ m.nav_link(url_for('screener_page'), "Company Screener", "filter", active=(active_page == "screener")) }}
           {{ m.nav_link(url_for('metrics_list_page'), "View Metrics", "chart-bar", active=(active_page == "metrics")) }}
+          {{ m.nav_link(url_for('portfolio_page'), "My Portfolio", "briefcase", active=(active_page == "portfolio")) }}
+          {{ m.nav_link(url_for('portfolio_transactions_page'), "Transactions", "receipt", active=(active_page == "transactions")) }}
         </nav>
         <div class="border-t border-slate-200 p-3 dark:border-slate-700">
           <button @click="dark = !dark" class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700/60">

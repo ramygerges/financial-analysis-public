@@ -1,0 +1,651 @@
+{% import "_macros.html" as m %}
+{#
+  The holdings table plus its totals, as one swappable fragment.
+
+  It is a partial because it is what the refresh replaces: the page posts to
+  /portfolio/refresh and swaps this whole block, so re-pricing never re-renders
+  the add form and never loses what is half-typed into it.
+
+  `stale_tickers` drives the automatic refresh. When it is non-empty the wrapper
+  carries an hx-trigger="load", so opening the page with day-old prices refetches
+  them by itself; when everything is fresh there is no trigger at all and the
+  page makes no requests. `refreshed` is set by the fragment response and stops
+  that firing a second time in the same visit.
+
+  Everything here reads its view state (`cols`, `ccy`, `sort`) from the
+  `portfolioView` component in portfolio.html, which deliberately sits OUTSIDE
+  this fragment - see static/js/portfolio-table.js. A refresh replacing this
+  block must not reset the columns you picked or the order you sorted by.
+
+  Money columns are rendered TWICE, once in USD and once in the security's own
+  currency, and `x-show` picks one. Both are formatted by Jinja, so
+  `format_ratio` stays the only definition of how money is displayed.
+#}
+
+{#  key           label          sort key        align    off by default? #}
+{% set columns = [
+  ('name',       'Company',     none,           'left',  true),
+  ('purchased',  'Purchased',   'purchased',    'left',  false),
+  ('shares',     'Shares',      none,           'right', false),
+  ('avg_price',  'Avg price',   none,           'right', false),
+  ('last_close', 'Last close',  none,           'right', false),
+  ('cost',       'Cost',        none,           'right', false),
+  ('value',      'Value',       none,           'right', false),
+  ('weight',     'Weight',      'weight',       'right', false),
+  ('gain',       'Gain',        'gain-usd',     'right', false),
+  ('gain_pct',   'Gain / loss', 'gain-percent', 'right', false),
+  ('dividend',   'Ex-dividend', 'dividend',     'left',  false),
+  ('div_usd',    'Total dividend gain (USD)', none, 'right', false),
+  ('div_pct',    'Total dividend (%)', none,    'right', false),
+  ('total_usd',  'Total gain (USD)', 'total-usd', 'right', false),
+  ('total_pct',  'Total gain %',  'total-percent', 'right', false),
+] %}
+
+{# Percentages are a plain number followed by %, whichever currency is showing -
+   a ratio does not have one. Kept as a macro so the row and the totals card
+   cannot disagree about the sign or the colour. #}
+{% macro signed_percent(value) -%}
+{% if value is none %}<span class="text-slate-400">N/A</span>
+{%- else %}{{ "+" if value > 0 }}{{ value | format_ratio }}%{% endif %}
+{%- endmacro %}
+
+{# The same for a money amount, so a part of the total that could not be
+   converted shows as N/A rather than a confident 0.00. #}
+{% macro signed_money(value) -%}
+{% if value is none %}<span class="text-slate-400">N/A</span>
+{%- else %}{{ "+" if value > 0 }}{{ value | format_ratio }}{% endif %}
+{%- endmacro %}
+
+{% macro gain_tone(value) -%}
+{{ 'text-emerald-600 dark:text-emerald-400' if value and value > 0 else ('text-rose-600 dark:text-rose-400' if value and value < 0) }}
+{%- endmacro %}
+
+<div id="portfolio-table"
+     {% if stale_tickers and not refreshed %}
+     hx-post="{{ url_for('portfolio_refresh_fragment') }}"
+     hx-vals='{"only_stale": "1"}'
+     hx-trigger="load"
+     hx-target="#portfolio-table"
+     hx-swap="outerHTML"
+     {% endif %}>
+
+  {% if not positions %}
+  <div class="card p-6 text-sm text-slate-500 dark:text-slate-400">
+    No holdings yet. Add one above and it will be priced straight away.
+  </div>
+
+  {% else %}
+  {# ------------------------------------------------------------- totals #}
+  <div class="card mb-4 overflow-hidden">
+    <dl class="grid grid-cols-2 gap-px bg-slate-200 sm:grid-cols-4 dark:bg-slate-700">
+      <div class="bg-white px-4 py-3 dark:bg-slate-800">
+        <dt class="text-xs uppercase tracking-wide text-slate-400">Cost basis (USD)</dt>
+        <dd class="mt-0.5 text-lg font-semibold tabular-nums">{{ totals.cost_basis_usd | format_ratio }}</dd>
+      </div>
+      <div class="bg-white px-4 py-3 dark:bg-slate-800">
+        <dt class="text-xs uppercase tracking-wide text-slate-400">Market value (USD)</dt>
+        <dd class="mt-0.5 text-lg font-semibold tabular-nums">{{ totals.market_value_usd | format_ratio }}</dd>
+      </div>
+      {# "Return" and not "gain": these two now carry the dividends and the
+         realised gain as well as the price, and a label that still said gain
+         would give no way to tell which of the two numbers you were reading.
+         The strip underneath shows the parts. #}
+      <div class="bg-white px-4 py-3 dark:bg-slate-800">
+        <dt class="text-xs uppercase tracking-wide text-slate-400">Total return (USD)</dt>
+        <dd class="mt-0.5 text-lg font-semibold tabular-nums {{ gain_tone(totals.total_return_usd) }}">
+          {{ signed_money(totals.total_return_usd) }}
+        </dd>
+      </div>
+      <div class="bg-white px-4 py-3 dark:bg-slate-800">
+        <dt class="text-xs uppercase tracking-wide text-slate-400">Total return</dt>
+        <dd class="mt-0.5 text-lg font-semibold tabular-nums {{ gain_tone(totals.total_return_percent) }}">
+          {{ signed_percent(totals.total_return_percent) }}
+        </dd>
+      </div>
+    </dl>
+
+    {#
+      WHAT THE TOTAL IS MADE OF. Three different things add up to it, and which
+      one produced it matters: a portfolio up on dividends alone is not the same
+      portfolio as one up on price. A strip rather than three more cells, so the
+      four figures above stay the headline and the parts stay checkable.
+
+      Realised only appears once something has been sold - a row of zeroes for
+      someone who has never sold is noise, not information.
+    #}
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-200 px-4 py-2 text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+      <span title="Price movement on the shares you still hold">
+        Unrealised
+        <span class="font-medium tabular-nums {{ gain_tone(totals.gain_usd) }}">{{ signed_money(totals.gain_usd) }}</span>
+      </span>
+      {% if totals.sale_count %}
+      <span title="Gain on shares you have sold, converted at the rate on the sale date">
+        Realised
+        <span class="font-medium tabular-nums {{ gain_tone(totals.realised_gain_usd) }}">{{ signed_money(totals.realised_gain_usd) }}</span>
+      </span>
+      {% endif %}
+      <span title="Every dividend received since each lot was bought, including on shares since sold, each converted at the rate on its own ex-date">
+        Dividends
+        <span class="font-medium tabular-nums {{ gain_tone(totals.dividends_usd) }}">{{ signed_money(totals.dividends_usd) }}</span>
+      </span>
+      {% if totals.sale_count %}
+      {# Only worth saying once selling has made it differ from the cost basis
+         above: the return is measured against everything put in, not against
+         what happens to be left. #}
+      <span class="text-slate-400" title="Cost of the shares still held plus the cost of the ones sold">
+        on {{ totals.invested_usd | format_ratio }} invested
+      </span>
+      {% endif %}
+    </div>
+
+    {% if not totals.is_complete %}
+    {# Says so rather than quietly totalling a subset - a total that silently
+       omits a holding is wrong by exactly the amount you cannot see. #}
+    <div class="flex items-center gap-2 border-t border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-900/20 dark:text-amber-300">
+      {{ m.icon("info-circle", "h-4 w-4 shrink-0") }}
+      <span>
+        Totals cover {{ totals.priced_holdings }} of {{ totals.total_holdings }} holdings &mdash;
+        the rest have no price or no USD rate yet, and are listed as N/A below.
+      </span>
+    </div>
+    {% endif %}
+  </div>
+
+  {# ------------------------------------------------------- column picker #}
+  <div class="mb-2 flex items-center justify-end gap-2">
+    <button type="button" x-show="sort.key" x-cloak @click="clearSort()"
+            class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-700/60">
+      {{ m.icon("x-circle", "h-3.5 w-3.5") }} Clear sort
+    </button>
+
+    <div class="relative" @click.outside="picker = false" @keydown.escape="picker = false">
+      <button type="button" @click="picker = !picker"
+              class="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-700/60">
+        {{ m.icon("table", "h-3.5 w-3.5") }}
+        <span>Columns</span>
+        <span x-show="hiddenCount" x-cloak class="rounded-full bg-slate-200 px-1.5 text-[10px] dark:bg-slate-600"
+              x-text="hiddenCount + ' hidden'"></span>
+        {{ m.icon("chevron-down", "h-3 w-3") }}
+      </button>
+
+      <div x-show="picker" x-cloak
+           class="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-600 dark:bg-slate-800">
+        {# Ticker is not here on purpose: a row with no ticker is not
+           identifiable, so it is the one column that cannot be turned off. #}
+        {% for key, label, sort_key, align, off_by_default in columns %}
+        <label class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-slate-50 dark:hover:bg-slate-700/60">
+          <input type="checkbox" class="rounded border-slate-300 text-brand-600 focus:ring-brand-500 dark:border-slate-600 dark:bg-slate-700"
+                 :checked="cols['{{ key }}']" @change="toggleColumn('{{ key }}')">
+          <span class="text-slate-700 dark:text-slate-200">{{ label }}</span>
+        </label>
+        {% endfor %}
+        <div x-show="hiddenCount || !isDefaultLayout" x-cloak class="mt-1 border-t border-slate-100 pt-1 dark:border-slate-700">
+          <button type="button" @click="showAllColumns()" x-show="hiddenCount"
+                  class="w-full rounded px-2 py-1.5 text-left text-xs text-brand-600 hover:bg-slate-50 dark:text-brand-400 dark:hover:bg-slate-700/60">
+            Show all columns
+          </button>
+          {# "All on" is no longer the default layout - Company starts off - so
+             restoring it needs its own action, not just "show everything". #}
+          <button type="button" @click="resetColumns()" x-show="!isDefaultLayout"
+                  class="w-full rounded px-2 py-1.5 text-left text-xs text-slate-500 hover:bg-slate-50 dark:text-slate-400 dark:hover:bg-slate-700/60">
+            Reset to defaults
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {# -------------------------------------------------------------- table #}
+  <div class="card overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-700">
+        <thead class="bg-slate-50 dark:bg-slate-800/60">
+          <tr>
+            <th scope="col" class="px-3 py-2.5 text-left font-medium text-slate-500 dark:text-slate-400">Ticker</th>
+
+            {% for key, label, sort_key, align, off_by_default in columns %}
+            <th scope="col" x-show="cols['{{ key }}']"{% if off_by_default %} x-cloak{% endif %}
+                class="whitespace-nowrap px-3 py-2.5 text-{{ align }} font-medium text-slate-500 dark:text-slate-400">
+              <span class="inline-flex items-center gap-1 {{ 'flex-row-reverse' if align == 'right' }}">
+                {% if sort_key %}
+                <button type="button" @click="sortBy('{{ sort_key }}')"
+                        class="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100"
+                        :class="sort.key === '{{ sort_key }}' ? 'text-slate-900 dark:text-slate-100' : ''">
+                  <span>{{ label }}</span>
+                  {# Three icons, one shown - the arrow has to follow the live
+                     sort state, and Jinja cannot know it. #}
+                  <span x-show="sort.key !== '{{ sort_key }}'" class="opacity-30">{{ m.icon("chevron-up-down", "h-3.5 w-3.5") }}</span>
+                  <span x-show="sort.key === '{{ sort_key }}' && sort.direction === 'asc'" x-cloak>{{ m.icon("chevron-up", "h-3.5 w-3.5") }}</span>
+                  <span x-show="sort.key === '{{ sort_key }}' && sort.direction === 'desc'" x-cloak>{{ m.icon("chevron-down", "h-3.5 w-3.5") }}</span>
+                </button>
+                {% else %}
+                <span>{{ label }}</span>
+                {% endif %}
+
+                {#
+                  A CLICKABLE explainer, not a hover tooltip, for the two columns
+                  whose meaning is genuinely not guessable from the heading. Both
+                  are cumulative-since-purchase rather than rates, which is the
+                  single thing a reader is most likely to get wrong - and a title
+                  attribute is no good for something you need to read twice.
+                #}
+                {% set info = {
+                  'div_usd': [
+                    "Every dividend this position has actually been paid.",
+                    "Summed across all its lots, each credited only with the payments that
+                     went ex after it was bought, and each converted at the rate on its own
+                     ex-date. Realised income - money you have received, not a forecast.",
+                  ],
+                  'div_pct': [
+                    "That income as a share of what the position cost.",
+                    "Total dividends divided by the Cost column, both in USD. CUMULATIVE
+                     since the position was opened, NOT a yearly rate: a stock paying 5% a
+                     year and held three years reads about 15% here.",
+                  ],
+                }.get(key) %}
+                {% if info %}
+                <span class="relative inline-flex" x-data="{ info: false }"
+                      @click.outside="info = false" @keydown.escape.window="info = false">
+                  <button type="button" @click.stop="info = !info"
+                          :aria-expanded="info ? 'true' : 'false'"
+                          aria-label="What is {{ label }}?"
+                          class="rounded-full text-slate-300 transition-colors hover:text-slate-500 dark:text-slate-600 dark:hover:text-slate-300"
+                          :class="info ? 'text-brand-600 dark:text-brand-400' : ''">
+                    {{ m.icon("info-circle", "h-3.5 w-3.5") }}
+                  </button>
+                  <div x-show="info" x-cloak
+                       class="absolute right-0 top-6 z-40 w-72 rounded-lg border border-slate-200 bg-white p-3 text-left
+                              text-xs font-normal normal-case leading-relaxed shadow-lg dark:border-slate-600 dark:bg-slate-800">
+                    <p class="font-medium text-slate-900 dark:text-slate-100">{{ info[0] }}</p>
+                    <p class="mt-1.5 text-slate-500 dark:text-slate-400">{{ info[1] }}</p>
+                  </div>
+                </span>
+                {% endif %}
+
+                {% if key in ('cost', 'value', 'gain') %}
+                {# Per-column, because you rarely want the same answer for all
+                   three: totals in USD, but a single position's gain in the
+                   currency you actually bought it in. #}
+                <button type="button" @click="toggleCurrency('{{ key }}')"
+                        class="rounded bg-slate-200/70 px-1 text-[10px] font-normal uppercase tracking-wide text-slate-500 hover:bg-slate-300 dark:bg-slate-600/70 dark:text-slate-300 dark:hover:bg-slate-600"
+                        :title="ccy['{{ key }}'] === 'usd' ? 'Showing USD{{ ' (cost converted at the purchase-date rate, so this includes the currency move)' if key in ('cost', 'gain') else '' }} - click for each holding\'s own currency' : 'Showing each holding\'s own currency - click for USD'"
+                        x-text="currencyLabel('{{ key }}')"></button>
+                {% endif %}
+              </span>
+            </th>
+            {% endfor %}
+
+            <th scope="col" class="px-3 py-2.5 text-right font-medium text-slate-500 dark:text-slate-400">Lots</th>
+          </tr>
+        </thead>
+
+        <tbody id="portfolio-rows" class="divide-y divide-slate-100 dark:divide-slate-700/60">
+          {% for v in positions %}
+          {# The data- attributes are the sort keys, read by applySort() in
+             static/js/portfolio-table.js. `data-order` is the server's own
+             order, so clearing the sort restores it without a round trip, and
+             so rows with nothing to rank keep a stable relative order. #}
+          <tr data-holding="{{ v.ticker }}"
+              data-order="{{ loop.index0 }}"
+              data-purchased="{{ v.first_purchase }}"
+              data-gain-percent="{{ v.gain_percent_usd if v.gain_percent_usd is not none else '' }}"
+              data-gain-percent-local="{{ v.gain_percent_local if v.gain_percent_local is not none else '' }}"
+              data-gain-usd="{{ v.gain_usd if v.gain_usd is not none else '' }}"
+              data-weight="{{ weights[v.ticker] if weights[v.ticker] is not none else '' }}"
+              data-dividend="{{ v.dividend_date if v.dividend_date else '' }}"
+              data-total-usd="{{ v.total_gain_usd if v.total_gain_usd is not none else '' }}"
+              data-total-percent="{{ v.total_gain_percent if v.total_gain_percent is not none else '' }}"
+              class="hover:bg-slate-50 dark:hover:bg-slate-700/30">
+
+            {# Ticker alone. The company name moved to its own column, which is
+               off by default - so the name lives on the ticker's tooltip too,
+               and turning the column off never actually loses it. A dotted
+               underline is the only hint that there is something to hover. #}
+            <td class="whitespace-nowrap px-3 py-2">
+              <span class="font-mono text-xs font-semibold {{ 'cursor-help decoration-slate-300 decoration-dotted underline-offset-4 hover:underline dark:decoration-slate-600' if v.name }}"
+                    {% if v.name %}title="{{ v.name }}"{% endif %}>{{ v.ticker }}</span>
+              {% if v.quote and v.quote.error %}
+              <span class="ml-1.5 align-middle" title="{{ v.quote.error }}">{{ m.icon("x-circle", "inline h-3.5 w-3.5 text-rose-500") }}</span>
+              {% endif %}
+            </td>
+
+            {# Wide enough to read, capped so one long name cannot push every
+               money column off the right of the table. #}
+            <td x-show="cols['name']" x-cloak class="px-3 py-2">
+              {% if v.name %}
+              <span class="block max-w-[16rem] truncate text-slate-600 dark:text-slate-300" title="{{ v.name }}">{{ v.name }}</span>
+              {% else %}<span class="text-slate-400">&mdash;</span>{% endif %}
+            </td>
+
+            <td x-show="cols['purchased']" class="whitespace-nowrap px-3 py-2 text-slate-500 dark:text-slate-400">{{ v.first_purchase }}</td>
+            <td x-show="cols['shares']" class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ v.shares | format_ratio }}</td>
+
+            {# Purchase price and last close are ALWAYS in the security's own
+               currency and have no toggle. Converting what you paid per share
+               into USD would state a price that was never quoted. #}
+            <td x-show="cols['avg_price']" class="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+              {{ v.average_price | format_ratio }}
+              <span class="ml-0.5 text-xs text-slate-400">{{ v.currency or "" }}</span>
+            </td>
+            <td x-show="cols['last_close']" class="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+              {% if v.market_value is none %}<span class="text-slate-400">N/A</span>
+              {% else %}{{ v.quote.last_close | format_ratio }}{% endif %}
+            </td>
+
+            <td x-show="cols['cost']" class="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+              <span x-show="ccy.cost === 'usd'">
+                {% if v.cost_basis_usd is none %}<span class="text-slate-400">N/A</span>
+                {% else %}{{ v.cost_basis_usd | format_ratio }}{% endif %}
+              </span>
+              <span x-show="ccy.cost === 'local'" x-cloak>
+                {{ v.cost_basis | format_ratio }}<span class="ml-0.5 text-xs text-slate-400">{{ v.currency or "" }}</span>
+              </span>
+            </td>
+
+            <td x-show="cols['value']" class="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+              <span x-show="ccy.value === 'usd'">
+                {% if v.market_value_usd is none %}<span class="text-slate-400">N/A</span>
+                {% else %}{{ v.market_value_usd | format_ratio }}{% endif %}
+              </span>
+              <span x-show="ccy.value === 'local'" x-cloak>
+                {% if v.market_value is none %}<span class="text-slate-400">N/A</span>
+                {% else %}{{ v.market_value | format_ratio }}<span class="ml-0.5 text-xs text-slate-400">{{ v.currency or "" }}</span>{% endif %}
+              </span>
+            </td>
+
+            {# The one column that is not a fact about this position: the same
+               holding is 40% of one portfolio and 4% of another, so it comes
+               from the context rather than from `v` - see
+               valuation.position_weights. No currency toggle either, because a
+               share of a whole has no currency. #}
+            <td x-show="cols['weight']" class="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+              {% if weights[v.ticker] is none %}
+              <span class="text-slate-400" title="No USD price, so what this position is worth - and therefore its share of the portfolio - is unknown.">N/A</span>
+              {% else %}
+              {# Says what the share is OF, which is the part not guessable from
+                 the heading: today's market value, and only across the
+                 positions that priced. #}
+              <span title="{{ v.market_value_usd | format_ratio }} USD of the market value of every position that priced">
+                {{ weights[v.ticker] | format_ratio }}%
+              </span>
+              {% endif %}
+            </td>
+
+            <td x-show="cols['gain']" class="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+              <span x-show="ccy.gain === 'usd'" class="{{ gain_tone(v.gain_usd) }}">
+                {% if v.gain_usd is none %}<span class="text-slate-400">N/A</span>
+                {% else %}{{ "+" if v.gain_usd > 0 }}{{ v.gain_usd | format_ratio }}{% endif %}
+              </span>
+              <span x-show="ccy.gain === 'local'" x-cloak class="{{ gain_tone(v.gain) }}">
+                {% if v.gain is none %}<span class="text-slate-400">N/A</span>
+                {% else %}{{ "+" if v.gain > 0 }}{{ v.gain | format_ratio }}<span class="ml-0.5 text-xs text-slate-400">{{ v.currency or "" }}</span>{% endif %}
+              </span>
+            </td>
+
+            {# Percent only - but WHICH percent depends on the currency, because
+               the two are now different numbers. It follows the Gain column's
+               toggle rather than carrying its own: the gain and its percentage
+               are one fact, and letting them disagree about which currency they
+               are measuring would be worse than useless. #}
+            <td x-show="cols['gain_pct']" class="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+              <span x-show="ccy.gain === 'usd'" class="{{ gain_tone(v.gain_percent_usd) }}"
+                    {% if v.currency_moved %}title="{{ v.gain_percent_local | format_ratio }}% in {{ v.currency }} — the rest is the currency's move since you bought"{% endif %}>
+                {{ signed_percent(v.gain_percent_usd) }}
+              </span>
+              <span x-show="ccy.gain === 'local'" x-cloak class="{{ gain_tone(v.gain_percent_local) }}"
+                    {% if v.currency_moved %}title="{{ v.gain_percent_usd | format_ratio }}% in USD once the currency's move since you bought is included"{% endif %}>
+                {{ signed_percent(v.gain_percent_local) }}
+              </span>
+            </td>
+
+            <td x-show="cols['dividend']" class="whitespace-nowrap px-3 py-2">
+              {% if v.dividend_date is none %}<span class="text-slate-400">N/A</span>
+              {% else %}
+                <span class="tabular-nums">{{ v.dividend_date }}</span>
+                <span class="ml-1 text-xs {{ 'text-emerald-600 dark:text-emerald-400' if v.dividend_is_upcoming else 'text-slate-400' }}">
+                  {{ "next" if v.dividend_is_upcoming else "last" }}
+                </span>
+              {% endif %}
+            </td>
+
+            {# EVERY dividend this position has actually been paid, across all
+               its lots, since each was bought. Realised income, not a forecast
+               and not a rate - see the info popover in the header. #}
+            <td x-show="cols['div_usd']" class="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+              {% if v.dividends_received_usd is none %}
+              <span class="text-slate-400" title="A payment older than the FX series has no rate, so this cannot be totalled honestly.">N/A</span>
+              {% else %}
+              <span class="{{ 'text-slate-400' if v.dividends_received_usd == 0 else 'text-emerald-600 dark:text-emerald-400' }}"
+                    title="{{ v.dividends_received | format_ratio }} {{ v.currency }} across {{ v.dividend_payments_received }} lot-payment{{ '' if v.dividend_payments_received == 1 else 's' }} since {{ v.first_purchase }}{% if v.annual_dividend_usd %} · currently paying about {{ v.annual_dividend_usd | format_ratio }} USD a year{% endif %}">
+                {{ v.dividends_received_usd | format_ratio }}
+              </span>
+              {% endif %}
+            </td>
+
+            <td x-show="cols['div_pct']" class="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+              {% if v.dividend_return_percent is none %}
+              <span class="text-slate-400">N/A</span>
+              {% else %}
+              <span class="{{ 'text-slate-400' if v.dividend_return_percent == 0 else 'text-emerald-600 dark:text-emerald-400' }}"
+                    title="{{ v.dividends_received_usd | format_ratio }} of dividends against a cost of {{ v.cost_basis_usd | format_ratio }} USD — cumulative since {{ v.first_purchase }}, not a yearly rate{% if v.dividend_yield_on_cost %} (the current rate is about {{ v.dividend_yield_on_cost | format_ratio }}% a year) {% endif %}">
+                {{ v.dividend_return_percent | format_ratio }}%
+              </span>
+              {% endif %}
+            </td>
+
+            {# TOTAL RETURN: what the position has actually made you, price
+               movement plus every dividend it has paid since each lot was
+               bought. The Gain column answers "what did the price do"; this one
+               answers "what did I make", and for a payer held a few years they
+               are not close. #}
+            <td x-show="cols['total_usd']" class="whitespace-nowrap px-3 py-2 text-right tabular-nums {{ gain_tone(v.total_gain_usd) }}">
+              {% if v.total_gain_usd is none %}<span class="text-slate-400">N/A</span>
+              {% else %}
+              <span title="{{ v.gain_usd | format_ratio }} price + {{ v.dividends_received_usd | format_ratio }} dividends from {{ v.dividend_payments_received }} payment{{ '' if v.dividend_payments_received == 1 else 's' }} since {{ v.first_purchase }}{% if v.income_share %} — income is {{ v.income_share | format_ratio }}% of it{% endif %}">
+                {{ "+" if v.total_gain_usd > 0 }}{{ v.total_gain_usd | format_ratio }}
+              </span>
+              {% endif %}
+            </td>
+
+            <td x-show="cols['total_pct']" class="whitespace-nowrap px-3 py-2 text-right tabular-nums {{ gain_tone(v.total_gain_percent) }}">
+              {% if v.total_gain_percent is none %}<span class="text-slate-400">N/A</span>
+              {% else %}
+              <span title="Price alone was {{ signed_percent(v.gain_percent_usd) | striptags }}; dividends since purchase add the rest">
+                {{ signed_percent(v.total_gain_percent) }}
+              </span>
+              {% endif %}
+            </td>
+
+            <td class="whitespace-nowrap px-3 py-2 text-right">
+              {# A position is removed by removing its lots, which live in the
+                 expanded row below - so this is a disclosure toggle, not a
+                 delete. One lot still deletes in two clicks, down there. #}
+              <button type="button" @click="toggleLots('{{ v.ticker }}')"
+                      :aria-expanded="isOpen('{{ v.ticker }}') ? 'true' : 'false'"
+                      :title="isOpen('{{ v.ticker }}') ? 'Hide lots' : '{{ v.lot_count }} lot{{ '' if v.lot_count == 1 else 's' }} - click to show'"
+                      class="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700/60 dark:hover:text-slate-300">
+                <span class="tabular-nums">{{ v.lot_count }}</span>
+                <span :class="isOpen('{{ v.ticker }}') ? 'rotate-180' : ''" class="inline-flex transition-transform">
+                  {{ m.icon("chevron-down", "h-3.5 w-3.5") }}
+                </span>
+              </button>
+            </td>
+          </tr>
+
+          {# The lots. Hidden until asked for, because the position is the
+             question and the lots are the working. #}
+          <tr x-show="isOpen('{{ v.ticker }}')" x-cloak class="bg-slate-50/70 dark:bg-slate-900/40">
+            <td colspan="99" class="px-3 py-2">
+              <table class="w-full text-xs">
+                <thead>
+                  <tr class="text-slate-400">
+                    <th class="py-1 pr-4 text-left font-medium">Lot</th>
+                    <th class="py-1 pr-4 text-left font-medium">Purchased</th>
+                    <th class="py-1 pr-4 text-right font-medium">Shares</th>
+                    <th class="py-1 pr-4 text-right font-medium">Sold</th>
+                    <th class="py-1 pr-4 text-right font-medium">Price</th>
+                    <th class="py-1 pr-4 text-right font-medium">Cost (USD)</th>
+                    <th class="py-1 pr-4 text-right font-medium">Gain (USD)</th>
+                    <th class="py-1 pr-4 text-right font-medium">Dividends (USD)</th>
+                    <th class="py-1 pr-4 text-right font-medium">Realised (USD)</th>
+                    <th class="py-1 text-right font-medium"><span class="sr-only">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for lot in v.lots %}
+                  <tr class="border-t border-slate-200/70 dark:border-slate-700/50">
+                    <td class="py-1 pr-4 text-slate-400">#{{ loop.index }}</td>
+                    <td class="py-1 pr-4 tabular-nums text-slate-500 dark:text-slate-400">{{ lot.holding.purchase_date }}</td>
+                    {# What is LEFT, with what was acquired alongside it once they
+                       differ - a lot that has been sold down is not the lot you
+                       entered, and showing only one of the two numbers hides
+                       which. #}
+                    <td class="py-1 pr-4 text-right tabular-nums {{ 'text-slate-400 line-through' if lot.is_closed }}">
+                      {{ lot.shares_remaining | format_ratio }}
+                      {% if lot.shares_sold %}<span class="text-slate-400"> / {{ lot.holding.shares | format_ratio }}</span>{% endif %}
+                    </td>
+                    <td class="py-1 pr-4 text-right tabular-nums text-slate-500 dark:text-slate-400">
+                      {% if lot.shares_sold %}{{ lot.shares_sold | format_ratio }}{% else %}<span class="text-slate-300 dark:text-slate-600">&mdash;</span>{% endif %}
+                    </td>
+                    <td class="py-1 pr-4 text-right tabular-nums">
+                      {{ lot.holding.average_purchase_price | format_ratio }}
+                      <span class="text-slate-400">{{ v.currency or "" }}</span>
+                    </td>
+                    <td class="py-1 pr-4 text-right tabular-nums">
+                      {% if lot.cost_basis_usd is none %}<span class="text-slate-400">N/A</span>
+                      {% else %}{{ lot.cost_basis_usd | format_ratio }}{% endif %}
+                    </td>
+                    <td class="py-1 pr-4 text-right tabular-nums {{ gain_tone(lot.gain_usd) }}">
+                      {% if lot.gain_usd is none %}<span class="text-slate-400">N/A</span>
+                      {% else %}{{ "+" if lot.gain_usd > 0 }}{{ lot.gain_usd | format_ratio }}{% endif %}
+                    </td>
+                    <td class="py-1 pr-4 text-right tabular-nums text-slate-500 dark:text-slate-400"
+                        title="{{ lot.dividends_received_count }} payment{{ '' if lot.dividends_received_count == 1 else 's' }} went ex after {{ lot.holding.purchase_date }}">
+                      {% if lot.dividends_received_usd is none %}<span class="text-slate-400">N/A</span>
+                      {% else %}{{ lot.dividends_received_usd | format_ratio }}{% endif %}
+                    </td>
+                    <td class="py-1 pr-4 text-right tabular-nums {{ gain_tone(lot.realised_gain_usd) }}">
+                      {% if not lot.shares_sold %}<span class="text-slate-300 dark:text-slate-600">&mdash;</span>
+                      {% elif lot.realised_gain_usd is none %}<span class="text-slate-400">N/A</span>
+                      {% else %}{{ "+" if lot.realised_gain_usd > 0 }}{{ lot.realised_gain_usd | format_ratio }}{% endif %}
+                    </td>
+
+                    <td class="py-1 text-right">
+                      <div class="inline-flex items-center gap-1">
+                      {# SELL, not delete. The lot survives a sale - it keeps its
+                         purchase date, its purchase-date FX rate and every
+                         dividend it earned. Deleting is the other button, for an
+                         entry that should never have existed. #}
+                      {% if lot.shares_remaining > 0 %}
+                      <span x-data="{ selling: false }" @keydown.escape.window="selling = false" class="relative">
+                        <button type="button" @click="selling = !selling"
+                                class="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-slate-200 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-600 dark:hover:text-slate-200">
+                          Sell
+                        </button>
+                        <div x-show="selling" x-cloak @click.outside="selling = false"
+                             class="absolute right-0 top-6 z-40 w-64 rounded-lg border border-slate-200 bg-white p-3 text-left shadow-lg dark:border-slate-600 dark:bg-slate-800">
+                          <form method="post" action="{{ url_for('portfolio_sell_lot', holding_id=lot.holding.id) }}" class="space-y-2">
+                            <p class="text-[11px] text-slate-500 dark:text-slate-400">
+                              {{ lot.shares_remaining | format_ratio }} share{{ '' if lot.shares_remaining == 1 else 's' }}
+                              left, bought {{ lot.holding.purchase_date }} at {{ lot.holding.average_purchase_price | format_ratio }} {{ v.currency }}
+                            </p>
+                            <label class="block">
+                              <span class="text-[11px] text-slate-500 dark:text-slate-400">Sale date</span>
+                              <input type="date" name="sold_on" required max="{{ today }}"
+                                     min="{{ lot.holding.purchase_date }}" class="field-input !py-1 text-xs">
+                            </label>
+                            <label class="block">
+                              <span class="text-[11px] text-slate-500 dark:text-slate-400">Shares</span>
+                              <input type="number" name="shares" step="any" min="0" required
+                                     max="{{ lot.shares_remaining }}" placeholder="{{ lot.shares_remaining | format_ratio }}"
+                                     class="field-input !py-1 text-xs">
+                            </label>
+                            <label class="block">
+                              <span class="text-[11px] text-slate-500 dark:text-slate-400">Price per share ({{ v.currency or "" }})</span>
+                              <input type="number" name="price" step="any" min="0" required
+                                     class="field-input !py-1 text-xs">
+                            </label>
+                            <button type="submit" class="btn-primary w-full !py-1 !text-xs">Record sale</button>
+                          </form>
+                        </div>
+                      </span>
+                      {% endif %}
+              {# Still two clicks. The icon never changes shape - the SECOND
+                 click is signalled by colour alone, which is why hover must not
+                 also be red: an idle button that turns red under the cursor
+                 would make "armed" indistinguishable from "pointed at". So idle
+                 darkens to slate on hover and red is reserved for armed. Colour
+                 is not the only cue either - the title and the accessible name
+                 both change, for anyone who cannot rely on it. #}
+              <form method="post" action="{{ url_for('portfolio_delete_holding', holding_id=lot.holding.id) }}"
+                    x-data="{ confirming: false }"
+                    @click.outside="confirming = false"
+                    @keydown.escape.window="confirming = false"
+                    @submit="if (!confirming) { $event.preventDefault(); confirming = true }">
+                <button type="submit"
+                        :title="confirming ? 'Click again to remove this lot' : 'Remove this lot'"
+                        :aria-label="confirming ? 'Confirm removing {{ v.ticker }} lot bought {{ lot.holding.purchase_date }}' : 'Remove {{ v.ticker }} lot bought {{ lot.holding.purchase_date }}'"
+                        class="inline-flex items-center rounded-md px-1.5 py-1 transition-colors"
+                        :class="confirming
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-slate-300 hover:text-slate-500 dark:text-slate-600 dark:hover:text-slate-400'">
+                  {{ m.icon("x-circle", "h-4 w-4") }}
+                </button>
+              </form>
+                      </div>
+
+                      {# Recorded sales, listed under their lot so the numbers
+                         above can be traced to the events that produced them. #}
+                      {% if lot.sales %}
+                      <div class="mt-1 space-y-0.5 text-right text-[11px] text-slate-500 dark:text-slate-400">
+                        {% for sale in lot.sales %}
+                        <div class="flex items-center justify-end gap-1.5">
+                          <span>sold {{ sale.shares | format_ratio }} on {{ sale.sold_on }} @ {{ sale.price | format_ratio }}</span>
+                          <form method="post" action="{{ url_for('portfolio_delete_sale', sale_id=sale.id) }}"
+                                x-data="{ confirming: false }" @click.outside="confirming = false"
+                                @submit="if (!confirming) { $event.preventDefault(); confirming = true }">
+                            <button type="submit" :title="confirming ? 'Click again to undo this sale' : 'Undo this sale'"
+                                    aria-label="Undo the sale of {{ sale.shares | format_ratio }} shares on {{ sale.sold_on }}"
+                                    class="transition-colors"
+                                    :class="confirming ? 'text-rose-600 dark:text-rose-400' : 'text-slate-300 hover:text-slate-500 dark:text-slate-600 dark:hover:text-slate-400'">
+                              {{ m.icon("x-circle", "h-3 w-3") }}
+                            </button>
+                          </form>
+                        </div>
+                        {% endfor %}
+                      </div>
+                      {% endif %}
+                    </td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+    <form method="post" action="{{ url_for('portfolio_refresh_fragment') }}"
+          hx-post="{{ url_for('portfolio_refresh_fragment') }}"
+          hx-target="#portfolio-table" hx-swap="outerHTML"
+          hx-disabled-elt="find button">
+      <button type="submit" class="btn-secondary !py-1 !text-xs">
+        {{ m.icon("spinner", "h-3.5 w-3.5 htmx-indicator animate-spin") }}
+        Refresh prices
+      </button>
+    </form>
+    <span>
+      {% if last_refreshed %}
+        Prices last fetched {{ last_refreshed.strftime("%Y-%m-%d %H:%M") }}.
+      {% else %}
+        No prices fetched yet.
+      {% endif %}
+      Closes refresh automatically when they are over 24 hours old.
+    </span>
+  </div>
+</div>

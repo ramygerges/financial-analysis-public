@@ -34,8 +34,9 @@ wrong would not fail, it would quietly misprice EV by a factor of about eight.
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from datetime import date as Date
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
@@ -115,6 +116,56 @@ class YahooError(ProviderError):
 
 def _prefix(period: str) -> str:
     return "quarterly" if (period or "").strip().lower().startswith("q") else "annual"
+
+
+def _epoch_to_date(value) -> Date | None:
+    try:
+        return datetime.fromtimestamp(int(value), timezone.utc).date()
+    except (TypeError, ValueError, OSError, OverflowError):
+        return None
+
+
+# Dividends counted as "a year's worth". A trailing window rather than a
+# forward one because NOBODY PUBLISHES A FORWARD SCHEDULE: companies declare one
+# dividend at a time, and Yahoo's chart events carry history plus at most a
+# single already-declared future payment. 365 days is the right window whatever
+# the payment frequency - it captures four quarterly payments or one annual one
+# without needing to know which a company does.
+DIVIDEND_WINDOW_DAYS = 365
+
+
+@dataclass(frozen=True, slots=True)
+class MarketSnapshot:
+    """
+    One security's market data at a point in time - what the portfolio stores
+    and re-reads until it goes stale. Every field except `symbol` is optional:
+    a newly listed security has no dividend history, and a halted one can come
+    back with no closes at all.
+    """
+
+    symbol: str
+    name: str | None = None
+    currency: str | None = None
+    close: float | None = None
+    close_date: Date | None = None
+    next_dividend_date: Date | None = None
+    last_dividend_date: Date | None = None
+    # Per share, in the security's own currency, summed over the trailing year.
+    # None means Yahoo has no dividend history at all (the security does not
+    # pay); 0.0 would mean it paid nothing in the last year despite having paid
+    # before, which is a different and worth-distinguishing thing.
+    dividend_ttm: float | None = None
+    # How many payments made up that sum - 4 for a quarterly payer, 1 for an
+    # annual one. Lets the table say what the figure is built from.
+    dividend_ttm_payments: int = 0
+    # The one already-declared future payment, when there is one. Rare: only a
+    # company that has just announced its next dividend has this.
+    next_dividend_amount: float | None = None
+    # EVERY payment on record, (ex-date, per-share amount), oldest first. The
+    # trailing total answers "what does this pay in a year"; only the full list
+    # can answer "what has this paid the lots I actually hold", which needs each
+    # payment's date to know which lots existed when it went ex.
+    dividend_history: tuple[tuple[Date, float], ...] = ()
 
 
 class YahooClient:
@@ -236,10 +287,13 @@ class YahooClient:
 
     # ------------------------------------------------------------ market data
 
-    async def _chart(self, symbol: str) -> dict:
-        payload = await self._get(
-            f"{CHART_URL}/{symbol}", {"period1": EPOCH_FROM, "period2": EPOCH_TO, "interval": "1d"}
-        )
+    async def _chart(self, symbol: str, events: str | None = None) -> dict:
+        params = {"period1": EPOCH_FROM, "period2": EPOCH_TO, "interval": "1d"}
+        # Dividends ride along on the same payload the closes come from, so the
+        # portfolio's snapshot is one request per holding rather than two.
+        if events:
+            params["events"] = events
+        payload = await self._get(f"{CHART_URL}/{symbol}", params)
         results = (payload.get("chart") or {}).get("result") or []
         if not results:
             raise YahooError(f"Yahoo returned no price history for '{symbol}'")
@@ -262,6 +316,74 @@ class YahooClient:
         closes = await self.daily_closes(symbol)
         candidates = [day for day in closes if day <= target]
         return closes[max(candidates)] if candidates else None
+
+    async def market_snapshot(self, symbol: str) -> "MarketSnapshot":
+        """
+        Everything the portfolio needs about one security, from one request.
+
+        Yahoo's chart endpoint carries the trading currency and the display name
+        in `meta`, the closes in `indicators`, and - with `events=div` - the
+        dividend history alongside them. Asking three endpoints for that would
+        be three round trips per holding on every refresh.
+
+        Dividend dates are Yahoo's EX-dividend dates, which is what its chart
+        events carry; a payment date is typically a few weeks later. That is the
+        date this reports, and the column says so.
+        """
+        chart = await self._chart(symbol, events="div")
+        meta = chart.get("meta") or {}
+
+        closes = {
+            datetime.fromtimestamp(stamp, timezone.utc).date(): close
+            for stamp, close in zip(
+                chart.get("timestamp") or [],
+                (chart["indicators"]["quote"][0] or {}).get("close") or [],
+            )
+            if close is not None
+        }
+        # The same cache `daily_closes` fills, so an FX lookup right after a
+        # snapshot of the same symbol costs nothing.
+        self._closes[symbol.upper()] = closes
+        last_close_date = max(closes) if closes else None
+
+        # (ex-date, amount per share), oldest first.
+        dividends = sorted(
+            (day, event.get("amount"))
+            for day, event in (
+                (_epoch_to_date(event.get("date")), event)
+                for event in ((chart.get("events") or {}).get("dividends") or {}).values()
+            )
+            if day is not None
+        )
+        today = datetime.now(timezone.utc).date()
+        upcoming = [row for row in dividends if row[0] >= today]
+        past = [row for row in dividends if row[0] < today]
+
+        window_start = today - timedelta(days=DIVIDEND_WINDOW_DAYS)
+        trailing = [(day, amount) for day, amount in past if day >= window_start and amount is not None]
+
+        return MarketSnapshot(
+            symbol=symbol.strip().upper(),
+            name=meta.get("longName") or meta.get("shortName"),
+            currency=meta.get("currency"),
+            close=closes[last_close_date] if last_close_date else None,
+            close_date=last_close_date,
+            next_dividend_date=upcoming[0][0] if upcoming else None,
+            last_dividend_date=past[-1][0] if past else None,
+            # None for a security with no dividend history at all, so "never
+            # paid" stays distinguishable from "paid nothing this year".
+            dividend_ttm=sum(amount for _, amount in trailing) if dividends else None,
+            dividend_ttm_payments=len(trailing),
+            next_dividend_amount=upcoming[0][1] if upcoming else None,
+            # Past payments only. A declared-but-not-yet-ex dividend has not
+            # been paid to anyone, so crediting a lot with it would report
+            # income that does not exist.
+            dividend_history=tuple((day, amount) for day, amount in past if amount is not None),
+        )
+
+    async def fx_rate(self, from_currency: str, to_currency: str, when: Date) -> float | None:
+        """Public form of `_fx_rate`, for callers outside the statement path."""
+        return await self._fx_rate(from_currency, to_currency, when)
 
     async def _fx_rate(self, from_currency: str, to_currency: str, when: Date) -> float | None:
         """

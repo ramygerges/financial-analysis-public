@@ -106,8 +106,8 @@ async def ingest_ticker(
                 return result
             # Stamped at creation, so a company's provenance is knowable later:
             # a DART-sourced company's financial_metrics are computed by
-            # `derived_metrics`, not published, and its cash flow statements
-            # carry no depreciation.
+            # `derived_metrics` rather than published, and its depreciation is
+            # read out of the filing's notes rather than its statements.
             company = companies.insert(conn, replace(parsed, data_source=data_source))
             result.company_created = True
 
