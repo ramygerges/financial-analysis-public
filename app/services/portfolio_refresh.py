@@ -18,7 +18,7 @@ refetched before you read it, and the "Refresh prices" button forces it early.
 
 import asyncio
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from app.models import DividendPayment, PortfolioQuote
 from app.services.yahoo_client import YahooClient, YahooError
@@ -195,3 +195,78 @@ async def resolve_ticker(client: YahooClient, ticker: str) -> PortfolioQuote:
     holding starts life with a priced quote already stored.
     """
     return await fetch_quote(client, ticker)
+
+
+# ------------------------------------------------------------ price histories
+#
+# The benchmark page needs a full daily series per holding, not a single close,
+# and it needs the same series again every time the start date is changed. A
+# process-level cache makes the second and later loads free: a daily close for
+# a day that has already ended is not going to be revised, and the only part of
+# the series that changes is the end of it.
+#
+# Keyed by symbol, with the whole series replaced on a refetch rather than
+# extended - Yahoo splits and dividend-adjusts its history retroactively, so an
+# older cached prefix is not necessarily still the right answer.
+
+HISTORY_MAX_AGE = timedelta(hours=6)
+
+_history_cache: dict[str, tuple[datetime, dict[date, float]]] = {}
+
+
+def clear_history_cache() -> None:
+    """Drop every cached series. For tests, and for a forced refresh."""
+    _history_cache.clear()
+
+
+async def fetch_history(
+    client: YahooClient, symbol: str, now: datetime | None = None
+) -> dict[date, float]:
+    """
+    Every daily close Yahoo holds for one symbol, {day -> close}.
+
+    An empty dict for a symbol Yahoo will not serve, rather than an exception:
+    one dead ticker in a portfolio must leave the other holdings comparable, and
+    the caller names what it could not price instead of failing the page.
+    """
+    symbol = symbol.strip().upper()
+    cached = _history_cache.get(symbol)
+    if cached and (now or datetime.now()) - cached[0] < HISTORY_MAX_AGE:
+        return cached[1]
+
+    try:
+        closes = await client.daily_closes(symbol)
+    except YahooError as exc:
+        logger.warning("No Yahoo price history for %s: %s", symbol, exc)
+        return {}
+
+    _history_cache[symbol] = (now or datetime.now(), closes)
+    return closes
+
+
+async def fetch_histories(client: YahooClient, symbols: list[str]) -> dict[str, dict[date, float]]:
+    """
+    Several symbols at once. `YahooClient` bounds its own concurrency with a
+    semaphore, so this fans out without needing a second limit here.
+    """
+    unique = sorted({s.strip().upper() for s in symbols if s and s.strip()})
+    if not unique:
+        return {}
+    series = await asyncio.gather(*(fetch_history(client, symbol) for symbol in unique))
+    return dict(zip(unique, series))
+
+
+async def fetch_fx_histories(
+    client: YahooClient, currencies: list[str]
+) -> dict[str, dict[date, float]]:
+    """
+    A daily USD rate per currency, {currency -> {day -> USD per unit}}.
+
+    USD is filled in as a flat 1.0 without a request - there is no USDUSD=X pair
+    and asking for one would be a guaranteed failure on every dollar portfolio.
+    """
+    wanted = sorted({c.strip().upper() for c in currencies if c and c.strip() and c.strip().upper() != USD})
+    if not wanted:
+        return {}
+    series = await asyncio.gather(*(fetch_history(client, f"{c}{USD}=X") for c in wanted))
+    return {currency: closes for currency, closes in zip(wanted, series) if closes}

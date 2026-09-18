@@ -20,6 +20,41 @@ compile; no JavaScript bundler.
 | **Company Screener** | ~20 filters over each company's latest fiscal period, sortable and paginated, with CSV export. |
 | **View Metrics** | Per-company trend charts, a DCF valuation, and raw statement tables. |
 | **My Portfolio** | Positions you own, built from individual purchase lots and priced from the last daily close. Shows price gain and total return (price plus dividends received), in the local currency and USD. |
+| **vs S&P 500** | What the portfolio returned since a date - your first purchase by default - against what the index returned over the same days, as two percentages and a chart. |
+
+### Comparing against the S&P 500
+
+The **vs S&P 500** page answers "have I beaten the market since I started", and
+two things about it are deliberate, because the obvious version of each is
+wrong in a way that still produces a believable number.
+
+**The portfolio's return is time-weighted.** `value_now / value_then - 1` is
+the right formula for a basket bought once and never touched, and a portfolio
+is not that: buying more shares raises today's value without the holdings
+having performed. Measured that way a portfolio that did nothing but receive a
+deposit beats the index. So each day's return is measured against the capital
+actually at work that day and the days are chained together - which is what
+makes the result comparable to an index, because an index *is* a time-weighted
+return with no deposits to remove. The card under the chart shows the money
+that went in and out, and says in as many words that the change in value is not
+the return.
+
+**Dividends are counted on both sides or neither.** `^GSPC` - what everyone
+means by "the S&P 500" - is a price index and excludes dividends. Comparing it
+against a portfolio return that includes them hands the portfolio the index's
+yield, roughly two points a year, for free. The **Measure** control therefore
+moves both sides at once: *total return* counts your dividends and benchmarks
+against `^SP500TR`, *price only* drops them and benchmarks against `^GSPC`.
+
+A holding Yahoo will not serve a price history for is left out of the
+percentages **and** out of the cash flows, and named on the page - keeping its
+purchases while losing its prices would report a portfolio that pays for shares
+it never receives.
+
+Price histories are fetched once and cached in-process for six hours, so
+changing the date recomputes without touching the network. The page renders
+first and loads the comparison into itself, because a cold cache is a dozen
+Yahoo requests.
 
 ## Setup
 
@@ -236,6 +271,7 @@ app/
     consolidated_analysis.py   the per-fiscal-date metric engine (pure)
     dcf_valuation.py     perpetuity-growth DCF (pure)
     portfolio.py         lot -> position valuation, total return (pure)
+    benchmark.py         time-weighted return vs the S&P 500 (pure)
     portfolio_refresh.py daily closes, FX and dividends for the portfolio
     jobs.py              in-process job/progress tracking
   routers/               one module per page
