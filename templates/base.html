@@ -56,6 +56,7 @@
           {{ m.nav_link(url_for('metrics_list_page'), "View Metrics", "chart-bar", active=(active_page == "metrics")) }}
           {{ m.nav_link(url_for('portfolio_page'), "My Portfolio", "briefcase", active=(active_page == "portfolio")) }}
           {{ m.nav_link(url_for('portfolio_transactions_page'), "Transactions", "receipt", active=(active_page == "transactions")) }}
+          {{ m.nav_link(url_for('portfolio_dividends_page'), "Dividends", "banknote", active=(active_page == "dividends")) }}
           {{ m.nav_link(url_for('benchmark_page'), "vs S&P 500", "trending-up", active=(active_page == "benchmark")) }}
         </nav>
         <div class="border-t border-slate-200 p-3 dark:border-slate-700">

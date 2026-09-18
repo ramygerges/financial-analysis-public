@@ -19,6 +19,7 @@ from app.config import get_settings
 from app.db.engine import get_connection
 from app.db.repositories import portfolio as portfolio_repo
 from app.models import LotSale, PortfolioHolding
+from app.services import dividends as dividend_service
 from app.services import portfolio as valuation
 from app.services import portfolio_refresh
 from app.services import transactions as ledger_service
@@ -79,6 +80,26 @@ def _ledger_context(conn) -> dict:
         # How many sales hang off each lot, so removing a buy can say what else
         # it is about to take with it (the FK cascades).
         "sale_counts": {holding_id: len(rows) for holding_id, rows in sales.items()},
+    }
+
+
+def _dividends_context(conn) -> dict:
+    """Every dividend received, per ticker - the working behind the portfolio's dividend column."""
+    holdings = portfolio_repo.fetch_all_holdings(conn)
+    quotes = portfolio_repo.fetch_quotes(conn)
+    tickers = dividend_service.received(
+        holdings, portfolio_repo.fetch_sales(conn), portfolio_repo.fetch_dividends(conn), quotes
+    )
+    return {
+        "tickers": tickers,
+        "summary": dividend_service.summarise(tickers),
+        "income_shares": dividend_service.income_shares(tickers),
+        "not_yet_paid": dividend_service.not_yet_paid(holdings, tickers),
+        "has_holdings": bool(holdings),
+        "current_year": date.today().year,
+        # The histories are refetched with the prices, so the prices' age is
+        # theirs too.
+        "last_refreshed": max((q.fetched_at for q in quotes.values() if q.fetched_at), default=None),
     }
 
 
@@ -413,6 +434,19 @@ async def portfolio_edit_sale(
 
     portfolio_repo.update_sale(conn, sale_id, parsed_date, quantity, sale_price, rate)
     return RedirectResponse(request.url_for("portfolio_transactions_page"), status_code=303)
+
+
+# ---------------------------------------------------------------- dividends
+
+
+@router.get("/portfolio/dividends", name="portfolio_dividends_page")
+def portfolio_dividends_page(request: Request, conn=Depends(get_connection)):
+    """
+    Read-only, and never touches the network: it shows what the last refresh on
+    My Portfolio stored, and says when that was.
+    """
+    context = {"active_page": "dividends", **_dividends_context(conn)}
+    return templates.TemplateResponse(request, "portfolio_dividends.html", context)
 
 
 @router.post("/portfolio/refresh", name="portfolio_refresh_fragment")

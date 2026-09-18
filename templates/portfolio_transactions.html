@@ -34,9 +34,16 @@
       are recalculated from it.
     </p>
   </div>
-  <a href="{{ url_for('portfolio_page') }}" class="btn-secondary shrink-0 !py-1.5 !text-xs">
-    {{ m.icon("briefcase", "h-3.5 w-3.5") }} My Portfolio
-  </a>
+  <div class="flex shrink-0 gap-2">
+    <a href="{{ url_for('portfolio_page') }}" class="btn-secondary !py-1.5 !text-xs">
+      {{ m.icon("briefcase", "h-3.5 w-3.5") }} My Portfolio
+    </a>
+    {# Dividends are not in this ledger: they are computed from the trades
+       here, not entered, so they have nothing to edit or remove. #}
+    <a href="{{ url_for('portfolio_dividends_page') }}" class="btn-secondary !py-1.5 !text-xs">
+      {{ m.icon("banknote", "h-3.5 w-3.5") }} Dividends
+    </a>
+  </div>
 </div>
 
 {% if error %}

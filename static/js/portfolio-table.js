@@ -43,6 +43,47 @@ const PORTFOLIO_SORT_KEYS = {
   'total-percent': { attribute: 'totalPercent', numeric: true },
 };
 
+/* Things in a row that are content even where they are not text: the Lots
+   button (which already toggles - the row toggling as well would undo it), and
+   icons such as a failed quote's. */
+const ROW_CONTENT_SELECTOR = 'a, button, input, select, textarea, svg';
+
+/* Whether a pointer event on a position's row landed on its empty space rather
+   than on something the row shows.
+
+   Decided by where the text sits on screen, not by which element was hit,
+   because the element cannot tell: Purchased, Shares and Avg price hold their
+   text directly in the <td>, so a click on the date and a click in the padding
+   beside it arrive as the same target. The box around every visible text run
+   in the cell counts as text - including the gap between an amount and its
+   currency code - and the currency that is not showing has no box, so it drops
+   out on its own. */
+function isOnRowBackground(event) {
+  if (event.target.closest(ROW_CONTENT_SELECTOR)) return false;
+  const cell = event.target.closest('td');
+  if (!cell) return true;
+
+  const range = document.createRange();
+  const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.data.trim()) continue;
+    range.selectNodeContents(node);
+    const rect = range.getBoundingClientRect();
+    if (!rect.width || !rect.height) continue;
+    left = Math.min(left, rect.left);
+    top = Math.min(top, rect.top);
+    right = Math.max(right, rect.right);
+    bottom = Math.max(bottom, rect.bottom);
+  }
+
+  const { clientX: x, clientY: y } = event;
+  return !(x >= left && x <= right && y >= top && y <= bottom);
+}
+
 function portfolioView(columnKeys, hiddenByDefault = []) {
   return {
     // null means "as the server ordered it": ticker, then purchase date.
@@ -163,6 +204,23 @@ function portfolioView(columnKeys, hiddenByDefault = []) {
       this.openLots = this.isOpen(ticker)
         ? this.openLots.filter((t) => t !== ticker)
         : [...this.openLots, ticker];
+    },
+
+    /* The row's empty space works as a much bigger Lots button. Its text does
+       not, so a figure can still be selected and copied without the row
+       opening under it. */
+    toggleLotsFromRow(event, ticker) {
+      // Dragging out a selection ends in a click as well, and that click was
+      // for the selection.
+      if (!window.getSelection().isCollapsed) return;
+      if (isOnRowBackground(event)) this.toggleLots(ticker);
+    },
+
+    /* A pointer only where a click will toggle, so hovering shows which of the
+       two you are over - the text keeps its usual cursor. Set per move rather
+       than in CSS because the edge of the text is not the edge of an element. */
+    pointAtRow(event) {
+      event.currentTarget.style.cursor = isOnRowBackground(event) ? 'pointer' : '';
     },
 
     // ---------------------------------------------------------------- currency

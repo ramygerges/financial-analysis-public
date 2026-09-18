@@ -1,0 +1,242 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Dividends - Financial Analysis{% endblock %}
+
+{#
+  Every dividend received, grouped by the ticker that paid it.
+
+  The dividend column on My Portfolio is one total per position. This is the
+  same money itemised - each payment, the shares it landed on and what it came
+  to - so that total can be checked rather than taken on trust.
+
+  Nothing here is editable, because nothing here was entered: a dividend is
+  derived from the ticker's payment history and the trades on the Transactions
+  page, and correcting one of those is the only way to change it.
+#}
+
+{% macro usd(value) -%}
+{% if value is none %}<span class="text-slate-400">N/A</span>
+{%- else %}{{ value | format_ratio }}{% endif %}
+{%- endmacro %}
+
+{% block content %}
+<div class="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-700">
+  <div>
+    <h1 class="text-2xl font-semibold tracking-tight">Dividends</h1>
+    <p class="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">
+      Every dividend your holdings have paid you, by ticker. Each payment is the amount per share times the
+      shares you held when it went ex-dividend &mdash; so a lot bought on the ex-date gets nothing from it, and
+      shares you have since sold still count for the payments they were there for. Amounts are gross, before
+      any tax withheld, and converted to USD at the rate on each ex-date.
+    </p>
+  </div>
+  <div class="flex shrink-0 gap-2">
+    <a href="{{ url_for('portfolio_page') }}" class="btn-secondary !py-1.5 !text-xs">
+      {{ m.icon("briefcase", "h-3.5 w-3.5") }} My Portfolio
+    </a>
+    <a href="{{ url_for('portfolio_transactions_page') }}" class="btn-secondary !py-1.5 !text-xs">
+      {{ m.icon("receipt", "h-3.5 w-3.5") }} Transactions
+    </a>
+  </div>
+</div>
+
+{% if not tickers %}
+<div class="card p-6 text-sm text-slate-500 dark:text-slate-400">
+  {% if not has_holdings %}
+  No holdings yet. Add one on
+  <a href="{{ url_for('portfolio_page') }}" class="text-brand-600 hover:underline dark:text-brand-400">My Portfolio</a>
+  and every dividend it pays from then on is listed here.
+  {% else %}
+  None of your holdings has paid you a dividend yet &mdash; either they do not pay one, or none has gone
+  ex-dividend since you bought.
+  {% endif %}
+</div>
+
+{% else %}
+<div class="card mb-4 overflow-hidden">
+  <dl class="grid grid-cols-1 gap-px bg-slate-200 sm:grid-cols-3 dark:bg-slate-700">
+    <div class="bg-white px-4 py-3 dark:bg-slate-800">
+      <dt class="text-xs uppercase tracking-wide text-slate-400"
+          title="Every dividend received since each lot was bought, including on shares since sold, each converted at the rate on its own ex-date">
+        Received (USD)
+      </dt>
+      <dd class="mt-0.5 text-lg font-semibold tabular-nums">{{ usd(summary.total_usd) }}</dd>
+      <dd class="text-xs text-slate-400">since {{ summary.first_ex_date }}</dd>
+    </div>
+    <div class="bg-white px-4 py-3 dark:bg-slate-800">
+      <dt class="text-xs uppercase tracking-wide text-slate-400"
+          title="Payments that went ex-dividend in the last 365 days">
+        Last 12 months (USD)
+      </dt>
+      <dd class="mt-0.5 text-lg font-semibold tabular-nums">{{ usd(summary.trailing_year_usd) }}</dd>
+    </div>
+    <div class="bg-white px-4 py-3 dark:bg-slate-800">
+      <dt class="text-xs uppercase tracking-wide text-slate-400">Payments</dt>
+      <dd class="mt-0.5 text-lg font-semibold tabular-nums">{{ summary.payments }}</dd>
+      <dd class="text-xs text-slate-400">
+        from {{ summary.tickers }} ticker{{ "" if summary.tickers == 1 else "s" }}
+      </dd>
+    </div>
+  </dl>
+
+  {# BY YEAR OF EX-DATE, and labelled as such: the cash lands a few weeks after
+     the ex-date, so a December payment can be January income on a broker
+     statement. The current year is marked, so a partial total is not read as a
+     poor year. #}
+  <div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-200 px-4 py-2 text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+    <span class="text-slate-400"
+          title="Grouped by the year each payment went ex-dividend. The cash usually arrives a few weeks later, so a December ex-date can be paid in January.">
+      By ex-date year
+    </span>
+    {% for year, amount in summary.by_year %}
+    <span>
+      {{ year }}
+      <span class="font-medium tabular-nums text-slate-700 dark:text-slate-200">{{ usd(amount) }}</span>
+      {% if year == current_year %}<span class="text-slate-400">so far</span>{% endif %}
+    </span>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="card overflow-hidden">
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-400 dark:bg-slate-900/50">
+        <tr>
+          <th class="whitespace-nowrap px-3 py-2 text-left font-medium">Ticker</th>
+          <th class="whitespace-nowrap px-3 py-2 text-right font-medium">Payments</th>
+          <th class="whitespace-nowrap px-3 py-2 text-left font-medium"
+              title="Ex-dividend date of the first payment you received">First</th>
+          <th class="whitespace-nowrap px-3 py-2 text-left font-medium"
+              title="Ex-dividend date of the most recent payment you received">Latest</th>
+          <th class="whitespace-nowrap px-3 py-2 text-right font-medium"
+              title="In the currency the dividend was declared in">Received</th>
+          <th class="whitespace-nowrap px-3 py-2 text-right font-medium"
+              title="Each payment converted at the rate on its own ex-date">Received (USD)</th>
+          <th class="whitespace-nowrap px-3 py-2 text-right font-medium"
+              title="This ticker's part of all the dividends you have received, in USD">Share</th>
+          <th class="whitespace-nowrap px-3 py-2 text-right font-medium"><span class="sr-only">Payments</span></th>
+        </tr>
+      </thead>
+
+      {# One <tbody> per ticker, so the summary row and the payments under it
+         share a single open/closed state without a component to hold it. #}
+      {% for t in tickers %}
+      <tbody x-data="{ open: false }" class="border-t border-slate-100 dark:border-slate-700/60">
+        {# The whole row toggles, and the chevron is a real button inside it:
+           a click on the button bubbles to the row and toggles once, and a
+           keyboard user gets something to focus. A click that ends a text
+           selection does not count - copying a figure out of the row should
+           not open it. #}
+        <tr @click="if (!window.getSelection().toString()) open = !open"
+            class="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700/30">
+          <td class="px-3 py-2">
+            <div class="flex items-center gap-1.5 whitespace-nowrap">
+              <span class="font-mono text-xs font-semibold">{{ t.ticker }}</span>
+              {% if t.is_closed %}
+              <span class="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-500 dark:bg-slate-700 dark:text-slate-300"
+                    title="Every share sold. Listed for the dividends it paid while you held it.">sold</span>
+              {% endif %}
+            </div>
+            {% if t.name %}
+            <div class="max-w-[16rem] truncate text-xs text-slate-400" title="{{ t.name }}">{{ t.name }}</div>
+            {% endif %}
+          </td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ t.count }}</td>
+          <td class="whitespace-nowrap px-3 py-2 tabular-nums text-slate-500 dark:text-slate-400">{{ t.first_ex_date }}</td>
+          <td class="whitespace-nowrap px-3 py-2 tabular-nums text-slate-500 dark:text-slate-400">{{ t.last_ex_date }}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+            {{ t.total | format_ratio }}
+            <span class="ml-0.5 text-xs text-slate-400">{{ t.currency or "" }}</span>
+          </td>
+          <td class="whitespace-nowrap px-3 py-2 text-right font-medium tabular-nums">{{ usd(t.total_usd) }}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-slate-500 dark:text-slate-400">
+            {% if income_shares[t.ticker] is none %}
+            <span class="text-slate-400" title="Some of this ticker's payments have no USD rate, so its share of the total is unknown.">N/A</span>
+            {% else %}{{ income_shares[t.ticker] | format_ratio(1) }}%{% endif %}
+          </td>
+          <td class="whitespace-nowrap px-3 py-2 text-right">
+            <button type="button"
+                    :aria-expanded="open ? 'true' : 'false'"
+                    :title="open ? 'Hide payments' : 'Show payments'"
+                    aria-label="Payments from {{ t.ticker }}"
+                    class="inline-flex items-center rounded-md px-1.5 py-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700/60 dark:hover:text-slate-300">
+              <span :class="open ? 'rotate-180' : ''" class="inline-flex transition-transform">
+                {{ m.icon("chevron-down", "h-3.5 w-3.5") }}
+              </span>
+            </button>
+          </td>
+        </tr>
+
+        {# Newest first, the order a history is read in - the same as the
+           transaction ledger.
+
+           Per-share amounts get four decimal places when any one of this
+           ticker's needs them, and two otherwise: 0.2375 shown as 0.24 would
+           make shares times per-share visibly disagree with the amount beside
+           it, and one precision for the whole column keeps it aligned. #}
+        {% set amounts = t.receipts | map(attribute="per_share") | list %}
+        {% set places = 2 if amounts | map("round", 2) | list == amounts else 4 %}
+        <tr x-show="open" x-cloak class="bg-slate-50/70 dark:bg-slate-900/40">
+          <td colspan="8" class="px-3 py-2">
+            <table class="w-full text-xs">
+              <thead>
+                <tr class="text-slate-400">
+                  <th class="py-1 pr-4 text-left font-medium">Ex-date</th>
+                  <th class="py-1 pr-4 text-right font-medium">Per share</th>
+                  <th class="py-1 pr-4 text-right font-medium"
+                      title="Across every lot you had bought before the ex-date, less anything sold by then">Shares held</th>
+                  <th class="py-1 pr-4 text-right font-medium">Amount</th>
+                  <th class="py-1 text-right font-medium">Amount (USD)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for r in t.receipts %}
+                <tr class="border-t border-slate-200/70 dark:border-slate-700/50">
+                  <td class="py-1 pr-4 tabular-nums text-slate-500 dark:text-slate-400">{{ r.ex_date }}</td>
+                  <td class="py-1 pr-4 text-right tabular-nums">
+                    {{ r.per_share | format_ratio(places) }}
+                    <span class="text-slate-400">{{ t.currency or "" }}</span>
+                  </td>
+                  <td class="py-1 pr-4 text-right tabular-nums">{{ r.shares | format_ratio }}</td>
+                  <td class="py-1 pr-4 text-right tabular-nums">
+                    {{ r.amount | format_ratio }}
+                    <span class="text-slate-400">{{ t.currency or "" }}</span>
+                  </td>
+                  {# The rate itself on hover, for a foreign ticker: it is the
+                     one input to this figure that is not on the row. #}
+                  <td class="py-1 text-right tabular-nums"
+                      {% if r.usd_rate is none %}title="No {{ t.currency or '' }} to USD rate for {{ r.ex_date }}, so this payment cannot be converted"
+                      {% elif t.currency and t.currency != "USD" %}title="{{ r.amount | format_ratio }} {{ t.currency }} at {{ r.usd_rate | format_ratio(6) }} USD per {{ t.currency }}, the rate on {{ r.ex_date }}"{% endif %}>
+                    {{ usd(r.amount_usd) }}
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </td>
+        </tr>
+      </tbody>
+      {% endfor %}
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% if has_holdings %}
+<div class="mt-3 space-y-1 text-xs text-slate-500 dark:text-slate-400">
+  {% if tickers and not_yet_paid %}
+  <p>
+    Nothing received yet from
+    {% for ticker in not_yet_paid %}<span class="font-mono">{{ ticker }}</span>{{ ", " if not loop.last }}{% endfor %}
+    &mdash; either they do not pay a dividend, or none has gone ex-dividend since you bought.
+  </p>
+  {% endif %}
+  <p>
+    Dividend histories are fetched with the prices on
+    <a href="{{ url_for('portfolio_page') }}" class="text-brand-600 hover:underline dark:text-brand-400">My Portfolio</a>{% if last_refreshed %},
+    last on {{ last_refreshed.strftime("%Y-%m-%d %H:%M") }}{% endif %}.
+  </p>
+</div>
+{% endif %}
+{% endblock %}

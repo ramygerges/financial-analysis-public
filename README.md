@@ -20,6 +20,8 @@ compile; no JavaScript bundler.
 | **Company Screener** | ~20 filters over each company's latest fiscal period, sortable and paginated, with CSV export. |
 | **View Metrics** | Per-company trend charts, a DCF valuation, and raw statement tables. |
 | **My Portfolio** | Positions you own, built from individual purchase lots and priced from the last daily close. Shows price gain and total return (price plus dividends received), in the local currency and USD. |
+| **Transactions** | Every buy and sell in the order it happened, with the position left after each. The one place a recorded trade can be corrected. |
+| **Dividends** | Every dividend your holdings have paid you, per ticker: each payment's ex-date, amount per share, the shares you held and what it came to, in the local currency and USD - plus totals for all time, the last 12 months and each year. |
 | **vs S&P 500** | What the portfolio returned since a date - your first purchase by default - against what the index returned over the same days, as two percentages and a chart. |
 
 ### Comparing against the S&P 500
