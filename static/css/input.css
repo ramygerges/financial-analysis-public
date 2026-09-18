@@ -11,6 +11,28 @@
   display: none !important;
 }
 
+/* Line colours for multi-series charts, assigned in this order and never by
+   rank: the first ticker added is always slot 1, whatever it returns. Dark mode
+   is its own set of steps rather than an automatic flip. Both sets are checked
+   for colour-blind separation against the card they sit on - white, and
+   slate-800 - and slots 3-5 fall below 3:1 on white, so a chart using them must
+   also print its values as text. Plain variables rather than theme colours
+   because the chart canvas reads them too (static/js/compare-stocks.js). */
+:root {
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
+  --series-4: #eda100;
+  --series-5: #e87ba4;
+}
+.dark {
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
+  --series-4: #c98500;
+  --series-5: #d55181;
+}
+
 /* Small set of hand-written component classes for patterns Tailwind utilities
    alone get verbose for (used from templates/_macros.html). Keep this list
    short - prefer utilities in templates by default.

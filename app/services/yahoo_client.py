@@ -125,6 +125,18 @@ def _epoch_to_date(value) -> Date | None:
         return None
 
 
+def _closes(chart: dict) -> dict[Date, float]:
+    """{day -> close} from one chart result, leaving out days Yahoo has no close for."""
+    return {
+        datetime.fromtimestamp(stamp, timezone.utc).date(): close
+        for stamp, close in zip(
+            chart.get("timestamp") or [],
+            (chart["indicators"]["quote"][0] or {}).get("close") or [],
+        )
+        if close is not None
+    }
+
+
 # Dividends counted as "a year's worth". A trailing window rather than a
 # forward one because NOBODY PUBLISHES A FORWARD SCHEDULE: companies declare one
 # dividend at a time, and Yahoo's chart events carry history plus at most a
@@ -166,6 +178,19 @@ class MarketSnapshot:
     # can answer "what has this paid the lots I actually hold", which needs each
     # payment's date to know which lots existed when it went ex.
     dividend_history: tuple[tuple[Date, float], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class PriceHistory:
+    """
+    Every daily close Yahoo holds for one symbol, with the name to label it by
+    and the currency the closes are in - all three from the same response.
+    """
+
+    symbol: str
+    closes: dict[Date, float]
+    name: str | None = None
+    currency: str | None = None
 
 
 class YahooClient:
@@ -302,14 +327,26 @@ class YahooClient:
     async def daily_closes(self, symbol: str) -> dict[Date, float]:
         if symbol.upper() in self._closes:
             return self._closes[symbol.upper()]
-        chart = await self._chart(symbol)
-        closes = {
-            datetime.fromtimestamp(stamp, timezone.utc).date(): close
-            for stamp, close in zip(chart.get("timestamp") or [], (chart["indicators"]["quote"][0] or {}).get("close") or [])
-            if close is not None
-        }
+        closes = _closes(await self._chart(symbol))
         self._closes[symbol.upper()] = closes
         return closes
+
+    async def price_history(self, symbol: str) -> PriceHistory:
+        """
+        `daily_closes` with the name and trading currency kept. The chart
+        response carries them in `meta` beside the closes, so labelling a series
+        costs no second request.
+        """
+        chart = await self._chart(symbol)
+        meta = chart.get("meta") or {}
+        closes = _closes(chart)
+        self._closes[symbol.upper()] = closes
+        return PriceHistory(
+            symbol=symbol.strip().upper(),
+            closes=closes,
+            name=meta.get("longName") or meta.get("shortName"),
+            currency=meta.get("currency"),
+        )
 
     async def close_on_or_before(self, symbol: str, target: Date) -> float | None:
         """Looking backwards, so a fiscal year's price never post-dates the year."""
@@ -333,14 +370,7 @@ class YahooClient:
         chart = await self._chart(symbol, events="div")
         meta = chart.get("meta") or {}
 
-        closes = {
-            datetime.fromtimestamp(stamp, timezone.utc).date(): close
-            for stamp, close in zip(
-                chart.get("timestamp") or [],
-                (chart["indicators"]["quote"][0] or {}).get("close") or [],
-            )
-            if close is not None
-        }
+        closes = _closes(chart)
         # The same cache `daily_closes` fills, so an FX lookup right after a
         # snapshot of the same symbol costs nothing.
         self._closes[symbol.upper()] = closes

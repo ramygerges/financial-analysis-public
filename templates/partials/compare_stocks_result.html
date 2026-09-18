@@ -1,0 +1,146 @@
+{% import "_macros.html" as m %}
+{#
+  The comparison, as one swappable fragment: the chart, and every ticker's move
+  beside it, best first. The picker above is outside the swap - see
+  routers/compare_stocks.py.
+
+  The list is also what keeps the chart's colours honest: three of the five line
+  colours are too light to read as text on a white card, so every figure is
+  printed here in ink, keyed by a swatch, and nothing is readable only by
+  hovering a line.
+
+  The chart series rides along as JSON on the canvas and
+  static/js/compare-stocks.js draws it on htmx:afterSettle.
+#}
+
+{% macro signed(value, places=2) -%}
+{{ "+" if value > 0 }}{{ value | format_ratio(places) }}%
+{%- endmacro %}
+
+{% macro tone(value) -%}
+{{ 'text-emerald-600 dark:text-emerald-400' if value > 0 else ('text-rose-600 dark:text-rose-400' if value < 0 else '') }}
+{%- endmacro %}
+
+{# Two decimals flatten a sub-dollar price to nothing; 0.1850 needs four. #}
+{% macro price(value) -%}
+{{ value | format_ratio(2 if value >= 1 else 4) }}
+{%- endmacro %}
+
+{# The ticker's line, in miniature. #}
+{% macro swatch(symbol) -%}
+<span class="h-0.5 w-3.5 shrink-0 rounded-full" style="background-color: var(--series-{{ slots[symbol] + 1 }})" aria-hidden="true"></span>
+{%- endmacro %}
+
+{# A ticker that is on the list but not on the chart, and why. #}
+{% macro absent(symbol, reason) -%}
+<li class="px-4 py-3">
+  <p class="flex items-center gap-2 text-sm font-medium">
+    <span class="h-0.5 w-3.5 shrink-0 rounded-full bg-slate-300 dark:bg-slate-600" aria-hidden="true"></span>
+    <span class="font-mono">{{ symbol }}</span>
+  </p>
+  <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{{ reason }}</p>
+</li>
+{%- endmacro %}
+
+{% macro absentees() -%}
+{% for symbol in unknown %}
+{{ absent(symbol, "Yahoo has no prices for this symbol. Listings outside the US need their exchange suffix, like 7203.T or 1346.HK.") }}
+{% endfor %}
+{% for symbol in comparison.missing %}
+{{ absent(symbol, "No prices between " ~ comparison.requested_start.strftime("%-d %b %Y") ~ " and " ~ comparison.end.strftime("%-d %b %Y") ~ ".") }}
+{% endfor %}
+{%- endmacro %}
+
+{% for notice in notices %}
+<div class="card mb-4 flex items-start gap-3 border-l-4 border-l-amber-400 p-4">
+  {{ m.icon("info-circle", "h-5 w-5 shrink-0 text-amber-500") }}
+  <p class="text-sm text-slate-700 dark:text-slate-200">{{ notice }}</p>
+</div>
+{% endfor %}
+
+{% if error %}
+<div class="card flex items-center gap-3 border-l-4 border-l-rose-500 p-4">
+  {{ m.icon("x-circle", "h-5 w-5 shrink-0 text-rose-500") }}
+  <p class="text-sm text-slate-700 dark:text-slate-200">{{ error }}</p>
+</div>
+
+{% elif not symbols %}
+<div class="card p-6 text-sm text-slate-500 dark:text-slate-400">
+  Add a ticker above to start. Each one is drawn from 0% on the first day of the window, so up to five can be
+  read against each other on one chart.
+</div>
+
+{% elif not comparison.performances %}
+<div class="card overflow-hidden">
+  <p class="border-b border-slate-200 px-4 py-3 text-sm text-slate-700 dark:border-slate-700 dark:text-slate-200">
+    Nothing to draw over this window.
+  </p>
+  <ul class="divide-y divide-slate-100 dark:divide-slate-700/60">{{ absentees() }}</ul>
+</div>
+
+{% else %}
+<div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+  <div class="card flex flex-col p-4 lg:col-span-2">
+    <div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+      <h2 class="text-sm font-medium text-slate-700 dark:text-slate-200">
+        Price change since {{ comparison.start.strftime("%-d %b %Y") }}
+      </h2>
+      <p class="text-xs text-slate-400">Cumulative %, every line from zero</p>
+    </div>
+    {# Beside the list the chart grows to the list's height. The canvas sits in
+       an absolute box so it takes its size from the card and never gives any
+       back: a canvas in the flow holds the row at whatever height it was last
+       drawn, and the row could then never shrink when a ticker is removed. #}
+    <div class="relative h-80 lg:h-auto lg:min-h-96 lg:flex-1">
+      <div class="absolute inset-0">
+        <canvas id="compare-chart" role="img"
+                aria-label="Line chart of the price change since {{ comparison.start.strftime('%-d %b %Y') }} for {{ chart.series | map(attribute='symbol') | join(', ') }}. The same figures are listed beside it."
+                data-comparison='{{ chart | tojson }}'></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="card overflow-hidden">
+    <div class="border-b border-slate-200 px-4 py-3 dark:border-slate-700">
+      <h2 class="text-sm font-medium text-slate-700 dark:text-slate-200">Performance</h2>
+      <p class="text-xs text-slate-400">
+        {{ comparison.start.strftime("%-d %b %Y") }} &ndash; {{ comparison.end.strftime("%-d %b %Y") }}
+      </p>
+    </div>
+    <ol class="divide-y divide-slate-100 dark:divide-slate-700/60">
+      {# The figure shares a line with the ticker, and the name and prices get
+         the column's full width below: beside a chart the column is narrow. #}
+      {% for performance in comparison.ranked %}
+      <li class="px-4 py-3">
+        <div class="flex items-baseline justify-between gap-3">
+          <p class="flex min-w-0 items-center gap-2 text-sm font-medium">
+            {{ swatch(performance.symbol) }}
+            <span class="truncate font-mono">{{ performance.symbol }}</span>
+          </p>
+          <p class="shrink-0 text-lg font-semibold {{ tone(performance.percent) }}">{{ signed(performance.percent) }}</p>
+        </div>
+        {% if performance.name %}
+        <p class="truncate text-xs text-slate-500 dark:text-slate-400" title="{{ performance.name }}">{{ performance.name }}</p>
+        {% endif %}
+        {# What the percentage is built from, in the currency it is measured in. #}
+        <p class="mt-0.5 text-xs tabular-nums text-slate-400">
+          {{ price(performance.base_close) }} &rarr; {{ price(performance.last_close) }}
+          {%- if performance.currency %} {{ performance.currency }}{% endif %}
+        </p>
+        {% if performance.starts_late %}
+        <p class="mt-1 text-xs text-amber-700 dark:text-amber-400">
+          No price before {{ performance.base_day.strftime("%-d %b %Y") }} &mdash; measured from its first close.
+        </p>
+        {% endif %}
+      </li>
+      {% endfor %}
+      {{ absentees() }}
+    </ol>
+  </div>
+</div>
+
+<p class="mt-3 text-xs text-slate-400">
+  Price change between Yahoo&rsquo;s daily closes, adjusted for splits but not for dividends, and each ticker in
+  its own trading currency.
+</p>
+{% endif %}

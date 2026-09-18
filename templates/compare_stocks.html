@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Compare Stocks - Financial Analysis{% endblock %}
+
+{% block content %}
+<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
+  <h1 class="text-2xl font-semibold tracking-tight">Compare Stocks</h1>
+  <p class="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">
+    How up to {{ max_tickers }} tickers&rsquo; prices moved over the same window. Every line starts from 0% on the
+    first day, so the gap between two lines is how far one has outrun the other. Any symbol Yahoo prices will do
+    &mdash; a stock, an ETF, an index like <span class="font-mono">^GSPC</span>.
+  </p>
+</div>
+
+{#
+  The picker is client state - the chips, the window, the custom dates - held
+  by one Alpine component on the form (static/js/compare-stocks.js), and every
+  change resubmits the form. It sits OUTSIDE the swapped result so recomputing
+  never re-renders the box you are typing into.
+
+  Only the hidden inputs and the custom dates have a name, so the ticker box
+  itself is never sent. The hidden inputs carry their starting values in plain
+  HTML too: htmx fires the first request on `load`, and it must not depend on
+  Alpine having bound them first.
+
+  hx-sync replaces a request still in flight rather than queueing behind it: a
+  cold fetch takes a few seconds, and by then the answer to the previous window
+  is not wanted.
+#}
+<form class="card mb-6 p-4"
+      hx-get="{{ url_for('compare_stocks_result_fragment') }}"
+      hx-target="#compare-result"
+      hx-swap="innerHTML"
+      hx-trigger="load, submit"
+      hx-sync="this:replace"
+      hx-indicator="#compare-busy, #compare-result"
+      x-data='stockComparison("{{ url_for("company_search_fragment") }}", {{ picker | tojson }})'
+      @compare-drawn="absent = $event.detail.absent"
+      @submit.prevent>
+  <input type="hidden" name="tickers" value="{{ tickers | join(',') }}" :value="tickers.join(',')">
+  <input type="hidden" name="period" value="{{ period }}" :value="period">
+
+  <div>
+    <label for="ticker-entry" class="field-label">
+      Tickers
+      <span class="font-normal text-slate-400" x-text="`${tickers.length} of {{ max_tickers }}`">{{ tickers | length }} of {{ max_tickers }}</span>
+    </label>
+    <div class="flex flex-wrap items-center gap-2">
+      {# The swatch is the ticker's line on the chart - colour follows the
+         position in this list, not the ranking - and goes grey when the last
+         result had no line for it (the compare-drawn event). #}
+      <template x-for="(ticker, index) in tickers" :key="ticker">
+        <span class="inline-flex items-center gap-2 rounded-full bg-slate-100 py-1 pl-3 pr-1 text-sm dark:bg-slate-700"
+              :title="absent.includes(ticker) ? 'Not on the chart - the performance list says why' : null">
+          <span class="h-0.5 w-3.5 rounded-full" aria-hidden="true"
+                :style="`background-color: ${absent.includes(ticker) ? '#94a3b8' : `var(--series-${index + 1})`}`"></span>
+          <span class="font-mono font-medium" x-text="ticker"></span>
+          <button type="button" @click="remove(ticker)" :aria-label="`Remove ${ticker}`"
+                  class="rounded-full p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-600 dark:hover:text-slate-100">
+            {{ m.icon("x-mark", "h-3.5 w-3.5") }}
+          </button>
+        </span>
+      </template>
+
+      {# Suggestions come from companies already stored, but anything Yahoo
+         prices can be added - see static/js/compare-stocks.js. #}
+      <div class="relative min-w-48 flex-1 sm:max-w-xs" @click.outside="close()" @keydown.escape="close()">
+        <input id="ticker-entry" autocomplete="off" spellcheck="false"
+               class="field-input uppercase placeholder:normal-case"
+               x-ref="input"
+               :disabled="full()"
+               :placeholder="full() ? 'Remove one to add another' : 'Add a ticker, e.g. AAPL or 7203.T'"
+               placeholder="Add a ticker, e.g. AAPL or 7203.T"
+               @input.debounce.200ms="search($event.target.value)"
+               @focus="search($event.target.value)"
+               @keydown.arrow-down.prevent="move(1)"
+               @keydown.arrow-up.prevent="move(-1)"
+               @keydown.enter.prevent="enter()"
+               @keydown.comma.prevent="enter()"
+               @keydown.backspace="backspace($event)">
+
+        <ul x-show="open && results.length" x-cloak
+            class="absolute z-30 mt-1 max-h-72 w-96 min-w-full max-w-[calc(100vw-2rem)] overflow-y-auto rounded-lg
+                   border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-600 dark:bg-slate-800">
+          <template x-for="(result, index) in results" :key="result.ticker">
+            <li>
+              <button type="button" @click="pick(result)" @mouseenter="highlighted = index"
+                      :class="index === highlighted ? 'bg-brand-50 dark:bg-slate-700' : ''"
+                      class="flex w-full items-baseline gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm">
+                <span class="shrink-0 font-mono font-medium" x-text="result.ticker"></span>
+                <span class="shrink-0 text-slate-400">-</span>
+                <span class="truncate text-slate-600 dark:text-slate-300" x-text="result.name"></span>
+              </button>
+            </li>
+          </template>
+        </ul>
+      </div>
+
+      <button type="button" class="btn-secondary !py-1.5" @click="enter()" :disabled="full()">
+        {{ m.icon("plus", "h-4 w-4") }} Add
+      </button>
+    </div>
+    <p x-show="problem" x-text="problem" x-cloak class="mt-1.5 text-xs text-rose-600 dark:text-rose-400"></p>
+  </div>
+
+  <div class="mt-4 flex flex-wrap items-end gap-4">
+    <div>
+      <span class="field-label">Window</span>
+      <div class="flex flex-wrap gap-1.5" role="group" aria-label="Window">
+        {% for value, label in periods %}
+        <button type="button"
+                @click="choosePeriod('{{ value }}')"
+                :aria-pressed="(period === '{{ value }}').toString()"
+                :class="period === '{{ value }}' ? 'bg-brand-600 text-white border-brand-600' : 'border-slate-300 text-slate-600 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700'"
+                class="rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors">
+          {{ label }}
+        </button>
+        {% endfor %}
+      </div>
+    </div>
+
+    {# Disabled rather than only hidden while a named window is chosen: a
+       disabled field is neither sent nor validated, and a hidden one that
+       failed validation would block the form with nowhere to show why.
+
+       A max but no min. Typing a year digit by digit passes through 0002 and
+       0020 on the way to 2020, and a min would have the browser object to each
+       of them; a start before the prices begin is explained by the result
+       instead. The debounce is for the same keystrokes. #}
+    <div x-show="period === 'custom'" {% if period != 'custom' %}x-cloak{% endif %} class="flex flex-wrap items-end gap-2">
+      <div>
+        <label for="start" class="field-label">From</label>
+        <input id="start" name="start" type="date" class="field-input"
+               value="{{ start.isoformat() }}" x-model="start"
+               {% if period != 'custom' %}disabled{% endif %} :disabled="period !== 'custom'"
+               max="{{ today.isoformat() }}"
+               @change.debounce.400ms="recompute()">
+      </div>
+      <div>
+        <label for="end" class="field-label">To</label>
+        <input id="end" name="end" type="date" class="field-input"
+               value="{{ end.isoformat() }}" x-model="end"
+               {% if period != 'custom' %}disabled{% endif %} :disabled="period !== 'custom'"
+               max="{{ today.isoformat() }}"
+               @change.debounce.400ms="recompute()">
+      </div>
+    </div>
+
+    {# `hidden` rather than htmx's own indicator rule, which only fades the
+       opacity: stacked into a column on a phone, an invisible element still
+       leaves a blank gap under the controls. #}
+    <div id="compare-busy" class="htmx-indicator hidden items-center gap-2 pb-2 text-xs text-slate-400 [&.htmx-request]:flex">
+      {{ m.icon("spinner", "h-4 w-4 animate-spin") }} Fetching price histories&hellip;
+    </div>
+  </div>
+
+  <p class="mt-3 text-xs text-slate-400">Daily closes from Yahoo, back to {{ history_begins.year }}.</p>
+</form>
+
+{# Held at reduced opacity while a recompute is in flight, so the previous
+   answer stays readable instead of flashing to a spinner. #}
+<div id="compare-result" class="transition-opacity [&.htmx-request]:opacity-50">
+  <div class="card p-6 text-sm text-slate-500 dark:text-slate-400">
+    {{ m.icon("spinner", "mr-2 inline h-4 w-4 animate-spin") }} Loading the comparison&hellip;
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/vendor/chart.umd.js"></script>
+<script src="/static/js/compare-stocks.js"></script>
+{% endblock %}

@@ -23,6 +23,7 @@ compile; no JavaScript bundler.
 | **Transactions** | Every buy and sell in the order it happened, with the position left after each. The one place a recorded trade can be corrected. |
 | **Dividends** | Every dividend your holdings have paid you, per ticker: each payment's ex-date, amount per share, the shares you held and what it came to, in the local currency and USD - plus totals for all time, the last 12 months and each year. |
 | **vs S&P 500** | What the portfolio returned since a date - your first purchase by default - against what the index returned over the same days, as two percentages and a chart. |
+| **Compare Stocks** | Up to five tickers side by side over the same window - year to date, 1, 2 or 5 years, or a custom range - as one chart with every line starting from 0%, and each ticker's percentage change listed beside it, best first. |
 
 ### Comparing against the S&P 500
 
@@ -57,6 +58,28 @@ Price histories are fetched once and cached in-process for six hours, so
 changing the date recomputes without touching the network. The page renders
 first and loads the comparison into itself, because a cold cache is a dozen
 Yahoo requests.
+
+### Comparing stocks
+
+**Compare Stocks** takes any symbol Yahoo prices - a stock, an ETF, an index
+like `^GSPC` - not only companies you have ingested; the ticker box suggests
+those, but does not restrict to them. Each figure is one division, the last
+close over the first, so the rules are about *which* two closes:
+
+- **A price change, in the ticker's own currency.** Yahoo's closes are adjusted
+  for splits but not for dividends, so a stock that pays out its earnings is
+  understated against one that keeps them. Every ticker is measured the same
+  way, which is what makes the lines comparable with each other.
+- **Measured from the last close on or before the start date.** Year to date
+  runs from the previous year's final session, as it does everywhere else.
+- **A ticker listed after the start is measured from its first close**, and
+  flagged, rather than left out or drawn flat for months it did not trade. If
+  none of them reach back that far, the window opens on the earliest price.
+  Histories here begin in 2010.
+
+The address bar carries the tickers and the window, so a reload, a bookmark or
+the back button returns to the same comparison. Histories share the six-hour
+cache described above.
 
 ## Setup
 
@@ -274,6 +297,7 @@ app/
     dcf_valuation.py     perpetuity-growth DCF (pure)
     portfolio.py         lot -> position valuation, total return (pure)
     benchmark.py         time-weighted return vs the S&P 500 (pure)
+    stock_comparison.py  several tickers' price change over one window (pure)
     portfolio_refresh.py daily closes, FX and dividends for the portfolio
     jobs.py              in-process job/progress tracking
   routers/               one module per page
