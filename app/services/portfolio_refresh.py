@@ -21,7 +21,7 @@ import logging
 from datetime import date, datetime, timedelta
 
 from app.models import DividendPayment, PortfolioQuote
-from app.services.yahoo_client import YahooClient, YahooError
+from app.services.yahoo_client import PriceHistory, YahooClient, YahooError
 
 logger = logging.getLogger(__name__)
 
@@ -208,15 +208,21 @@ async def resolve_ticker(client: YahooClient, ticker: str) -> PortfolioQuote:
 # Keyed by symbol, with the whole series replaced on a refetch rather than
 # extended - Yahoo splits and dividend-adjusts its history retroactively, so an
 # older cached prefix is not necessarily still the right answer.
+#
+# Compare Stocks asks the same of any symbol at all, and also needs a name and a
+# currency to label each line with. That is a second cache, of PriceHistory
+# rather than bare closes, under the same six-hour rule.
 
 HISTORY_MAX_AGE = timedelta(hours=6)
 
 _history_cache: dict[str, tuple[datetime, dict[date, float]]] = {}
+_price_history_cache: dict[str, tuple[datetime, PriceHistory]] = {}
 
 
 def clear_history_cache() -> None:
     """Drop every cached series. For tests, and for a forced refresh."""
     _history_cache.clear()
+    _price_history_cache.clear()
 
 
 async def fetch_history(
@@ -254,6 +260,41 @@ async def fetch_histories(client: YahooClient, symbols: list[str]) -> dict[str, 
         return {}
     series = await asyncio.gather(*(fetch_history(client, symbol) for symbol in unique))
     return dict(zip(unique, series))
+
+
+async def fetch_price_history(
+    client: YahooClient, symbol: str, now: datetime | None = None
+) -> PriceHistory | None:
+    """
+    One symbol's closes with its name and currency, from the six-hour cache.
+
+    None for a symbol Yahoo will not serve - most often a mistyped ticker, which
+    the caller names on the page rather than failing everything else over it.
+    """
+    symbol = symbol.strip().upper()
+    cached = _price_history_cache.get(symbol)
+    if cached and (now or datetime.now()) - cached[0] < HISTORY_MAX_AGE:
+        return cached[1]
+
+    try:
+        history = await client.price_history(symbol)
+    except YahooError as exc:
+        logger.warning("No Yahoo price history for %s: %s", symbol, exc)
+        return None
+
+    _price_history_cache[symbol] = (now or datetime.now(), history)
+    return history
+
+
+async def fetch_price_histories(
+    client: YahooClient, symbols: list[str]
+) -> dict[str, PriceHistory | None]:
+    """Several at once; `YahooClient`'s semaphore bounds the fan-out."""
+    unique = sorted({s.strip().upper() for s in symbols if s and s.strip()})
+    if not unique:
+        return {}
+    histories = await asyncio.gather(*(fetch_price_history(client, symbol) for symbol in unique))
+    return dict(zip(unique, histories))
 
 
 async def fetch_fx_histories(

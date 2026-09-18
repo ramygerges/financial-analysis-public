@@ -58,6 +58,7 @@
           {{ m.nav_link(url_for('portfolio_transactions_page'), "Transactions", "receipt", active=(active_page == "transactions")) }}
           {{ m.nav_link(url_for('portfolio_dividends_page'), "Dividends", "banknote", active=(active_page == "dividends")) }}
           {{ m.nav_link(url_for('benchmark_page'), "vs S&P 500", "trending-up", active=(active_page == "benchmark")) }}
+          {{ m.nav_link(url_for('compare_stocks_page'), "Compare Stocks", "chart-lines", active=(active_page == "compare")) }}
         </nav>
         <div class="border-t border-slate-200 p-3 dark:border-slate-700">
           <button @click="dark = !dark" class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700/60">

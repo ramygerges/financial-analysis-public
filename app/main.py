@@ -8,6 +8,7 @@ from app.db.schema_check import log_startup_report
 from app.routers import (
     benchmark,
     commands,
+    compare_stocks,
     consolidated_analysis,
     dashboard,
     delete_statements,
@@ -45,3 +46,4 @@ app.include_router(screener.router)
 app.include_router(metrics.router)
 app.include_router(portfolio.router)
 app.include_router(benchmark.router)
+app.include_router(compare_stocks.router)
