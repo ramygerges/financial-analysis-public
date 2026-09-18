@@ -223,6 +223,31 @@ def shares_held_on(holding: PortfolioHolding, when: date, sales: list[LotSale]) 
     return holding.shares - sum(s.shares for s in sales if s.sold_on <= when)
 
 
+def entitled_shares(holding: PortfolioHolding, ex_date: date, sales: list[LotSale]) -> float:
+    """
+    How many of this lot's shares a dividend going ex on `ex_date` was paid on.
+
+    TWO DATES DECIDE IT, and both matter:
+
+    - The ex-date against the PURCHASE date: you receive a payment only if you
+      owned the shares before it went ex, so a lot bought ON the ex-date gets
+      nothing. Hence `<=` below and not `<` - off by one silently credits income
+      that was never paid.
+    - The ex-date against any SALES: a lot of 100 that sold 50 last year earned
+      on 100 shares before that sale and on 50 after. Crediting today's
+      remaining count for the whole history would understate it, and crediting
+      the original count would overstate it. Neither is a rounding error - on a
+      long-held position it is most of the income.
+
+    Its own function because two callers need the answer and they must not
+    disagree: the position table totals it per lot, and the Dividends page
+    itemises it per payment.
+    """
+    if ex_date <= holding.purchase_date:
+        return 0.0
+    return max(shares_held_on(holding, ex_date, sales), 0.0)
+
+
 def dividends_for_lot(
     holding: PortfolioHolding,
     payments: list[DividendPayment],
@@ -231,20 +256,10 @@ def dividends_for_lot(
     """
     (local total, USD total, count) actually received by ONE lot.
 
-    TWO DATES DECIDE EACH PAYMENT, and both matter:
-
-    - The ex-date against the PURCHASE date: you receive a payment only if you
-      owned the shares before it went ex, so a lot bought ON the ex-date gets
-      nothing. Hence `>` and not `>=` - off by one silently credits income that
-      was never paid.
-    - The ex-date against any SALES: a lot of 100 that sold 50 last year earned
-      on 100 shares before that sale and on 50 after. Crediting today's
-      remaining count for the whole history would understate it, and crediting
-      the original count would overstate it. Neither is a rounding error - on a
-      long-held position it is most of the income.
-
-    A fully-sold lot therefore keeps earning nothing from the sale onwards, but
-    keeps everything it earned before, which is the point of not deleting it.
+    Each payment is credited on the shares `entitled_shares` says it was paid
+    on. A fully-sold lot therefore keeps earning nothing from the sale onwards,
+    but keeps everything it earned before, which is the point of not deleting
+    it.
 
     The USD total is None when any qualifying payment is missing its rate,
     rather than quietly summing the subset - a partial total that looks complete
@@ -254,9 +269,7 @@ def dividends_for_lot(
     local, usd, count = 0.0, 0.0, 0
     usd_known = True
     for payment in payments:
-        if payment.ex_date <= holding.purchase_date:
-            continue
-        entitled = shares_held_on(holding, payment.ex_date, sales)
+        entitled = entitled_shares(holding, payment.ex_date, sales)
         if entitled <= 0:
             continue
         local += payment.amount * entitled

@@ -27,6 +27,10 @@
     <a href="{{ url_for('portfolio_transactions_page') }}" class="btn-secondary !py-1.5 !text-xs">
       {{ m.icon("receipt", "h-3.5 w-3.5") }} Transactions
     </a>
+    {# The dividend column's working: every payment behind it, per ticker. #}
+    <a href="{{ url_for('portfolio_dividends_page') }}" class="btn-secondary !py-1.5 !text-xs">
+      {{ m.icon("banknote", "h-3.5 w-3.5") }} Dividends
+    </a>
   </div>
 </div>
 

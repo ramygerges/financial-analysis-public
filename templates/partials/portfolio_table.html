@@ -284,8 +284,13 @@
           {# The data- attributes are the sort keys, read by applySort() in
              static/js/portfolio-table.js. `data-order` is the server's own
              order, so clearing the sort restores it without a round trip, and
-             so rows with nothing to rank keep a stable relative order. #}
-          <tr data-holding="{{ v.ticker }}"
+             so rows with nothing to rank keep a stable relative order.
+
+             Clicking anywhere in the row that is not its text opens the lots,
+             exactly as the Lots button does - see toggleLotsFromRow(). #}
+          <tr @click="toggleLotsFromRow($event, '{{ v.ticker }}')"
+              @mousemove="pointAtRow($event)"
+              data-holding="{{ v.ticker }}"
               data-order="{{ loop.index0 }}"
               data-purchased="{{ v.first_purchase }}"
               data-gain-percent="{{ v.gain_percent_usd if v.gain_percent_usd is not none else '' }}"
