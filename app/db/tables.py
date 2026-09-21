@@ -454,11 +454,25 @@ framework_questions = sa.Table(
     ),
     # A question or a task, as it is shown.
     sa.Column("text", sa.Text, nullable=False),
+    # The question put the way an AI model should be asked it (see
+    # migrations/008). Saved on the template and on an analysis alike, and
+    # copied with the question when an analysis starts. NULL when there is none.
+    sa.Column("prompt", sa.Text),
     # What was written in answer - only ever on an analysis's questions, since
     # the template's answer boxes are not saved. NULL when there is none yet.
     sa.Column("answer", MEDIUMTEXT),
     sa.Column("position", sa.Integer, nullable=False),
     sa.Column("created", sa.TIMESTAMP, server_default=sa.text("CURRENT_TIMESTAMP")),
+)
+
+
+# The order Consolidated Analysis shows its metrics in, as dragged (see
+# migrations/009). Empty means the default order, the one the code lists.
+consolidated_row_order = sa.Table(
+    "consolidated_row_order",
+    metadata,
+    sa.Column("metric", sa.String(100), primary_key=True),
+    sa.Column("position", sa.Integer, nullable=False),
 )
 
 

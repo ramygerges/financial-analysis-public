@@ -46,7 +46,7 @@
     {% if saves_answers %}
     Answers save as you type. Click a heading or a question to edit it.
     {% else %}
-    Click a heading or a question to edit it. The answer boxes are part of the template, so nothing typed in them is saved.
+    Click a heading or a question to edit it. Prompts saved here are copied into each new analysis; the answer boxes are part of the template, so nothing typed in them is saved.
     {% endif %}
   </p>
 </div>
@@ -123,5 +123,6 @@
 <script src="/static/js/autogrow.js"></script>
 <script src="/static/js/inline-edit.js"></script>
 <script src="/static/js/reorder.js"></script>
+<script src="/static/js/prompts.js"></script>
 {% if saves_answers %}<script src="/static/js/answers.js"></script>{% endif %}
 {% endblock %}

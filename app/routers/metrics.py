@@ -11,6 +11,7 @@ from app.display_specs import (
     INCOME_STATEMENT_FIELDS,
 )
 from app.query_types import OptionalFloat, OptionalInt
+from app.services import market_prices
 from app.services.dcf_valuation import DCFInputs, value
 from app.templating import templates
 
@@ -75,16 +76,27 @@ def metrics_companies_fragment(
 
 
 @router.get("/metrics/{company_id}", name="metrics_detail_page")
-def metrics_detail_page(request: Request, company_id: int, conn=Depends(get_connection)):
+def metrics_detail_page(
+    request: Request, company_id: int, period: str = Query(default="annual"), conn=Depends(get_connection)
+):
+    """
+    `period` picks the statements the four statement tabs show - annual, or
+    quarterly. One at a time: a table holding both puts a year's figures beside
+    a quarter's, with nothing but the column's date to tell them apart.
+    """
     company = companies.fetch_by_id(conn, company_id)
-    context = {"active_page": "metrics", "company": company, "company_id": company_id}
+    period = period if period in ("annual", "quarter") else "annual"
+    context = {"active_page": "metrics", "company": company, "company_id": company_id, "period": period}
+
+    def newest_first(repository):
+        return list(reversed(repository.fetch_all_for_company_and_period(conn, company_id, period)))
 
     if company is not None:
         context.update(
-            metrics=financial_metrics.fetch_all_for_company(conn, company_id),
-            income_statements=income_statements.fetch_all_for_company(conn, company_id),
-            balance_sheets=balance_sheets.fetch_all_for_company(conn, company_id),
-            cash_flow_statements=cash_flow_statements.fetch_all_for_company(conn, company_id),
+            metrics=newest_first(financial_metrics),
+            income_statements=newest_first(income_statements),
+            balance_sheets=newest_first(balance_sheets),
+            cash_flow_statements=newest_first(cash_flow_statements),
             financial_metrics_fields=FINANCIAL_METRICS_FIELDS,
             income_statement_fields=INCOME_STATEMENT_FIELDS,
             balance_sheet_fields=BALANCE_SHEET_FIELDS,
@@ -156,18 +168,25 @@ def _total_debt(sheet) -> int:
 
 
 @router.get("/metrics/{company_id}/valuation", name="metrics_valuation_fragment")
-def metrics_valuation_fragment(
+async def metrics_valuation_fragment(
     request: Request,
     company_id: int,
     growth_rate: OptionalFloat = None,
     discount_rate: OptionalFloat = None,
     years_projected: OptionalInt = None,
+    price: OptionalFloat = None,
     conn=Depends(get_connection),
 ):
     """
     DCF valuation, seeded from the company's most recent annual statements.
     Recomputed via htmx whenever an assumption changes; a cleared input falls
     back to its default rather than erroring.
+
+    Both values per share are also compared with today's price - `price` when
+    one is typed in, in the currency the stock trades in, and Yahoo's latest
+    otherwise - converted into the currency the statements report in. The
+    values come from the cash flow statement's free cash flow, so theirs is
+    the currency they are in.
     """
     growth_rate = 5.0 if growth_rate is None else growth_rate
     discount_rate = 0.10 if discount_rate is None else discount_rate
@@ -182,6 +201,7 @@ def metrics_valuation_fragment(
         "result": None,
         "inputs": None,
         "error": None,
+        "basis": None,
     }
     if company is None:
         context["error"] = "Company not found."
@@ -194,6 +214,14 @@ def metrics_valuation_fragment(
     latest_cash_flow = cash_flows[-1] if cash_flows else None
     latest_income = income[-1] if income else None
     latest_sheet = sheets[-1] if sheets else None
+
+    # Asked for even when no DCF can be built, so the price box still shows
+    # Yahoo's price rather than waiting on one that never comes.
+    currencies = [latest_cash_flow.currency] if latest_cash_flow else []
+    basis = await market_prices.fetch_price_basis(
+        company.ticker, typed=price, fallback_currency=company.currency, value_currencies=currencies
+    )
+    context.update(basis=basis, currencies=currencies)
 
     if latest_cash_flow is None or latest_cash_flow.free_cash_flow is None:
         context["error"] = "No annual free cash flow stored for this company, so a DCF can't be built."
@@ -213,6 +241,7 @@ def metrics_valuation_fragment(
     )
     context["inputs"] = inputs
     context["based_on"] = latest_cash_flow.fiscal_date
+    context["value_currency"] = latest_cash_flow.currency
 
     try:
         context["result"] = value(inputs)
@@ -220,3 +249,4 @@ def metrics_valuation_fragment(
         context["error"] = str(exc)
 
     return templates.TemplateResponse(request, "partials/valuation.html", context)
+

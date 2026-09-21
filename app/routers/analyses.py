@@ -18,8 +18,9 @@ Those go by row id, so they neither know nor care which framework a row belongs
 to, which is what keeps the two behaving identically.
 
 Edits arrive in two shapes and are answered in kind. Renaming is posted by the
-click-to-edit text (static/js/inline-edit.js) and answered with JSON: the value
-as stored, which is what the page then shows. Adding and removing are htmx
+click-to-edit text (static/js/inline-edit.js), and a question's prompt by its
+own box (static/js/prompts.js); both are answered with JSON: the value as
+stored, which is what the page then shows. Adding and removing are htmx
 requests answered with HTML - the new card or row to insert, or nothing, which
 htmx swaps in for the one removed.
 """
@@ -38,10 +39,12 @@ router = APIRouter()
 
 # Titles and company names are stored in VARCHAR(255), tickers in VARCHAR(50).
 # Descriptions and questions are TEXT, which holds far more; that bound is for a
-# stray paste, not for anything written. Answers can run to paragraphs.
+# stray paste, not for anything written. Prompts and answers can run to
+# paragraphs - a prompt's bound is what TEXT holds at four bytes a character.
 MAX_TITLE = 255
 MAX_TICKER = 50
 MAX_TEXT = 2000
+MAX_PROMPT = 10_000
 MAX_ANSWER = 20_000
 
 
@@ -364,6 +367,24 @@ def analysis_question_edit(question_id: int, text: str = Form(default=""), conn=
     text = _required(text, "The question", MAX_TEXT)
     framework_repo.update_question(conn, question_id, text)
     return {"text": text}
+
+
+@router.post("/analyses/questions/{question_id}/prompt", name="analysis_prompt_save")
+def analysis_prompt_save(question_id: int, prompt: str = Form(default=""), conn=Depends(get_connection)):
+    """
+    Saves the prompt under a question, sent by its box when the check beside
+    it is clicked (static/js/prompts.js). The template's are saved as well as
+    an analysis's - a new analysis starts with a copy of them. Kept as written,
+    line breaks and all, and only trimmed at the ends; an emptied prompt
+    stores nothing. Answers with what was stored, which the page then shows.
+    """
+    if framework_repo.fetch_question(conn, question_id) is None:
+        raise HTTPException(404, "This question no longer exists.")
+    prompt = prompt.strip()
+    if len(prompt) > MAX_PROMPT:
+        raise HTTPException(400, f"The prompt is too long - keep it under {MAX_PROMPT:,} characters.")
+    framework_repo.save_prompt(conn, question_id, prompt or None)
+    return {"prompt": prompt}
 
 
 @router.post("/analyses/questions/{question_id}/answer", name="analysis_answer_save")

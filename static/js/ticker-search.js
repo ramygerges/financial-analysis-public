@@ -179,7 +179,9 @@ function tickerSwitcher(endpoint, detailUrl) {
       // is not a navigation - close the box and leave the page alone.
       if (target.pathname === window.location.pathname) return this.cancel();
 
-      // The hash is the open tab, and it rides along to the next company.
+      // The hash is the open tab, and the query the period its statements are
+      // shown for: both ride along to the next company.
+      target.search = window.location.search;
       target.hash = window.location.hash;
       window.location.href = target.href;
     },

@@ -517,7 +517,7 @@ def shape(sections):
     """A framework with its ids left out, to compare one copy with another."""
     return [
         (s.title, s.description, s.position, [
-            (h.title, h.position, [(q.text, q.position) for q in h.questions]) for h in s.headings
+            (h.title, h.position, [(q.text, q.prompt, q.position) for q in h.questions]) for h in s.headings
         ])
         for s in sections
     ]
@@ -794,3 +794,141 @@ class TestRemovingAnAnalysis:
             response = await ac.post(f"/analyses/{beta}/delete", headers={"Origin": "http://elsewhere.example"})
         assert response.status_code == 403
         assert analyses_repo.fetch(conn, beta) is not None
+
+
+# ---------------------------------------------------------------------- prompts
+
+
+def prompt_links(body: str) -> list[str]:
+    """
+    Per question, in order: the prompt link the page opens with - "enter" when
+    it has no prompt, "show" when it has one. Both are in every row, and the
+    server marks the one that does not apply `hidden`.
+    """
+    shown = []
+    for ref, attributes in re.findall(r'<button type="button" x-ref="(enter|toggle)"([^>]*)>', body):
+        if not re.search(r"\shidden\s", attributes + " "):
+            shown.append("enter" if ref == "enter" else "show")
+    return shown
+
+
+def prompt_shown(body: str, prompt: str) -> bool:
+    """Whether the page holds `prompt`, as written, where "Show prompt" reveals it."""
+    return f'x-text="value">{escape(prompt)}</button>' in body
+
+
+class TestPrompts:
+    """
+    Every question can carry a prompt: the question put the way an AI model
+    should be asked it. Written under the question on the template and on an
+    analysis alike, and - unlike an answer - saved on both, since a new
+    analysis starts with a copy of the template's.
+    """
+
+    ROCE = (
+        "Please calculate the average and median ROCE during the last 5 years.\n\n"
+        "When calculating the ROCE, generate both cash and ex-cash figures."
+    )
+
+    @pytest.fixture
+    def apple(self, conn, framework):
+        return analyses_repo.create(conn, "AAPL", "Apple Inc.")
+
+    def prompt_of(self, conn, question_id):
+        return framework_repo.fetch_question(conn, question_id).prompt
+
+    async def test_every_question_offers_to_enter_one_until_it_has_one(self, client, framework):
+        async with client as ac:
+            body = (await ac.get(f"/analyses/framework/{framework.economics}")).text
+        assert prompt_links(body) == ["enter", "enter", "enter"]
+        assert body.count("promptBox(") == 3
+        assert "/static/js/prompts.js" in body
+
+    async def test_a_prompt_is_kept_as_written_and_hidden_until_shown(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(
+                f"/analyses/questions/{framework.margin}/prompt", data={"prompt": f"  {self.ROCE} <b>now</b>\n "}
+            )
+            body = (await ac.get(f"/analyses/framework/{framework.economics}")).text
+        # Trimmed at the ends; the paragraph break inside is the writer's.
+        assert response.status_code == 200
+        assert response.json() == {"prompt": f"{self.ROCE} <b>now</b>"}
+        assert self.prompt_of(conn, framework.margin) == f"{self.ROCE} <b>now</b>"
+        assert prompt_links(body) == ["enter", "show", "enter"]
+        assert prompt_shown(body, f"{self.ROCE} <b>now</b>")
+        # Behind the link: the prompt starts out closed.
+        assert re.search(rf'<div id="prompt-{framework.margin}" hidden :hidden="!open"', body)
+
+    async def test_an_emptied_prompt_stores_nothing(self, client, conn, framework):
+        async with client as ac:
+            await ac.post(f"/analyses/questions/{framework.revenue}/prompt", data={"prompt": self.ROCE})
+            response = await ac.post(f"/analyses/questions/{framework.revenue}/prompt", data={"prompt": " \n "})
+            body = (await ac.get(f"/analyses/framework/{framework.economics}")).text
+        assert response.json() == {"prompt": ""}
+        assert self.prompt_of(conn, framework.revenue) is None
+        assert prompt_links(body) == ["enter", "enter", "enter"]
+
+    async def test_the_longest_prompt_fits_even_in_four_byte_characters(self, client, conn, framework):
+        """The column is TEXT: 10,000 characters at four bytes each is the most it has to hold."""
+        longest = "\N{CHART WITH UPWARDS TREND}" * 10_000
+        async with client as ac:
+            response = await ac.post(f"/analyses/questions/{framework.revenue}/prompt", data={"prompt": longest})
+        assert response.status_code == 200
+        assert self.prompt_of(conn, framework.revenue) == longest
+
+    async def test_a_prompt_that_will_not_fit_is_refused(self, client, conn, framework):
+        async with client as ac:
+            await ac.post(f"/analyses/questions/{framework.revenue}/prompt", data={"prompt": self.ROCE})
+            response = await ac.post(
+                f"/analyses/questions/{framework.revenue}/prompt", data={"prompt": "x" * 10_001}
+            )
+        assert response.status_code == 400
+        assert response.json()["detail"] == "The prompt is too long - keep it under 10,000 characters."
+        assert self.prompt_of(conn, framework.revenue) == self.ROCE
+
+    async def test_a_prompt_for_a_missing_question_is_a_404(self, client, framework):
+        async with client as ac:
+            response = await ac.post("/analyses/questions/999999/prompt", data={"prompt": self.ROCE})
+        assert response.status_code == 404
+
+    async def test_a_prompt_from_another_site_is_refused(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(
+                f"/analyses/questions/{framework.revenue}/prompt",
+                data={"prompt": "Hijacked"},
+                headers={"Origin": "http://elsewhere.example"},
+            )
+        assert response.status_code == 403
+        assert self.prompt_of(conn, framework.revenue) is None
+
+    async def test_a_new_question_comes_with_a_link_to_enter_its_prompt(self, client, framework):
+        async with client as ac:
+            row = await ac.post(f"/analyses/headings/{framework.figures}/questions", data={"text": "Gross margin"})
+        assert "promptBox(" in row.text
+        assert prompt_links(row.text) == ["enter"]
+
+    async def test_an_analysis_starts_with_the_templates_prompts(self, client, conn, framework, apple_listed):
+        framework_repo.save_prompt(conn, framework.margin, self.ROCE)
+        async with client as ac:
+            analysis_id = analysis_id_from(
+                await ac.post("/analyses", data={"ticker": "AAPL", "company_name": "Apple Inc."})
+            )
+            section = framework_repo.fetch_framework(conn, analysis_id)[0]
+            body = (await ac.get(f"/analyses/{analysis_id}/{section.id}")).text
+        copied = section.headings[0].questions[1]
+        assert copied.id != framework.margin
+        assert copied.prompt == self.ROCE
+        assert shape(framework_repo.fetch_framework(conn, analysis_id)) == shape(framework_repo.fetch_framework(conn))
+        # Shown and edited on the analysis the same way, saving to its own question.
+        assert prompt_links(body) == ["enter", "show", "enter"]
+        assert prompt_shown(body, self.ROCE)
+        assert f"http://test/analyses/questions/{copied.id}/prompt" in body
+
+    async def test_an_analysiss_prompts_are_its_own(self, client, conn, framework, apple):
+        """Tailoring a prompt for one company leaves the template alone, and the other way round."""
+        copy = framework_repo.fetch_framework(conn, apple)[0].headings[0].questions[0]
+        async with client as ac:
+            await ac.post(f"/analyses/questions/{copy.id}/prompt", data={"prompt": "Revenue in RMB, please."})
+            await ac.post(f"/analyses/questions/{framework.revenue}/prompt", data={"prompt": "Revenue, please."})
+        assert self.prompt_of(conn, copy.id) == "Revenue in RMB, please."
+        assert self.prompt_of(conn, framework.revenue) == "Revenue, please."

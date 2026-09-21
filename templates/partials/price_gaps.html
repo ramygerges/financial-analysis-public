@@ -1,0 +1,33 @@
+{% import "_macros.html" as m %}
+{#
+  Consolidated Analysis' limit prices against the market's price: the line
+  beside the price box (partials/price_basis.html), and - out of band, by id -
+  the percentage under each limit price in the table.
+
+  The latest year's are measured against today's price, the box's; each earlier
+  year's against the stock's close on that year end, which the hover text names.
+
+  Every cell's slot comes back, filled or empty, so no percentage worked out
+  from an earlier price can outlive it.
+#}
+{% macro year_end_close(close, currency) -%}
+The {{ close.day.strftime("%-d %b %Y") }} close, {{ close.currency }} {{ close.price | format_price }}
+{%- if currency != close.currency %} or {{ currency }} {{ close.in_currency(currency) | format_price }}{% endif %},
+{%- endmacro %}
+{% include "partials/price_basis.html" %}
+{%- if unpriced %}
+<span>Yahoo has no close near some earlier year ends &mdash; before the stock listed, or before 2010 &mdash; so those have no percentage.</span>
+{%- endif %}
+{% for fiscal_date, prices in limit_prices.items() %}
+{%- set close = none if fiscal_date == latest_date else closes.get(fiscal_date) %}
+{%- for column in limit_columns %}
+{%- set limit = prices[column] %}
+{%- if fiscal_date == latest_date %}
+<span id="gap-{{ loop.index0 }}-{{ fiscal_date }}" hx-swap-oob="true" class="block h-4 text-xs">{{ m.gap_label(basis.gap(limit.value, limit.currency), "this limit price", "Your price" if basis.typed else "Today's price") }}</span>
+{%- elif close %}
+<span id="gap-{{ loop.index0 }}-{{ fiscal_date }}" hx-swap-oob="true" class="block h-4 text-xs">{{ m.gap_label(close.gap(limit.value, limit.currency), "this limit price", year_end_close(close, limit.currency)) }}</span>
+{%- else %}
+<span id="gap-{{ loop.index0 }}-{{ fiscal_date }}" hx-swap-oob="true" class="block h-4 text-xs"></span>
+{%- endif %}
+{%- endfor %}
+{%- endfor %}

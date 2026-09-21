@@ -332,9 +332,16 @@ CREATE TABLE framework_questions (
     id INT AUTO_INCREMENT PRIMARY KEY,
     heading_id INT NOT NULL,
     text TEXT NOT NULL,
+    prompt TEXT,
     answer MEDIUMTEXT,
     position INT NOT NULL,
     created TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (heading_id) REFERENCES framework_headings(id) ON DELETE CASCADE,
     INDEX (heading_id)
+);
+
+-- The order Consolidated Analysis shows its metrics in (see migrations/009).
+CREATE TABLE consolidated_row_order (
+    metric VARCHAR(100) PRIMARY KEY,
+    position INT NOT NULL
 );

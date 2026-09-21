@@ -330,6 +330,9 @@ class FrameworkQuestion:
     heading_id: int
     text: str
     position: int
+    # The question put the way an AI model should be asked it. Saved on the
+    # template's questions as well as an analysis's, and copied with them.
+    prompt: str | None = None
     # Only ever on a business analysis's questions: the template's answer boxes
     # are not saved.
     answer: str | None = None

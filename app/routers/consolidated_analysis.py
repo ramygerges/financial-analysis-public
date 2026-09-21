@@ -2,33 +2,60 @@ import csv
 import io
 from datetime import date
 
-from fastapi import APIRouter, Depends, Form, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, StreamingResponse
 
 from app.db.engine import get_connection
 from app.db.repositories import (
     balance_sheets,
     cash_flow_statements,
     companies,
+    consolidated_row_order,
     financial_metrics,
     fiscal_dates,
     income_statements,
 )
 from app.query_types import OptionalDate, OptionalFloat
 from app.routers.commands import run_ingestion
-from app.services import jobs
-from app.services.consolidated_analysis import COLUMN_ORDER, NON_MONETARY_COLUMNS, build_consolidated_rows
+from app.services import jobs, market_prices
+from app.services.consolidated_analysis import (
+    COLUMN_ORDER,
+    LIMIT_PRICE_COLUMNS,
+    NON_MONETARY_COLUMNS,
+    ROW_METRICS,
+    arrange_rows,
+    build_consolidated_rows,
+    build_limit_prices,
+)
 from app.templating import templates
 
 router = APIRouter()
 
 
-def _load_rows(conn, company, period, from_date, to_date, conversion_multiplier):
-    return build_consolidated_rows(
+def _load_statements(conn, company, period):
+    """The four statement lists, in the order `build_consolidated_rows` takes them."""
+    return (
         income_statements.fetch_all_for_company_and_period(conn, company.id, period),
         balance_sheets.fetch_all_for_company_and_period(conn, company.id, period),
         cash_flow_statements.fetch_all_for_company_and_period(conn, company.id, period),
         financial_metrics.fetch_all_for_company_and_period(conn, company.id, period),
+    )
+
+
+def _statements_currency(statements) -> str | None:
+    """
+    The currency the limit prices are in, for the price box to show its price
+    in: the latest income statement's - the one operating income, and so two of
+    the three, come from - or the latest cash flow statement's without one.
+    """
+    incomes, _, cash_flows, _ = statements
+    latest = (incomes or cash_flows or [None])[-1]
+    return latest.currency if latest else None
+
+
+def _load_rows(conn, company, period, from_date, to_date, conversion_multiplier):
+    return build_consolidated_rows(
+        *_load_statements(conn, company, period),
         from_date=from_date,
         to_date=to_date,
         conversion_multiplier=conversion_multiplier,
@@ -45,6 +72,7 @@ def consolidated_analysis_page(
     conversion_multiplier: OptionalFloat = None,
     conn=Depends(get_connection),
 ):
+    saved_order = consolidated_row_order.fetch(conn)
     context = {
         "active_page": "consolidated",
         "ticker": (ticker or "").strip().upper(),
@@ -54,8 +82,13 @@ def consolidated_analysis_page(
         "conversion_multiplier": conversion_multiplier,
         "company": None,
         "rows": None,
-        "columns": COLUMN_ORDER,
+        # The table's rows, in the order they were dragged into (see arrange_rows).
+        "row_order": arrange_rows(saved_order),
+        "custom_row_order": bool(saved_order),
         "non_monetary_columns": NON_MONETARY_COLUMNS,
+        "limit_columns": LIMIT_PRICE_COLUMNS,
+        "latest_fiscal_date": None,
+        "statements_currency": None,
         # names the shared partials/fiscal_date_fields.html partial expects
         "dates": [],
         "selected_from": from_date,
@@ -74,11 +107,117 @@ def consolidated_analysis_page(
         else:
             context["company"] = company
             context["dates"] = fiscal_dates.available_for_company_and_period(conn, company.id, context["period"])
-            context["rows"] = _load_rows(
-                conn, company, context["period"], from_date, to_date, conversion_multiplier
+            # Most recent first: the latest year is the one compared with today's price.
+            context["latest_fiscal_date"] = context["dates"][0].isoformat() if context["dates"] else None
+            statements = _load_statements(conn, company, context["period"])
+            context["rows"] = build_consolidated_rows(
+                *statements, from_date=from_date, to_date=to_date, conversion_multiplier=conversion_multiplier
             )
+            context["statements_currency"] = _statements_currency(statements)
 
     return templates.TemplateResponse(request, "consolidated_analysis.html", context)
+
+
+@router.get("/consolidated-analysis/price-gaps", name="consolidated_price_gaps_fragment")
+async def consolidated_price_gaps_fragment(
+    request: Request,
+    ticker: str = Query(default=""),
+    from_date: OptionalDate = None,
+    to_date: OptionalDate = None,
+    price: OptionalFloat = None,
+    price_currency: str = Query(default=""),
+    conn=Depends(get_connection),
+):
+    """
+    How far the price is below or above each annual limit price, for the price
+    box above the table: the line beside the box, and each percentage out of
+    band into its cell (partials/price_gaps.html).
+
+    The box shows its price in the currency the limit prices are in, or the one
+    the stock trades in - `price_currency` says which, and so which one a typed
+    `price` is in. Anything but the statements' currency is the trading one.
+
+    The latest year's limit prices are compared with today's price - `price`
+    when one is typed into the box, in the currency the stock trades in, and
+    Yahoo's latest otherwise. Each earlier year's are compared with what the
+    stock closed at on that year's fiscal year end, converted at that day's
+    rate: its figures were what the market had to go on then, and judging them
+    by today's price would credit them with everything that came after.
+
+    Its own request, so the table never waits on Yahoo - the Compare Stocks
+    arrangement - and a changed price recomputes these alone, not the page.
+    Annual only: the limit prices multiply a year's cash flow or operating
+    income, and a quarter's would make every stock look four times as dear.
+    """
+    company = companies.fetch_from_ticker(conn, ticker.strip().upper()) if ticker.strip() else None
+    if company is None:
+        return HTMLResponse("")
+
+    statements = _load_statements(conn, company, "annual")
+    limit_prices = build_limit_prices(*statements, from_date=from_date, to_date=to_date)
+    currencies = sorted(
+        {limit.currency for prices in limit_prices.values() for limit in prices.values() if limit.value is not None and limit.currency}
+    )
+    # The company's latest year, whichever dates are on show: it alone is
+    # compared with today's price.
+    latest = max((statement.fiscal_date for group in statements for statement in group), default=None)
+    latest_date = latest.isoformat() if latest else None
+    statements_currency = _statements_currency(statements)
+    in_statements_currency = bool(statements_currency) and price_currency.strip() == statements_currency
+    basis = await market_prices.fetch_price_basis(
+        company.ticker,
+        typed=price,
+        typed_currency=statements_currency if in_statements_currency else None,
+        fallback_currency=company.currency,
+        value_currencies=currencies,
+        year_ends=[date.fromisoformat(day) for day in limit_prices if day != latest_date],
+    )
+    closes = {day.isoformat(): close for day, close in basis.closes.items()}
+
+    context = {
+        "basis": basis,
+        "currencies": currencies,
+        "what": "the limit prices",
+        "limit_prices": limit_prices,
+        "limit_columns": LIMIT_PRICE_COLUMNS,
+        "latest_date": latest_date,
+        "closes": closes,
+        "statements_currency": statements_currency,
+        # The currency the box shows: the line beside it gives the price in the others.
+        "shown": statements_currency if in_statements_currency else basis.currency,
+        # Earlier years with a limit price to compare but no close to compare it
+        # with - before the stock listed, or before Yahoo's prices begin. Only
+        # worth saying when Yahoo prices the stock at all.
+        "unpriced": basis.latest is not None and any(
+            closes.get(day) is None and any(limit.value is not None for limit in prices.values())
+            for day, prices in limit_prices.items()
+            if day != latest_date
+        ),
+    }
+    return templates.TemplateResponse(request, "partials/price_gaps.html", context)
+
+
+@router.post("/consolidated-analysis/row-order", name="consolidated_row_order_save")
+def consolidated_row_order_save(row: list[str] = Form(default=[]), conn=Depends(get_connection)):
+    """
+    Saves the order of the table's rows, as dragged (static/js/reorder.js):
+    every metric, top to bottom, as the page now shows them. The whole order
+    rather than "move this one up", so saving the same order twice changes
+    nothing. An order that does not name exactly the table's metrics, each once
+    - a page loaded before a metric was added - is refused with a 409, and the
+    page reloads on it rather than saving rows it never showed.
+    """
+    if sorted(row) != sorted(ROW_METRICS):
+        raise HTTPException(409, "The table's rows have changed since this page was loaded.")
+    consolidated_row_order.save(conn, row)
+    return {"order": row}
+
+
+@router.post("/consolidated-analysis/row-order/reset", name="consolidated_row_order_reset")
+def consolidated_row_order_reset(conn=Depends(get_connection)):
+    """Back to the default order. The answer tells htmx to reload the page, which then shows it."""
+    consolidated_row_order.clear(conn)
+    return HTMLResponse("", headers={"HX-Refresh": "true"})
 
 
 @router.get("/consolidated-analysis.csv", name="consolidated_analysis_csv")

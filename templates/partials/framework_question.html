@@ -1,8 +1,9 @@
 {% import "_macros.html" as m %}
 {#
   One question on a framework section page: its text, which edits in place,
-  and the answer box beneath it. Rendered in its heading's loop, and on its own
-  as the answer to adding a question, so the new row is the same markup.
+  its prompt for an AI model, and the answer box beneath them. Rendered in its
+  heading's loop, and on its own as the answer to adding a question, so the new
+  row is the same markup.
 
   The ROW drags it - `grab` on the heading's `reorderable` question list
   (static/js/reorder.js) - from anywhere that does not already do something
@@ -28,6 +29,63 @@
                          multiline=true, max_length=2000, display_id="question-" ~ question.id) }}
       </div>
       {{ m.remove_button(url_for('analysis_question_delete', question_id=question.id), "this question", "[data-question]") }}
+    </div>
+    {#
+      The question's prompt: the question put the way an AI model should be
+      asked it, to copy into one (static/js/prompts.js). Out of the way until
+      asked for - "Show prompt" when there is one, "Enter prompt" when there is
+      none - and written in a box of its own, saved by the check beside it.
+      Unlike the answer boxes it saves on the template too: a new analysis
+      starts with a copy of the template's prompts.
+
+      "Enter prompt" and "Show prompt" are two buttons rather than one that
+      changes its words, so the server can show the right one before Alpine
+      has started. `Boolean(value)`, because Alpine sets a boolean attribute
+      for anything but null, undefined and false - an empty prompt included.
+    #}
+    <div x-data='promptBox({{ {"url": url_for("analysis_prompt_save", question_id=question.id) | string, "value": question.prompt or ""} | tojson }})'>
+      <button type="button" x-ref="enter" @click="edit()" :hidden="editing || Boolean(value)"{% if question.prompt %} hidden{% endif %}
+              class="-mx-1 mt-1 inline-flex cursor-pointer items-center gap-1 rounded px-1 text-xs font-medium text-slate-400 transition-colors hover:text-brand-600 dark:text-slate-500 dark:hover:text-brand-400">
+        {{ m.icon("plus", "h-3.5 w-3.5") }} Enter prompt
+      </button>
+      <button type="button" x-ref="toggle" @click="toggle()" :hidden="editing || !value"{% if not question.prompt %} hidden{% endif %}
+              aria-controls="prompt-{{ question.id }}" aria-expanded="false" :aria-expanded="open"
+              class="-mx-1 mt-1 inline-flex cursor-pointer items-center gap-1 rounded px-1 text-xs font-medium text-brand-600 transition-colors hover:text-brand-700 dark:text-brand-400 dark:hover:text-brand-300">
+        <span class="inline-flex transition-transform" :class="open ? 'rotate-90' : ''">{{ m.icon("chevron-right", "h-3.5 w-3.5") }}</span>
+        <span x-text="open ? 'Hide prompt' : 'Show prompt'">Show prompt</span>
+      </button>
+
+      <div id="prompt-{{ question.id }}" hidden :hidden="!open" class="mt-1.5">
+        {# The prompt as saved - click it to change it - and a button that copies it. #}
+        <div :hidden="editing" class="relative">
+          <button type="button" x-ref="display" @click="edit()" title="Click to edit"
+                  class="block w-full cursor-text whitespace-pre-wrap break-words rounded-lg bg-slate-50 py-2 pl-3 pr-10 text-left text-sm text-slate-600 ring-1 ring-inset ring-slate-200 transition-colors hover:bg-slate-100 dark:bg-slate-900/40 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-slate-900/70"
+                  x-text="value">{{ question.prompt or "" }}</button>
+          <button type="button" @click="copy()" aria-label="Copy prompt"
+                  class="group/tip absolute right-1.5 top-1.5 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-600 dark:text-slate-500 dark:hover:bg-slate-700 dark:hover:text-slate-300">
+            <span :hidden="copied">{{ m.icon("copy", "h-4 w-4") }}</span>
+            <span hidden :hidden="!copied" class="text-emerald-600 dark:text-emerald-400">{{ m.icon("check", "h-4 w-4") }}</span>
+            {{ m.hover_tip("Copy prompt") }}
+          </button>
+          <span role="status" class="sr-only" x-text="copied ? 'Prompt copied' : ''"></span>
+        </div>
+
+        {# The box to write it in. Enter starts a new line, since a prompt can
+           run to paragraphs; the check - or Ctrl/Cmd+Enter - saves it, and
+           Escape puts back what was there. #}
+        <div hidden :hidden="!editing" class="flex items-start gap-2">
+          <textarea x-ref="box" x-model="draft" @keydown="keydown($event)" aria-label="Prompt"
+                    rows="3" maxlength="10000" data-autogrow placeholder="How should an AI model be asked this?"
+                    class="field-input field-sizing-content min-h-20 cursor-text resize-none"></textarea>
+          <button type="button" @click="save()" :disabled="saving" aria-label="Save prompt"
+                  aria-keyshortcuts="Control+Enter Meta+Enter"
+                  class="group/tip relative flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-brand-600 text-white transition-colors hover:bg-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 disabled:opacity-50 dark:focus-visible:ring-offset-slate-800">
+            {{ m.icon("check", "h-4 w-4") }}
+            {{ m.hover_tip("Save prompt") }}
+          </button>
+        </div>
+        <p x-show="error" x-cloak x-text="error" class="mt-1 text-xs text-rose-600 dark:text-rose-400"></p>
+      </div>
     </div>
     {#
       One kind of box for every answer, however long: it starts a single line

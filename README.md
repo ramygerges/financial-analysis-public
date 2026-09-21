@@ -16,10 +16,10 @@ compile; no JavaScript bundler.
 | **Execute Commands** | Fetch every statement FMP has for one ticker and store what's missing, with live progress. |
 | **Populate Companies** | Run FMP's stock screener and ingest all newly-discovered tickers concurrently. |
 | **Delete Statements** | Remove stored statements for a ticker/period, optionally within a fiscal-date range. |
-| **Consolidated Analysis** | ~50 computed metrics per fiscal date for one company, with an optional currency multiplier and CSV export. **Update** fetches whatever that ticker and period are missing, from the source the company was added with (FMP, or DART for a Korean filer), and refreshes the table in place. |
+| **Consolidated Analysis** | ~50 computed metrics per fiscal date for one company, with an optional currency multiplier and CSV export. Each year's three limit prices say how far the price was below or above them - *20% undervalued* - the latest year's against today's price, shown and changeable above the table - in the limit prices' own currency, or switched to the one the stock trades in - and each earlier year's against the stock's close on that year end. Drag the rows into the order you want; it is saved and kept. **Update** fetches whatever that ticker and period are missing, from the source the company was added with (FMP, or DART for a Korean filer), and refreshes the table in place. |
 | **Company Screener** | ~20 filters over each company's latest fiscal period, sortable and paginated, with CSV export. |
-| **View Metrics** | Per-company trend charts, a DCF valuation, and raw statement tables. |
-| **Analyses** | One analysis per business you investigate, each worked through the same framework: six sections - Business Economics, Management, Products/Services, Competitive Advantages, Business Model, Growth Runway - each a page of headings with questions beneath them and an answer box for every question. Pick a company (or type the name of one you have not stored) to start its analysis, a copy of the framework template whose answers save as you type; the list underneath opens each one. The template and every analysis are edited in place the same way. |
+| **View Metrics** | Per-company trend charts, a DCF valuation, and raw statement tables - annual or quarterly, one at a time, switched beside the tabs. Both of the valuation's values per share are compared with today's price, which sits with its other assumptions and can be changed like them. |
+| **Analyses** | One analysis per business you investigate, each worked through the same framework: six sections - Business Economics, Management, Products/Services, Competitive Advantages, Business Model, Growth Runway - each a page of headings with questions beneath them, an answer box for every question and, behind *Show prompt*, the prompt you would give an AI model for it. Pick a company (or type the name of one you have not stored) to start its analysis, a copy of the framework template whose answers save as you type; the list underneath opens each one. The template and every analysis are edited in place the same way. |
 | **My Portfolio** | Positions you own, built from individual purchase lots and priced from the last daily close. Shows price gain and total return (price plus dividends received), in the local currency and USD. |
 | **Transactions** | Every buy and sell in the order it happened, with the position left after each. The one place a recorded trade can be corrected. |
 | **Dividends** | Every dividend your holdings have paid you, per ticker: each payment's ex-date, amount per share, the shares you held and what it came to, in the local currency and USD - plus totals for all time, the last 12 months and each year. |
@@ -59,6 +59,76 @@ Price histories are fetched once and cached in-process for six hours, so
 changing the date recomputes without touching the network. The page renders
 first and loads the comparison into itself, because a cold cache is a dozen
 Yahoo requests.
+
+### Arranging the Consolidated Analysis rows
+
+Drag a row by any part of it - its name, a figure, the gap between - and drop
+it where you want it; the other rows step aside to show where it will land.
+Near the top or bottom of the table, dragging scrolls it. A click that does not
+move is still a click, so selecting two cells to compare them works as before.
+The grip beside each name drags too, and with it focused the up and down arrow
+keys move the row; on a touch screen the grip is what drags, so a finger on
+the rest of the row still scrolls.
+
+The order is one for the table, the same for every company and period, saved
+as soon as a row is dropped and shown from then on. **Reset row order**, beside
+the period count, puts it back. The CSV export keeps the standard column order,
+so a spreadsheet built on it is not upset by a drag. A metric added to the code
+later turns up beside the one it follows by default.
+`migrations/009_add_consolidated_row_order.sql` adds the table the order lives
+in - run it with `financial-analysis migrate`.
+
+### Comparing values with the market's price
+
+Consolidated Analysis' three limit prices - *Limit Price FCF DAxCapex*, *OI MCAP*
+and *OI EV* - and View Metrics' two DCF values per share are each shown with how
+far the market's price is below or above them. These rules decide the number:
+
+- **It is measured against the value**: (value - price) / value. A limit price of
+  100 makes a price of 80 *20% undervalued* and a price of 120 *20% overvalued*.
+  It is the discount to intrinsic value that value investors quote, so the cheap
+  side never passes 100%. A value of zero or less gets no percentage: a negative
+  limit price is no price at all.
+- **Each year meets the price of its own time.** The latest year's limit prices,
+  and the DCF, are measured against today's price. Each earlier year's are
+  measured against what the stock closed at on that year's fiscal year end -
+  the last close on or before it, within ten days - because those figures were
+  what the market had to go on then, and today's price would credit them with
+  everything that came after. Hover a percentage for the close behind it. Yahoo's
+  closes are adjusted for later splits, and so are the share counts the
+  providers report for past years, so the two meet on the same footing. A year
+  the stock did not trade near - before it listed, or before Yahoo's prices
+  begin in 2010 - has no percentage.
+- **Currencies are converted before anything is compared.** A value is in the
+  currency the company reports in and the price in the one it trades in - Pop
+  Mart reports in CNY and trades in HKD; a London stock is quoted in pence. The
+  price is brought into each value's currency at Yahoo's rate on the price's own
+  day - today's for today's price, the year end's for a year-end close - and
+  the line beside the price says what today's came to. Each limit price is in
+  its own statement's currency: the FCF one is built from the cash flow
+  statement, the other two from operating income.
+- **The currency multiplier leaves them alone.** They are ratios of a value to a
+  price, so it would cancel out - they are worked out from the reported figures,
+  at full precision rather than the table's two decimals.
+- **Annual figures only.** The limit prices multiply a year's cash flow or
+  operating income, and a quarter's is a fraction of that, so the quarterly view
+  shows none.
+
+Today's price is Yahoo's latest - during trading hours, the current price - and
+the year-end closes come from the same daily history, from the six-hour cache
+Compare Stocks uses, fetched after the page has rendered so the table never
+waits on it. Today's price fills the price box, where you can type your own
+instead: the latest year's percentages recompute as you type, and *use it* puts
+Yahoo's back. A price you type lasts until you leave the page.
+
+On Consolidated Analysis the box shows its price **in the currency the limit
+prices are in** - Lever Style's in USD, though it trades in HKD - with a switch
+to the currency the stock trades in; the line beside the box gives it in the
+other. A price can be typed in either, whichever the box is showing, and
+switching carries it across at today's rate. Converted prices are rounded the
+way prices are shown - to the cent, or four significant figures under one -
+and switching back restores what was typed rather than a figure converted
+there and back.
 
 ### Comparing stocks
 
@@ -111,6 +181,19 @@ with what is typed, so a figure like `$2M` and a few paragraphs both fit. On the
 template the boxes only show what an analysis will look like, and nothing typed
 into them is saved.
 
+Every question can also carry a **prompt**: the question put the way you would
+ask an AI model, to paste into one along with the company's figures - "calculate
+the average and median ROCE over the last 5 years, with and without cash" where
+the question only says "return on capital employed". It stays out of the way
+until asked for. *Show prompt* under the question reveals it, with a button that
+copies it, and *Enter prompt* stands in its place until one is written. Write it
+in the box that opens and click the check - or press Ctrl/⌘+Enter - to save it;
+Enter starts a new line, and Escape puts back what was there. Click a prompt that
+is showing to change it, and empty it to remove it. A box left open is saved as
+it stands if you leave the page, unless it has been emptied: a prompt is only
+ever removed with the check. Unlike the answer boxes, the template's prompts are
+saved - they are what a new analysis starts with.
+
 ### Business analyses
 
 **Analyze a business**, on the Analyses tab, starts an analysis of one company:
@@ -119,11 +202,13 @@ pick it from the suggestions (companies you have stored, by ticker or name), or
 analysis per ticker, and one per name for a company without one; asking for a
 company that already has an analysis opens it instead.
 
-A new analysis is a **copy** of the template as it stands at that moment, and
-from then on the two are independent: reshape an analysis - rename, add,
-remove or reorder anything, exactly as on the template - and the template and
-every other analysis are untouched; change the template, and analyses already
-started keep what they had. Answers save as you type, a moment after you stop,
+A new analysis is a **copy** of the template as it stands at that moment,
+prompts included, and from then on the two are independent: reshape an
+analysis - rename, add, remove or reorder anything, or tailor a prompt to the
+company, exactly as on the template - and the template and every other analysis
+are untouched; change the template, and analyses already started keep what they
+had. So a prompt written on the template reaches the analyses started after it,
+not those already under way. Answers save as you type, a moment after you stop,
 and a corner indicator says when they have (or have not).
 
 Removing an analysis, with the button at the end of its row in the list, takes
@@ -134,7 +219,8 @@ can be analysed again afterwards, from the template as it stands then.
 The copies live in the framework's own tables: a section with an `analysis_id`
 belongs to that analysis, one without belongs to the template.
 `migrations/007_add_business_analyses.sql` adds the `analyses` table, that
-column and the questions' `answer` - run it with `financial-analysis migrate`.
+column and the questions' `answer`, and `migrations/008_add_question_prompts.sql`
+their `prompt` - run them with `financial-analysis migrate`.
 
 ## Setup
 
@@ -353,10 +439,13 @@ app/
     portfolio.py         lot -> position valuation, total return (pure)
     benchmark.py         time-weighted return vs the S&P 500 (pure)
     stock_comparison.py  several tickers' price change over one window (pure)
+    price_gap.py         how far a price is below a value, across currencies (pure)
+    market_prices.py     today's price and exchange rates, for price_gap
     portfolio_refresh.py daily closes, FX and dividends for the portfolio
     jobs.py              in-process job/progress tracking
   routers/               one module per page
   cli.py                 Typer commands
+  static_files.py        the /static mount, revalidated on every load
 templates/               base, one per page, partials/ for htmx fragments
 tests/
   reference/             verbatim copies of the previous implementation, used

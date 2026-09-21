@@ -94,14 +94,29 @@
 #}
 <div x-data='{ tab: {{ tabs | map(attribute=0) | list | tojson }}.includes(location.hash.slice(1)) ? location.hash.slice(1) : "trends" }'
      x-init="$watch('tab', value => history.replaceState(null, '', '#' + value))">
-  <div class="mb-4 flex gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1 dark:bg-slate-800" role="tablist">
-    {% for key, label, count in tabs %}
-    <button @click="tab = '{{ key }}'"
-            :class="tab === '{{ key }}' ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white' : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'"
-            class="whitespace-nowrap rounded-md px-3.5 py-1.5 text-sm font-medium transition-colors">
-      {{ label }}{% if count is not none %} <span class="text-xs opacity-60">({{ count }})</span>{% endif %}
-    </button>
-    {% endfor %}
+  <div class="mb-4 flex flex-wrap items-center gap-2">
+    <div class="flex min-w-0 flex-1 gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1 dark:bg-slate-800" role="tablist">
+      {% for key, label, count in tabs %}
+      <button @click="tab = '{{ key }}'"
+              :class="tab === '{{ key }}' ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white' : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'"
+              class="whitespace-nowrap rounded-md px-3.5 py-1.5 text-sm font-medium transition-colors">
+        {{ label }}{% if count is not none %} <span class="text-xs opacity-60">({{ count }})</span>{% endif %}
+      </button>
+      {% endfor %}
+    </div>
+    {#
+      Which statements the four statement tabs show: annual or quarterly, one
+      at a time. A link rather than a toggle - the page loads the one period
+      it shows - that keeps the tab open, by taking it along in the hash.
+      Only on those tabs: Trends and Valuation are built from annual figures.
+    #}
+    <nav x-show="['metrics', 'income', 'balance', 'cashflow'].includes(tab)" x-cloak aria-label="Period"
+         class="inline-flex shrink-0 overflow-hidden rounded-lg text-sm font-medium ring-1 ring-inset ring-slate-300 dark:ring-slate-600">
+      {% for value, label in [("annual", "Annual"), ("quarter", "Quarterly")] %}
+      <a href="?period={{ value }}" :href="`?period={{ value }}#${tab}`"{% if period == value %} aria-current="true"{% endif %}
+         class="px-3 py-1.5 transition-colors {{ 'bg-brand-600 text-white' if period == value else 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700' }}">{{ label }}</a>
+      {% endfor %}
+    </nav>
   </div>
 
   <div x-show="tab === 'trends'">
@@ -121,7 +136,18 @@
   </div>
 
   <div x-show="tab === 'valuation'" x-cloak>
-    <div class="card p-4">
+    {#
+      Today's price is an assumption like the others, and its box sits with
+      them - owned by the `latestPrice` component (static/js/latest-price.js),
+      which fills it with Yahoo's latest when the first result reports it. The
+      result is swapped in below the form, never over it, so the box being
+      typed in is never replaced.
+
+      The first valuation waits for the tab to be opened (`intersect once`):
+      it asks Yahoo for a price, and most visits to a company never open it.
+      hx-sync drops a request still waiting on Yahoo when a newer one starts.
+    #}
+    <div class="card p-4" x-data='latestPrice({{ (company.currency or "") | tojson }})' @latest-price="report($event.detail)">
       <div class="mb-4 flex items-start gap-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-500 dark:bg-slate-700/40 dark:text-slate-400">
         {{ m.icon("calculator", "h-4 w-4 shrink-0 mt-0.5") }}
         <span>
@@ -130,10 +156,11 @@
         </span>
       </div>
 
-      <form class="grid grid-cols-1 gap-4 sm:grid-cols-3"
+      <form class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
             hx-get="{{ url_for('metrics_valuation_fragment', company_id=company.id) }}"
             hx-target="#valuation-result" hx-swap="outerHTML"
-            hx-trigger="load, change, input changed delay:400ms">
+            hx-trigger="intersect once, change, input changed delay:400ms"
+            hx-sync="this:replace">
         <div>
           <label for="growth_rate" class="field-label">FCF growth rate <span class="font-normal text-slate-400">(percent, e.g. 8 = 8%)</span></label>
           <input id="growth_rate" name="growth_rate" type="number" step="0.5" value="5" class="field-input">
@@ -146,6 +173,15 @@
           <label for="years_projected" class="field-label">Years projected</label>
           <input id="years_projected" name="years_projected" type="number" step="1" min="1" max="50" value="10" class="field-input">
         </div>
+        <div>
+          <label for="price" class="field-label">
+            Today&rsquo;s price
+            <span class="font-normal text-slate-400" x-text="currency ? `(${currency})` : ''">{% if company.currency %}({{ company.currency }}){% endif %}</span>
+          </label>
+          <input id="price" name="price" type="number" step="any" min="0" autocomplete="off"
+                 x-model="price" x-ref="input" class="field-input tabular-nums">
+          <p class="mt-1">{{ m.price_status() }}</p>
+        </div>
       </form>
 
       <div class="mt-4">
@@ -154,17 +190,18 @@
     </div>
   </div>
 
+  {% set period_word = "annual" if period == "annual" else "quarterly" %}
   <div class="card overflow-hidden" x-show="tab === 'metrics'" x-cloak>
-    {{ m.statement_table(metrics, financial_metrics_fields, "No financial metrics stored yet.") }}
+    {{ m.statement_table(metrics, financial_metrics_fields, "No " ~ period_word ~ " financial metrics stored yet.") }}
   </div>
   <div class="card overflow-hidden" x-show="tab === 'income'" x-cloak>
-    {{ m.statement_table(income_statements, income_statement_fields, "No income statements stored yet.") }}
+    {{ m.statement_table(income_statements, income_statement_fields, "No " ~ period_word ~ " income statements stored yet.") }}
   </div>
   <div class="card overflow-hidden" x-show="tab === 'balance'" x-cloak>
-    {{ m.statement_table(balance_sheets, balance_sheet_fields, "No balance sheets stored yet.") }}
+    {{ m.statement_table(balance_sheets, balance_sheet_fields, "No " ~ period_word ~ " balance sheets stored yet.") }}
   </div>
   <div class="card overflow-hidden" x-show="tab === 'cashflow'" x-cloak>
-    {{ m.statement_table(cash_flow_statements, cash_flow_statement_fields, "No cash flow statements stored yet.") }}
+    {{ m.statement_table(cash_flow_statements, cash_flow_statement_fields, "No " ~ period_word ~ " cash flow statements stored yet.") }}
   </div>
 </div>
 {% endif %}
@@ -172,6 +209,7 @@
 
 {% block scripts %}
 {% if company %}
+<script src="/static/js/latest-price.js"></script>
 <script src="/static/js/vendor/chart.umd.js"></script>
 <script>
 (async function () {

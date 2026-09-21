@@ -29,6 +29,8 @@
   <path d="M12 3v12" /><path d="m7 8 5-5 5 5" /><path d="M4.5 19.5h15" />
   {%- elif name == "refresh" %}
   <path d="M19.5 12a7.5 7.5 0 0 0-14-3.75" /><path d="M5.5 4.5v3.75h3.75" /><path d="M4.5 12a7.5 7.5 0 0 0 14 3.75" /><path d="M18.5 19.5v-3.75h-3.75" />
+  {%- elif name == "check" %}
+  <path d="m5 12.5 4.5 4.5L19 7" />
   {%- elif name == "check-circle" %}
   <circle cx="12" cy="12" r="9" /><path d="m8.5 12.5 2.5 2.5 4.5-5" />
   {%- elif name == "x-circle" %}
@@ -61,6 +63,8 @@
   <path d="m9 6 6 6-6 6" />
   {%- elif name == "grip" %}
   <circle cx="9" cy="6" r="1.25" fill="currentColor" stroke="none" /><circle cx="15" cy="6" r="1.25" fill="currentColor" stroke="none" /><circle cx="9" cy="12" r="1.25" fill="currentColor" stroke="none" /><circle cx="15" cy="12" r="1.25" fill="currentColor" stroke="none" /><circle cx="9" cy="18" r="1.25" fill="currentColor" stroke="none" /><circle cx="15" cy="18" r="1.25" fill="currentColor" stroke="none" />
+  {%- elif name == "copy" %}
+  <rect x="8.5" y="8.5" width="12" height="12" rx="2" /><path d="M15.5 8.5V5.5a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3" />
   {%- elif name == "clipboard" %}
   <rect x="8.5" y="2.5" width="7" height="4" rx="1" /><path d="M15.5 4.5H17a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2h1.5" /><path d="M9 11.5h6M9 15.5h4" />
   {%- elif name == "trending-up" %}
@@ -263,4 +267,57 @@
   "blue": "bg-brand-100 text-brand-700 dark:bg-brand-900/50 dark:text-brand-300",
 } %}
 <span class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium {{ tones.get(tone, tones['slate']) }}">{{ text }}</span>
+{%- endmacro %}
+
+{#
+  How far a price is below or above a value (services/price_gap.py): "20%
+  undervalued" in green, "35% overvalued" in red, and nothing at all when there
+  is no comparison to make. The hover text is a sentence: `against` names the
+  price - "Today's price" - and `what` the value, "this limit price".
+#}
+{% macro gap_label(percent, what, against="The price") -%}
+{%- if percent is not none -%}
+<span class="font-medium {{ 'text-emerald-600 dark:text-emerald-400' if percent >= 0 else 'text-rose-600 dark:text-rose-400' }}"
+      title="{{ against }} is {{ '{:,.0f}'.format(percent | abs) }}% {{ 'below' if percent >= 0 else 'above' }} {{ what }}">{{ percent | describe_gap }}</span>
+{%- endif -%}
+{%- endmacro %}
+
+{#
+  What the price box holds (static/js/latest-price.js): Yahoo's latest price
+  and the day it is from, or a price typed in, with a way back to Yahoo's. Has
+  to sit inside the box's `latestPrice` component.
+#}
+{% macro price_status() -%}
+<span class="text-xs text-slate-500 dark:text-slate-400" aria-live="polite">
+  <span x-show="status === 'loading'">Fetching Yahoo&rsquo;s latest price&hellip;</span>
+  <span x-show="status === 'latest'" x-cloak x-text="`Yahoo's latest, ${latest && latest.date}`"></span>
+  <span x-show="status === 'typed'" x-cloak>
+    {#- x-if inserts the element alone, not the whitespace around it: the space is inside. #}
+    Your price<template x-if="latest">
+      <span> &middot; Yahoo&rsquo;s is <span class="tabular-nums" x-text="latestShown"></span>
+        <button type="button" @click="useLatest()"
+                class="cursor-pointer font-medium text-brand-600 hover:underline dark:text-brand-400">use it</button></span>
+    </template>
+  </span>
+  <span x-show="status === 'none'" x-cloak>Yahoo has no price for this stock &mdash; type one in.</span>
+</span>
+{%- endmacro %}
+
+{#
+  Tells the price box (static/js/latest-price.js) Yahoo's latest price for the
+  stock, and the currency it is quoted in, when a result arrives with it. With
+  `statements` - the currency the values are in, when the box can show its
+  price in that instead - also what one unit of the quoted currency is worth in
+  it (`rate`), and Yahoo's latest price in it: none of either without a rate.
+#}
+{% macro latest_price_event(basis, statements=none) -%}
+{%- set rate = basis.factor(statements) if statements and statements != basis.currency else none -%}
+<span hidden x-data x-init='$dispatch("latest-price", {{ {
+  "price": basis.latest | plain_number,
+  "currency": basis.currency,
+  "date": basis.latest_date.strftime("%-d %b %Y") if basis.latest_date else none,
+  "statements": statements if rate else none,
+  "statements_price": (basis.latest * rate) | rounded_price if rate and basis.latest is not none else none,
+  "rate": rate,
+} | tojson }})'></span>
 {%- endmacro %}

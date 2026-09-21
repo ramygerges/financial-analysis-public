@@ -92,6 +92,7 @@ def _clean_database(request):
             "portfolio_dividends",
             "framework_sections",  # cascades to headings, and they to questions
             "analyses",
+            "consolidated_row_order",
             "schema_migrations",
         ):
             conn.execute(sa.text(f"DELETE FROM {table}"))
@@ -103,3 +104,25 @@ def _clean_database(request):
 def conn(test_engine):
     with test_engine.connect() as connection:
         yield connection
+
+
+@pytest.fixture(autouse=True)
+def _no_market_prices(monkeypatch):
+    """
+    Consolidated Analysis and View Metrics compare their values with the
+    market's prices, which they ask Yahoo for (app/services/market_prices.py).
+    No test reaches the network: by default Yahoo has no price history for
+    anything and no exchange rate, and a test that wants them serves its own by
+    patching the same two functions. Tests of those two functions call them
+    through a reference taken at import, which this does not replace.
+    """
+    from app.services import market_prices
+
+    async def no_history(client, symbol):
+        return None
+
+    async def no_rate(client, from_currency, to_currency, on=None):
+        return 1.0 if from_currency and from_currency == to_currency else None
+
+    monkeypatch.setattr(market_prices, "price_history", no_history)
+    monkeypatch.setattr(market_prices, "exchange_rate", no_rate)

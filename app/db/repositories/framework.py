@@ -98,9 +98,9 @@ def fetch_framework(conn: Connection, analysis_id: int | None = None) -> list[Fr
 def copy_template(conn: Connection, analysis_id: int) -> None:
     """
     Gives a new business analysis its own copy of the template: every section,
-    heading and question, in the same order. Does NOT commit - the caller
-    commits the analysis and its copy together, so a failure part-way leaves
-    neither.
+    heading and question, prompts included, in the same order. Does NOT commit
+    - the caller commits the analysis and its copy together, so a failure
+    part-way leaves neither.
     """
     for section in fetch_framework(conn):
         section_id = conn.execute(
@@ -119,7 +119,12 @@ def copy_template(conn: Connection, analysis_id: int) -> None:
                 conn.execute(
                     sa.insert(questions_table),
                     [
-                        {"heading_id": heading_id, "text": question.text, "position": question.position}
+                        {
+                            "heading_id": heading_id,
+                            "text": question.text,
+                            "prompt": question.prompt,
+                            "position": question.position,
+                        }
                         for question in heading.questions
                     ],
                 )
@@ -232,6 +237,14 @@ def reorder_questions(conn: Connection, heading_id: int, question_ids: list[int]
 def update_question(conn: Connection, question_id: int, text: str) -> int:
     result = conn.execute(
         sa.update(questions_table).where(questions_table.c.id == question_id).values(text=text)
+    )
+    conn.commit()
+    return result.rowcount
+
+
+def save_prompt(conn: Connection, question_id: int, prompt: str | None) -> int:
+    result = conn.execute(
+        sa.update(questions_table).where(questions_table.c.id == question_id).values(prompt=prompt)
     )
     conn.commit()
     return result.rowcount

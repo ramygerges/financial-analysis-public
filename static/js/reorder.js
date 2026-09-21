@@ -1,7 +1,7 @@
 /*
  * Lists whose order is saved: the heading cards on a framework section page,
- * and the questions within each heading. The list element carries this
- * component; each item carries `data-order-id`.
+ * the questions within each heading, and Consolidated Analysis' table rows.
+ * The list element carries this component; each item carries `data-order-id`.
  *
  * Two ways to move an item:
  *
@@ -24,7 +24,12 @@
  * One save at a time. Moves made while a save is in flight are folded into the
  * next one, so requests cannot arrive out of order and the last order saved is
  * always the last order shown. If a save fails the page reloads, so it shows
- * the order that is really stored rather than one that only looks saved.
+ * the order that is really stored rather than one that only looks saved. A
+ * save that lands says so with an `order-saved` event from the list.
+ *
+ * Dragging near the top or bottom scrolls whatever the list scrolls in: the
+ * window, or a box of its own - the table's rows scroll inside theirs, under a
+ * header that stays put, and scrolling the window there would move nothing.
  *
  * Animations play even where the system asks for reduced motion: here the
  * movement IS the information - which item went where - and fading the cards
@@ -134,7 +139,11 @@ function reorderable(url, field) {
       const noSelecting = (started) => started.preventDefault();
       if (onGrip) event.preventDefault();
       else document.addEventListener('selectstart', noSelecting);
-      row.setPointerCapture(event.pointerId);
+      // The pointer is captured only once the press has become a drag. Held
+      // from the start, it would send the click that ends a press that never
+      // moved to the row instead of what was clicked - and a table's cells do
+      // something when clicked. Until then the window listens, wherever the
+      // pointer wanders; once captured, the moves come to the row and bubble on.
 
       const from = items.indexOf(item);
       const others = items.filter((element) => element !== item);
@@ -149,6 +158,9 @@ function reorderable(url, field) {
       let to = from;
       let dragging = false;
       let look = null;
+      // Each other item's middle, from the top of the list: measured once, as
+      // the drag starts, before anything steps aside.
+      let middles = [];
       // The item's offset from its slot, which keeps it under the pointer.
       let dy = 0;
       let frame = 0;
@@ -157,11 +169,13 @@ function reorderable(url, field) {
       const follow = () => {
         const wanted = pointerY - grabbedAt;
         // Its new slot: after every other item whose middle it has passed.
-        // Their middles are read from the layout, which the stepping aside
-        // does not change, so the slot cannot flicker while they move.
-        const parent = item.offsetParent;
-        const top = parent.getBoundingClientRect().top + parent.clientTop;
-        const slot = others.filter((other) => top + other.offsetTop + other.offsetHeight / 2 < wanted).length;
+        // The middles were measured before anything stepped aside, so the slot
+        // cannot flicker while they move - and from the top of the list, whose
+        // own place on screen moves only when it scrolls, in the window or in
+        // a box of its own. (Not from offsetTop, which a positioned table row
+        // measures from beyond any box it scrolls in.)
+        const top = list.getBoundingClientRect().top;
+        const slot = middles.filter((middle) => top + middle < wanted).length;
         if (slot !== to) {
           to = slot;
           others.forEach((other, index) => {
@@ -173,20 +187,31 @@ function reorderable(url, field) {
         item.style.translate = `0 ${dy}px`;
       };
 
+      // The box the list scrolls in, or the window.
+      const scroller = scrollParent(list);
       const scrollNearEdges = () => {
-        const reach = Math.min(SCROLL_EDGE, window.innerHeight / 4);
-        const bottom = window.innerHeight - reach;
-        const speed = pointerY < reach ? pointerY - reach : pointerY > bottom ? pointerY - bottom : 0;
-        if (speed) window.scrollBy(0, speed / 4);
+        const box = scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+        const reach = Math.min(SCROLL_EDGE, (box.bottom - box.top) / 4);
+        const top = box.top + reach;
+        const bottom = box.bottom - reach;
+        const speed = pointerY < top ? pointerY - top : pointerY > bottom ? pointerY - bottom : 0;
+        if (speed) (scroller || window).scrollBy(0, speed / 4);
         frame = requestAnimationFrame(scrollNearEdges);
       };
 
       const onMove = (moved) => {
+        if (moved.pointerId !== event.pointerId) return;
         pointerY = moved.clientY;
         if (!dragging) {
           if (Math.abs(pointerY - startY) < DRAG_THRESHOLD) return;
           dragging = true;
+          row.setPointerCapture(event.pointerId);
           items.forEach(stopAnimating);
+          const listTop = list.getBoundingClientRect().top;
+          middles = others.map((other) => {
+            const box = other.getBoundingClientRect();
+            return box.top - listTop + box.height / 2;
+          });
           look = liftedLook(item);
           Object.assign(item.style, look.lifted, { scale: '1.02' });
           others.forEach((other) => { other.style.transition = `transform ${SHIFT_MS}ms ease-out`; });
@@ -195,7 +220,7 @@ function reorderable(url, field) {
           document.documentElement.style.cursor = 'grabbing';
           document.documentElement.style.userSelect = 'none';
           document.documentElement.dataset.dragging = '';
-          window.addEventListener('scroll', follow, { passive: true });
+          (scroller || window).addEventListener('scroll', follow, { passive: true });
           frame = requestAnimationFrame(scrollNearEdges);
         }
         follow();
@@ -205,12 +230,12 @@ function reorderable(url, field) {
         if (finished) return;
         finished = true;
         cancelAnimationFrame(frame);
-        row.removeEventListener('pointermove', onMove);
-        row.removeEventListener('pointerup', onDrop);
-        row.removeEventListener('pointercancel', onDrop);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onDrop);
+        window.removeEventListener('pointercancel', onDrop);
         row.removeEventListener('lostpointercapture', onDrop);
         window.removeEventListener('keydown', onKey, true);
-        window.removeEventListener('scroll', follow);
+        (scroller || window).removeEventListener('scroll', follow);
         document.removeEventListener('selectstart', noSelecting);
         if (row.hasPointerCapture(event.pointerId)) row.releasePointerCapture(event.pointerId);
         document.documentElement.style.cursor = '';
@@ -237,7 +262,9 @@ function reorderable(url, field) {
         if (to !== from) this.save(list);
       };
 
-      const onDrop = () => finish(true);
+      const onDrop = (ended) => {
+        if (ended.pointerId === event.pointerId) finish(true);
+      };
       const onKey = (pressed) => {
         if (pressed.key !== 'Escape') return;
         pressed.preventDefault();
@@ -245,9 +272,9 @@ function reorderable(url, field) {
         finish(false);
       };
 
-      row.addEventListener('pointermove', onMove);
-      row.addEventListener('pointerup', onDrop);
-      row.addEventListener('pointercancel', onDrop);
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onDrop);
+      window.addEventListener('pointercancel', onDrop);
       row.addEventListener('lostpointercapture', onDrop);
       // Capturing, so this Escape is not also taken by anything else on the page.
       window.addEventListener('keydown', onKey, true);
@@ -272,8 +299,18 @@ function reorderable(url, field) {
         }
       }
       this.saving = false;
+      list.dispatchEvent(new CustomEvent('order-saved', { bubbles: true }));
     },
   };
+}
+
+// The nearest ancestor that scrolls vertically, or null for the window.
+function scrollParent(element) {
+  for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
+    const overflow = getComputedStyle(node).overflowY;
+    if ((overflow === 'auto' || overflow === 'scroll') && node.scrollHeight > node.clientHeight) return node;
+  }
+  return null;
 }
 
 function itemsOf(list) {

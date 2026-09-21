@@ -3,6 +3,8 @@ from urllib.parse import urlencode
 
 from fastapi.templating import Jinja2Templates
 
+from app.services import price_gap
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -38,6 +40,16 @@ def format_percent(value, places: int = 2) -> str:
         return "N/A"
 
 
+def format_price(value) -> str:
+    """A share price: two decimals, or three significant figures under one - 0.185 rather than 0.19."""
+    if value is None:
+        return "N/A"
+    try:
+        return f"{value:,.2f}" if abs(value) >= 1 else f"{value:.3g}"
+    except (ValueError, TypeError):
+        return "N/A"
+
+
 def format_field(value, fmt: str) -> str:
     """Dispatch to the right formatter by the `format` string used in app/display_specs.py."""
     return {"number": format_number, "ratio": format_ratio, "percent": format_percent}.get(fmt, format_ratio)(value)
@@ -62,4 +74,8 @@ templates.env.filters["format_number"] = format_number
 templates.env.filters["format_ratio"] = format_ratio
 templates.env.filters["format_percent"] = format_percent
 templates.env.filters["format_field"] = format_field
+templates.env.filters["format_price"] = format_price
+templates.env.filters["describe_gap"] = price_gap.describe
+templates.env.filters["plain_number"] = price_gap.plain_number
+templates.env.filters["rounded_price"] = price_gap.rounded_price
 templates.env.globals["APP_VERSION"] = "2.0.0"

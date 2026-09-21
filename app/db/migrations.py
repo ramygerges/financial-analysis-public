@@ -234,6 +234,8 @@ PROBES = {
         and _has_column(i, "framework_sections", "analysis_id")
         and _has_column(i, "framework_questions", "answer")
     ),
+    "008_add_question_prompts.sql": lambda i: _has_column(i, "framework_questions", "prompt"),
+    "009_add_consolidated_row_order.sql": lambda i: _has_tables(i, "consolidated_row_order"),
 }
 
 

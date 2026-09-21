@@ -101,6 +101,29 @@ COLUMN_ORDER = [
 ]
 
 
+# The table's rows: every column but the fiscal date, which heads the columns.
+ROW_METRICS = tuple(column for column in COLUMN_ORDER if column != "Fiscal Date")
+
+
+def arrange_rows(saved: list[str]) -> list[str]:
+    """
+    The rows in the order they were dragged into, from `saved` - the names top
+    to bottom, as stored. Empty is the default order, COLUMN_ORDER's.
+
+    A metric the saved order does not have - added to the code since - goes in
+    after the metric it follows by default, so it turns up among its usual
+    neighbours rather than at the bottom. A saved name the code no longer has
+    is dropped, and one saved twice counts once.
+    """
+    arranged = list(dict.fromkeys(metric for metric in saved if metric in ROW_METRICS))
+    for index, metric in enumerate(ROW_METRICS):
+        if metric in arranged:
+            continue
+        before = next((ROW_METRICS[i] for i in range(index - 1, -1, -1) if ROW_METRICS[i] in arranged), None)
+        arranged.insert(arranged.index(before) + 1 if before else 0, metric)
+    return arranged
+
+
 @dataclass
 class StatementBundle:
     """Whatever's available for one fiscal date - any of the 4 may be missing."""
@@ -152,6 +175,55 @@ def _format_decimal(value) -> str:
     if value is None or not isinstance(value, (int, float)):
         return "N/A"
     return f"{value:.2f}"
+
+
+def _limit_price_fcf_da_capex(cf_data, is_data, conversion_multiplier: float) -> float | None:
+    """Eight years of FCF net of the average of D&A and capex, per diluted share."""
+    if not (
+        _v(cf_data, "operating_cash_flow")
+        and _v(cf_data, "depreciation_and_amortization") is not None
+        and _v(is_data, "weighted_average_shs_out_dil")
+    ):
+        return None
+    return (
+        8
+        * (
+            safe_multiply(_v(cf_data, "operating_cash_flow"), conversion_multiplier)
+            - (
+                abs(safe_multiply(_v(cf_data, "depreciation_and_amortization") or 0, conversion_multiplier))
+                + abs(safe_multiply(_v(cf_data, "capital_expenditure") or 0, conversion_multiplier))
+            )
+            / 2
+        )
+    ) / _v(is_data, "weighted_average_shs_out_dil")
+
+
+def _limit_price_oi_mcap(fm_data, is_data, conversion_multiplier: float) -> float | None:
+    """The price at which market cap would be seven times operating income."""
+    if not (
+        _v(fm_data, "market_cap")
+        and _v(is_data, "weighted_average_shs_out_dil")
+        and _v(is_data, "operating_income")
+        and safe_multiply(_v(fm_data, "market_cap"), conversion_multiplier) not in (None, 0)
+    ):
+        return None
+    return (safe_multiply(_v(fm_data, "market_cap"), conversion_multiplier) / _v(is_data, "weighted_average_shs_out_dil")) * (
+        7 / (safe_multiply(_v(fm_data, "market_cap"), conversion_multiplier) / safe_multiply(_v(is_data, "operating_income"), conversion_multiplier))
+    )
+
+
+def _limit_price_oi_ev(fm_data, is_data, conversion_multiplier: float) -> float | None:
+    """The price at which enterprise value would be seven times operating income."""
+    if not (
+        _v(fm_data, "market_cap")
+        and _v(is_data, "weighted_average_shs_out_dil")
+        and _v(is_data, "operating_income")
+        and safe_multiply(_v(fm_data, "enterprise_value"), conversion_multiplier) not in (None, 0)
+    ):
+        return None
+    return (safe_multiply(_v(fm_data, "market_cap"), conversion_multiplier) / _v(is_data, "weighted_average_shs_out_dil")) * (
+        7 / (safe_multiply(_v(fm_data, "enterprise_value"), conversion_multiplier) / safe_multiply(_v(is_data, "operating_income"), conversion_multiplier))
+    )
 
 
 def _capital_employed(bs_data: BalanceSheet | None, conversion_multiplier: float) -> float | None:
@@ -228,42 +300,9 @@ def calculate_row(
             if _v(fm_data, "market_cap") and _v(is_data, "weighted_average_shs_out_dil")
             else None
         ),
-        "Limit Price FCF DAxCapex": _format_decimal(
-            (
-                8
-                * (
-                    safe_multiply(_v(cf_data, "operating_cash_flow"), conversion_multiplier)
-                    - (
-                        abs(safe_multiply(_v(cf_data, "depreciation_and_amortization") or 0, conversion_multiplier))
-                        + abs(safe_multiply(_v(cf_data, "capital_expenditure") or 0, conversion_multiplier))
-                    )
-                    / 2
-                )
-            )
-            / _v(is_data, "weighted_average_shs_out_dil")
-            if _v(cf_data, "operating_cash_flow")
-            and _v(cf_data, "depreciation_and_amortization") is not None
-            and _v(is_data, "weighted_average_shs_out_dil")
-            else None
-        ),
-        "Limit Price OI MCAP": _format_decimal(
-            (safe_multiply(_v(fm_data, "market_cap"), conversion_multiplier) / _v(is_data, "weighted_average_shs_out_dil"))
-            * (7 / (safe_multiply(_v(fm_data, "market_cap"), conversion_multiplier) / safe_multiply(_v(is_data, "operating_income"), conversion_multiplier)))
-            if _v(fm_data, "market_cap")
-            and _v(is_data, "weighted_average_shs_out_dil")
-            and _v(is_data, "operating_income")
-            and safe_multiply(_v(fm_data, "market_cap"), conversion_multiplier) not in (None, 0)
-            else None
-        ),
-        "Limit Price OI EV": _format_decimal(
-            (safe_multiply(_v(fm_data, "market_cap"), conversion_multiplier) / _v(is_data, "weighted_average_shs_out_dil"))
-            * (7 / (safe_multiply(_v(fm_data, "enterprise_value"), conversion_multiplier) / safe_multiply(_v(is_data, "operating_income"), conversion_multiplier)))
-            if _v(fm_data, "market_cap")
-            and _v(is_data, "weighted_average_shs_out_dil")
-            and _v(is_data, "operating_income")
-            and safe_multiply(_v(fm_data, "enterprise_value"), conversion_multiplier) not in (None, 0)
-            else None
-        ),
+        "Limit Price FCF DAxCapex": _format_decimal(_limit_price_fcf_da_capex(cf_data, is_data, conversion_multiplier)),
+        "Limit Price OI MCAP": _format_decimal(_limit_price_oi_mcap(fm_data, is_data, conversion_multiplier)),
+        "Limit Price OI EV": _format_decimal(_limit_price_oi_ev(fm_data, is_data, conversion_multiplier)),
         "Limit Market Cap MC/OI": _format_large_number(
             safe_multiply(_v(is_data, "operating_income") * 7, conversion_multiplier) if _v(is_data, "operating_income") else None
         ),
@@ -452,6 +491,36 @@ def calculate_row(
     return result
 
 
+def _bundles_in_range(
+    income_statements: list[IncomeStatement],
+    balance_sheets: list[BalanceSheet],
+    cash_flows: list[CashFlowStatement],
+    financial_metrics: list[FinancialMetrics],
+    from_date: Date | None,
+    to_date: Date | None,
+) -> list[StatementBundle]:
+    """One bundle per fiscal date in ANY of the 4 inputs, ascending, within the range."""
+    data_by_date: dict[Date, StatementBundle] = {}
+
+    def bundle_for(fiscal_date: Date) -> StatementBundle:
+        return data_by_date.setdefault(fiscal_date, StatementBundle())
+
+    for statement in income_statements:
+        bundle_for(statement.fiscal_date).income_statement = statement
+    for statement in balance_sheets:
+        bundle_for(statement.fiscal_date).balance_sheet = statement
+    for statement in cash_flows:
+        bundle_for(statement.fiscal_date).cash_flow = statement
+    for statement in financial_metrics:
+        bundle_for(statement.fiscal_date).financial_metrics = statement
+
+    return [
+        data_by_date[fiscal_date]
+        for fiscal_date in sorted(data_by_date)
+        if not (from_date and fiscal_date < from_date) and not (to_date and fiscal_date > to_date)
+    ]
+
+
 def build_consolidated_rows(
     income_statements: list[IncomeStatement],
     balance_sheets: list[BalanceSheet],
@@ -467,26 +536,61 @@ def build_consolidated_rows(
     ingested yet - that date's cash-flow-derived fields just come back "N/A").
     Pure function: no DB access, so every edge case here is unit-testable.
     """
-    data_by_date: dict[Date, StatementBundle] = {}
-
-    def bundle_for(fiscal_date: Date) -> StatementBundle:
-        return data_by_date.setdefault(fiscal_date, StatementBundle())
-
-    for statement in income_statements:
-        bundle_for(statement.fiscal_date).income_statement = statement
-    for statement in balance_sheets:
-        bundle_for(statement.fiscal_date).balance_sheet = statement
-    for statement in cash_flows:
-        bundle_for(statement.fiscal_date).cash_flow = statement
-    for statement in financial_metrics:
-        bundle_for(statement.fiscal_date).financial_metrics = statement
-
     results: list[dict] = []
-    for fiscal_date in sorted(data_by_date):
-        if from_date and fiscal_date < from_date:
-            continue
-        if to_date and fiscal_date > to_date:
-            continue
-        results.append(calculate_row(data_by_date[fiscal_date], results, conversion_multiplier))
-
+    for bundle in _bundles_in_range(income_statements, balance_sheets, cash_flows, financial_metrics, from_date, to_date):
+        results.append(calculate_row(bundle, results, conversion_multiplier))
     return results
+
+
+# ------------------------------------------------------------- limit prices
+#
+# The three "Limit Price" rows are the investor's cheap-price targets, which the
+# page compares with today's price. The table's figures are rounded to two
+# decimals, which is too coarse to compare with - a 0.19 limit price is anywhere
+# from 0.185 to 0.195, a 5% spread - so these are the same formulas at full
+# precision. They are also in the currency each figure was REPORTED in, with no
+# currency multiplier: a price quoted in another currency is converted to meet
+# them, and the multiplier would cancel out of the comparison anyway.
+
+LIMIT_PRICE_COLUMNS = ("Limit Price FCF DAxCapex", "Limit Price OI MCAP", "Limit Price OI EV")
+
+
+@dataclass(frozen=True, slots=True)
+class LimitPrice:
+    """One limit price at full precision, in the currency of the statement its money came from."""
+
+    value: float | None
+    currency: str | None
+
+
+def limit_prices(bundle: StatementBundle) -> dict[str, LimitPrice]:
+    """
+    A fiscal date's three limit prices, keyed by column. The FCF limit is built
+    from the cash flow statement and the other two from operating income, so
+    each takes that statement's currency - the two can differ in a provider's
+    data, and a price converted into the wrong one would be wrong by the rate.
+    """
+    is_data, cf_data, fm_data = bundle.income_statement, bundle.cash_flow, bundle.financial_metrics
+    income_currency = _v(is_data, "currency")
+    return {
+        "Limit Price FCF DAxCapex": LimitPrice(_limit_price_fcf_da_capex(cf_data, is_data, 1.0), _v(cf_data, "currency")),
+        "Limit Price OI MCAP": LimitPrice(_limit_price_oi_mcap(fm_data, is_data, 1.0), income_currency),
+        "Limit Price OI EV": LimitPrice(_limit_price_oi_ev(fm_data, is_data, 1.0), income_currency),
+    }
+
+
+def build_limit_prices(
+    income_statements: list[IncomeStatement],
+    balance_sheets: list[BalanceSheet],
+    cash_flows: list[CashFlowStatement],
+    financial_metrics: list[FinancialMetrics],
+    from_date: Date | None = None,
+    to_date: Date | None = None,
+) -> dict[str, dict[str, LimitPrice]]:
+    """{fiscal date as the table shows it -> its limit prices}, for the dates `build_consolidated_rows` returns."""
+    bundles = _bundles_in_range(income_statements, balance_sheets, cash_flows, financial_metrics, from_date, to_date)
+    return {
+        (bundle.income_statement or bundle.balance_sheet or bundle.cash_flow or bundle.financial_metrics)
+        .fiscal_date.strftime("%Y-%m-%d"): limit_prices(bundle)
+        for bundle in bundles
+    }
