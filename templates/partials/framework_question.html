@@ -1,0 +1,52 @@
+{% import "_macros.html" as m %}
+{#
+  One question on a framework section page: its text, which edits in place,
+  and the answer box beneath it. Rendered in its heading's loop, and on its own
+  as the answer to adding a question, so the new row is the same markup.
+
+  The ROW drags it - `grab` on the heading's `reorderable` question list
+  (static/js/reorder.js) - from anywhere that does not already do something
+  when pressed: the grip, the gaps, the empty space beside the text. The text
+  (click to edit), the remove button and the answer box keep their own jobs,
+  and their cursors say so over the row's grab cursor. On a touch screen only
+  the grip drags, so a finger on the rest of the row still scrolls the page.
+  With the grip focused, the up and down arrow keys move the question too.
+#}
+<div data-question data-order-id="{{ question.id }}" @pointerdown="grab($el, $event)"
+     class="group/row relative flex cursor-grab items-start gap-1.5">
+  <button type="button" data-drag-handle aria-label="Drag to move" aria-keyshortcuts="ArrowUp ArrowDown"
+          @keydown.arrow-up.prevent="move($el, -1)" @keydown.arrow-down.prevent="move($el, 1)"
+          class="group/tip relative -ml-2 flex h-6 w-5 shrink-0 cursor-grab touch-none items-center justify-center rounded text-slate-300 transition-colors group-hover/row:text-slate-400 hover:bg-slate-100 hover:text-slate-500 dark:text-slate-600 dark:group-hover/row:text-slate-500 dark:hover:bg-slate-700/60 dark:hover:text-slate-400">
+    {{ m.icon("grip", "h-4 w-4") }}
+    {{ m.hover_tip("Drag to move", side="right") }}
+  </button>
+
+  <div class="min-w-0 flex-1">
+    <div class="flex items-start gap-2">
+      <div class="min-w-0 flex-1 text-sm font-medium text-slate-700 dark:text-slate-300">
+        {{ m.inline_edit(url_for('analysis_question_edit', question_id=question.id), "text", question.text,
+                         multiline=true, max_length=2000, display_id="question-" ~ question.id) }}
+      </div>
+      {{ m.remove_button(url_for('analysis_question_delete', question_id=question.id), "this question", "[data-question]") }}
+    </div>
+    {#
+      One kind of box for every answer, however long: it starts a single line
+      tall and grows with what is typed, so "$2M" and a few paragraphs both fit.
+      Natively where `field-sizing: content` is supported, and by
+      static/js/autogrow.js where it is not.
+
+      On a business analysis (`saves_answers`) the box holds the saved answer
+      and saves itself as it is typed in (static/js/answers.js). On the
+      template it is only there to show what an analysis will look like.
+    #}
+    {% if saves_answers %}
+    <textarea name="answer" x-data='answerBox({{ url_for("analysis_answer_save", question_id=question.id) | string | tojson }})'
+              @input="typed()" @blur="save()"
+              aria-labelledby="question-{{ question.id }}" rows="1" data-autogrow
+              class="mt-1.5 field-input field-sizing-content cursor-text resize-none">{{ question.answer or "" }}</textarea>
+    {% else %}
+    <textarea aria-labelledby="question-{{ question.id }}" rows="1" data-autogrow
+              class="mt-1.5 field-input field-sizing-content cursor-text resize-none"></textarea>
+    {% endif %}
+  </div>
+</div>

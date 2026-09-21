@@ -1,0 +1,393 @@
+"""
+Analyses: qualitative research on individual businesses, every one of them
+worked through the same framework.
+
+Two kinds of framework live here, and they are the same thing in the same
+tables (see migrations/006 and 007):
+
+- THE TEMPLATE, at /analyses/framework: the sections, headings and questions a
+  new analysis starts from. Its answer boxes show what an analysis will look
+  like; what is typed into them is not saved.
+- A BUSINESS ANALYSIS, at /analyses/<id>: one company's own copy of the
+  template, taken when the analysis was started and independent of it from
+  then on. Its answers are saved.
+
+Both are edited where they are read - a section's name and description on its
+tile, its headings and questions on its own page - and by the same endpoints.
+Those go by row id, so they neither know nor care which framework a row belongs
+to, which is what keeps the two behaving identically.
+
+Edits arrive in two shapes and are answered in kind. Renaming is posted by the
+click-to-edit text (static/js/inline-edit.js) and answered with JSON: the value
+as stored, which is what the page then shows. Adding and removing are htmx
+requests answered with HTML - the new card or row to insert, or nothing, which
+htmx swaps in for the one removed.
+"""
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from sqlalchemy.exc import IntegrityError
+
+from app.db.engine import get_connection
+from app.db.repositories import analyses as analyses_repo
+from app.db.repositories import companies as companies_repo
+from app.db.repositories import framework as framework_repo
+from app.templating import templates
+
+router = APIRouter()
+
+# Titles and company names are stored in VARCHAR(255), tickers in VARCHAR(50).
+# Descriptions and questions are TEXT, which holds far more; that bound is for a
+# stray paste, not for anything written. Answers can run to paragraphs.
+MAX_TITLE = 255
+MAX_TICKER = 50
+MAX_TEXT = 2000
+MAX_ANSWER = 20_000
+
+
+def _clean(raw: str | None) -> str:
+    """
+    Trimmed, with every run of whitespace - line breaks included - made one
+    space. Each of these is one line of text, and a pasted line break would
+    otherwise be stored where nothing shows it.
+    """
+    return " ".join((raw or "").split())
+
+
+def _required(raw: str | None, what: str, limit: int) -> str:
+    value = _clean(raw)
+    if not value:
+        raise HTTPException(400, f"{what} can't be empty.")
+    if len(value) > limit:
+        raise HTTPException(400, f"{what} is too long - keep it under {limit:,} characters.")
+    return value
+
+
+def _same_items(posted: list[int], stored: list[int], what: str) -> None:
+    """
+    A posted order must name exactly the rows that are stored - each once. A
+    page that has fallen out of step (something added or removed in another
+    tab) gets a 409, and reloads on it, instead of shuffling rows it never
+    showed.
+    """
+    if sorted(posted) != sorted(stored):
+        raise HTTPException(409, f"The {what} have changed since this page was loaded.")
+
+
+def _optional(raw: str | None, what: str, limit: int) -> str | None:
+    """None when left empty, so the column never holds an empty string."""
+    value = _clean(raw)
+    if len(value) > limit:
+        raise HTTPException(400, f"{what} is too long - keep it under {limit:,} characters.")
+    return value or None
+
+
+def _saves_answers(conn, section_id: int) -> bool:
+    """Whether the section is a business analysis's, whose answer boxes save."""
+    section = framework_repo.fetch_section(conn, section_id)
+    return section is not None and section.analysis_id is not None
+
+
+# ------------------------------------------------------------------ analyses tab
+
+
+def _analyses_page(request: Request, conn, error: str | None = None, typed: str = "", status_code: int = 200):
+    analyses = analyses_repo.fetch_all(conn)
+    urls = {a.id: str(request.url_for("business_analysis_page", analysis_id=a.id)) for a in analyses}
+    context = {
+        "active_page": "analyses",
+        "sections": framework_repo.fetch_framework(conn),
+        "analyses": analyses,
+        # For the company picker (static/js/analysis-picker.js), so a company
+        # already analysed is offered as "Open" rather than "Start" - the same
+        # two keys the server decides by.
+        "analysed": {
+            "tickers": {a.ticker: urls[a.id] for a in analyses if a.ticker},
+            "names": {a.company_name.lower(): urls[a.id] for a in analyses},
+        },
+        "error": error,
+        "typed": typed,
+    }
+    return templates.TemplateResponse(request, "analyses.html", context, status_code=status_code)
+
+
+@router.get("/analyses", name="analyses_page")
+def analyses_page(request: Request, conn=Depends(get_connection)):
+    return _analyses_page(request, conn)
+
+
+@router.post("/analyses", name="business_analysis_create")
+def business_analysis_create(
+    request: Request,
+    ticker: str = Form(default=""),
+    company_name: str = Form(default=""),
+    conn=Depends(get_connection),
+):
+    """
+    Opens the analysis of the company picked or named, starting it first if
+    there is none yet.
+
+    One per ticker, and one per name for a company entered without one: asking
+    for a company already analysed opens its analysis rather than starting a
+    second. A new one is a copy of the template as it stands now.
+    """
+    ticker = _clean(ticker).upper()
+    name = _clean(company_name)
+
+    # A ticker typed out in full rather than picked from the suggestions is
+    # still that company, not a name-only analysis called "AAPL".
+    if not ticker and name:
+        company = companies_repo.fetch_from_ticker(conn, name)
+        if company is not None:
+            ticker, name = company.ticker.upper(), company.name
+
+    if not ticker and not name:
+        return _analyses_page(
+            request, conn, error="Pick a company, or type the name of one that isn't listed.", status_code=400
+        )
+    if len(ticker) > MAX_TICKER or len(name) > MAX_TITLE:
+        return _analyses_page(
+            request, conn, error="That name is too long - keep it under 255 characters.", typed=name,
+            status_code=400,
+        )
+
+    existing = analyses_repo.find_by_ticker(conn, ticker) if ticker else analyses_repo.find_by_name(conn, name)
+    if existing is not None:
+        analysis_id = existing.id
+    else:
+        if not name:
+            company = companies_repo.fetch_from_ticker(conn, ticker)
+            name = company.name if company is not None else ticker
+        try:
+            analysis_id = analyses_repo.create(conn, ticker or None, name)
+        except IntegrityError:
+            # Started a moment ago, from another tab: open that one. Anything
+            # else that breaks the insert is not ours to paper over.
+            conn.rollback()
+            existing = analyses_repo.find_by_ticker(conn, ticker) if ticker else None
+            if existing is None:
+                raise
+            analysis_id = existing.id
+
+    # POST-redirect-GET, so reloading the analysis does not ask to start it again.
+    return RedirectResponse(request.url_for("business_analysis_page", analysis_id=analysis_id), status_code=303)
+
+
+@router.post("/analyses/{analysis_id:int}/delete", name="business_analysis_delete")
+def business_analysis_delete(request: Request, analysis_id: int, conn=Depends(get_connection)):
+    """
+    Removes one business analysis: its copy of the framework, and every answer
+    in it. The template is untouched, and the company is free to be analysed
+    again from scratch.
+
+    Back to the tab afterwards rather than swapping the row out, so the list,
+    its empty state and the picker's marks on companies already analysed are
+    all of one mind again.
+    """
+    analyses_repo.delete(conn, analysis_id)
+    return RedirectResponse(request.url_for("analyses_page"), status_code=303)
+
+
+# ------------------------------------------------------------------------ pages
+
+
+def _section_page(request: Request, sections, section_id: int, analysis=None, business: bool = False):
+    """
+    A section's page, from the template's sections or - `business` - a business
+    analysis's, whose answer boxes save. `analysis` is None on a business page
+    only when the analysis itself does not exist.
+    """
+    index = next((i for i, section in enumerate(sections) if section.id == section_id), None)
+    context = {
+        "active_page": "analyses",
+        "analysis": analysis,
+        "business": business,
+        "saves_answers": business,
+        "section": None,
+    }
+    if index is not None:
+        context.update(
+            section=sections[index],
+            # The sections are worked through in order, so each page leads to
+            # its neighbours rather than back up to the tiles every time.
+            previous_section=sections[index - 1] if index > 0 else None,
+            next_section=sections[index + 1] if index + 1 < len(sections) else None,
+        )
+    return templates.TemplateResponse(
+        request, "analysis_section.html", context, status_code=200 if index is not None else 404
+    )
+
+
+@router.get("/analyses/framework", name="analysis_framework_page")
+def analysis_framework_page(request: Request, conn=Depends(get_connection)):
+    context = {"active_page": "analyses", "analysis": None, "sections": framework_repo.fetch_framework(conn)}
+    return templates.TemplateResponse(request, "analysis_framework.html", context)
+
+
+@router.get("/analyses/framework/{section_id:int}", name="analysis_section_page")
+def analysis_section_page(request: Request, section_id: int, conn=Depends(get_connection)):
+    return _section_page(request, framework_repo.fetch_framework(conn), section_id)
+
+
+@router.get("/analyses/{analysis_id:int}", name="business_analysis_page")
+def business_analysis_page(request: Request, analysis_id: int, conn=Depends(get_connection)):
+    analysis = analyses_repo.fetch(conn, analysis_id)
+    context = {
+        "active_page": "analyses",
+        "analysis": analysis,
+        "missing": analysis is None,
+        "sections": framework_repo.fetch_framework(conn, analysis_id) if analysis else [],
+    }
+    return templates.TemplateResponse(
+        request, "analysis_framework.html", context, status_code=200 if analysis else 404
+    )
+
+
+@router.get("/analyses/{analysis_id:int}/{section_id:int}", name="business_section_page")
+def business_section_page(request: Request, analysis_id: int, section_id: int, conn=Depends(get_connection)):
+    analysis = analyses_repo.fetch(conn, analysis_id)
+    sections = framework_repo.fetch_framework(conn, analysis_id) if analysis else []
+    return _section_page(request, sections, section_id, analysis, business=True)
+
+
+# --------------------------------------------------------------------- sections
+
+
+@router.post("/analyses/sections/{section_id}/edit", name="analysis_section_edit")
+def analysis_section_edit(
+    section_id: int,
+    title: str | None = Form(default=None),
+    description: str | None = Form(default=None),
+    conn=Depends(get_connection),
+):
+    """Renames a section or rewrites its description - whichever was posted."""
+    if framework_repo.fetch_section(conn, section_id) is None:
+        raise HTTPException(404, "This section no longer exists.")
+
+    changes = {}
+    if title is not None:
+        changes["title"] = _required(title, "The name", MAX_TITLE)
+    if description is not None:
+        changes["description"] = _optional(description, "The description", MAX_TEXT)
+    if not changes:
+        raise HTTPException(400, "Nothing to save.")
+
+    framework_repo.update_section(conn, section_id, **changes)
+    return {field: value or "" for field, value in changes.items()}
+
+
+# --------------------------------------------------------------------- headings
+
+
+@router.post("/analyses/sections/{section_id}/headings", name="analysis_heading_add")
+def analysis_heading_add(
+    request: Request, section_id: int, title: str = Form(default=""), conn=Depends(get_connection)
+):
+    """Adds a heading after the last one, and answers with its card for htmx to insert."""
+    if framework_repo.fetch_section(conn, section_id) is None:
+        raise HTTPException(404, "This section no longer exists.")
+    heading = framework_repo.insert_heading(conn, section_id, _required(title, "The heading", MAX_TITLE))
+    # `just_added` focuses the new card's question box, since questions are
+    # what a new heading is for.
+    context = {"heading": heading, "just_added": True, "saves_answers": _saves_answers(conn, section_id)}
+    return templates.TemplateResponse(request, "partials/framework_heading.html", context)
+
+
+@router.post("/analyses/sections/{section_id}/order", name="analysis_headings_order")
+def analysis_headings_order(
+    section_id: int, heading: list[int] = Form(default=[]), conn=Depends(get_connection)
+):
+    """
+    Saves the order of a section's headings: every id, top to bottom, as the
+    page now shows them (static/js/reorder.js). The whole order rather than
+    "move this one up", so saving the same order twice changes nothing.
+    """
+    if framework_repo.fetch_section(conn, section_id) is None:
+        raise HTTPException(404, "This section no longer exists.")
+    _same_items(heading, [h.id for h in framework_repo.fetch_headings(conn, section_id)], "headings")
+    framework_repo.reorder_headings(conn, section_id, heading)
+    return {"order": heading}
+
+
+@router.post("/analyses/headings/{heading_id}/edit", name="analysis_heading_edit")
+def analysis_heading_edit(heading_id: int, title: str = Form(default=""), conn=Depends(get_connection)):
+    if framework_repo.fetch_heading(conn, heading_id) is None:
+        raise HTTPException(404, "This heading no longer exists.")
+    title = _required(title, "The heading", MAX_TITLE)
+    framework_repo.update_heading(conn, heading_id, title)
+    return {"title": title}
+
+
+@router.post("/analyses/headings/{heading_id}/delete", name="analysis_heading_delete")
+def analysis_heading_delete(heading_id: int, conn=Depends(get_connection)):
+    """
+    Removes a heading and its questions - and on a business analysis, their
+    answers. Answers with nothing, which htmx swaps in for the card - also when
+    the heading was already gone, since the card still needs to go.
+    """
+    framework_repo.delete_heading(conn, heading_id)
+    return HTMLResponse("")
+
+
+# -------------------------------------------------------------------- questions
+
+
+@router.post("/analyses/headings/{heading_id}/questions", name="analysis_question_add")
+def analysis_question_add(
+    request: Request, heading_id: int, text: str = Form(default=""), conn=Depends(get_connection)
+):
+    """Adds a question after the heading's last, and answers with its row for htmx to insert."""
+    heading = framework_repo.fetch_heading(conn, heading_id)
+    if heading is None:
+        raise HTTPException(404, "This heading no longer exists.")
+    question = framework_repo.insert_question(conn, heading_id, _required(text, "The question", MAX_TEXT))
+    context = {"question": question, "saves_answers": _saves_answers(conn, heading.section_id)}
+    return templates.TemplateResponse(request, "partials/framework_question.html", context)
+
+
+@router.post("/analyses/headings/{heading_id}/order", name="analysis_questions_order")
+def analysis_questions_order(
+    heading_id: int, question: list[int] = Form(default=[]), conn=Depends(get_connection)
+):
+    """Saves the order of a heading's questions, as dragged - the same shape as the headings'."""
+    if framework_repo.fetch_heading(conn, heading_id) is None:
+        raise HTTPException(404, "This heading no longer exists.")
+    _same_items(question, [q.id for q in framework_repo.fetch_questions(conn, heading_id)], "questions")
+    framework_repo.reorder_questions(conn, heading_id, question)
+    return {"order": question}
+
+
+@router.post("/analyses/questions/{question_id}/edit", name="analysis_question_edit")
+def analysis_question_edit(question_id: int, text: str = Form(default=""), conn=Depends(get_connection)):
+    if framework_repo.fetch_question(conn, question_id) is None:
+        raise HTTPException(404, "This question no longer exists.")
+    text = _required(text, "The question", MAX_TEXT)
+    framework_repo.update_question(conn, question_id, text)
+    return {"text": text}
+
+
+@router.post("/analyses/questions/{question_id}/answer", name="analysis_answer_save")
+def analysis_answer_save(question_id: int, answer: str = Form(default=""), conn=Depends(get_connection)):
+    """
+    Saves what is written under one of a business analysis's questions, sent by
+    its answer box as it is typed (static/js/answers.js). Kept as written - an
+    answer can run to paragraphs, so its line breaks stay - and only trimmed at
+    the ends; an emptied box stores nothing.
+    """
+    exists, analysis_id = framework_repo.question_scope(conn, question_id)
+    if not exists:
+        raise HTTPException(404, "This question no longer exists.")
+    if analysis_id is None:
+        raise HTTPException(400, "The template's answers are not saved.")
+    answer = answer.strip()
+    if len(answer) > MAX_ANSWER:
+        raise HTTPException(400, f"The answer is too long - keep it under {MAX_ANSWER:,} characters.")
+    framework_repo.save_answer(conn, question_id, answer or None)
+    return Response(status_code=204)
+
+
+@router.post("/analyses/questions/{question_id}/delete", name="analysis_question_delete")
+def analysis_question_delete(question_id: int, conn=Depends(get_connection)):
+    """Answers with nothing, which htmx swaps in for the row."""
+    framework_repo.delete_question(conn, question_id)
+    return HTMLResponse("")

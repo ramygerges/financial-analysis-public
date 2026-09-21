@@ -226,6 +226,14 @@ PROBES = {
     "003_add_quote_dividend_amounts.sql": lambda i: _has_column(i, "portfolio_quotes", "dividend_ttm"),
     "004_add_dividend_history.sql": lambda i: _has_tables(i, "portfolio_dividends"),
     "005_add_lot_sales.sql": lambda i: _has_tables(i, "portfolio_sales"),
+    "006_add_analysis_framework.sql": lambda i: _has_tables(
+        i, "framework_sections", "framework_headings", "framework_questions"
+    ),
+    "007_add_business_analyses.sql": lambda i: (
+        _has_tables(i, "analyses")
+        and _has_column(i, "framework_sections", "analysis_id")
+        and _has_column(i, "framework_questions", "answer")
+    ),
 }
 
 

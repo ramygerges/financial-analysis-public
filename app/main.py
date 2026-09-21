@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from app.db.engine import dispose_engine, get_engine
 from app.db.schema_check import log_startup_report
 from app.routers import (
+    analyses,
     benchmark,
     commands,
     compare_stocks,
@@ -47,3 +48,4 @@ app.include_router(metrics.router)
 app.include_router(portfolio.router)
 app.include_router(benchmark.router)
 app.include_router(compare_stocks.router)
+app.include_router(analyses.router)

@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{#
+  One section of a framework: the template's, or - `business` - a business
+  analysis's own copy, whose answer boxes save (`saves_answers`, which the
+  question rows read). Everything else behaves the same on both.
+#}
+{% block title %}{{ section.title if section else "Section not found" }} - Financial Analysis{% endblock %}
+
+{% block content %}
+{% if business and analysis %}
+{% set up_url = url_for('business_analysis_page', analysis_id=analysis.id) %}
+{% set trail = [(url_for('analyses_page'), "Analyses"), (up_url, analysis.company_name)] %}
+{% elif business %}
+{% set trail = [(url_for('analyses_page'), "Analyses")] %}
+{% else %}
+{% set up_url = url_for('analysis_framework_page') %}
+{% set trail = [(url_for('analyses_page'), "Analyses"), (up_url, "Analysis Framework")] %}
+{% endif %}
+
+{% if not section %}
+<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
+  {{ m.breadcrumbs(trail) }}
+  <h1 class="text-2xl font-semibold tracking-tight">Section not found</h1>
+</div>
+<div class="card flex items-center gap-3 p-6 text-slate-500 dark:text-slate-400">
+  {{ m.icon("x-circle", "h-5 w-5 text-rose-500") }}
+  {% if business and analysis %}
+  <span>{{ analysis.company_name }}&rsquo;s analysis has no section at this address. <a href="{{ up_url }}" class="font-medium text-brand-600 hover:underline dark:text-brand-400">Back to the analysis</a>.</span>
+  {% elif business %}
+  <span>There is no business analysis at this address. <a href="{{ url_for('analyses_page') }}" class="font-medium text-brand-600 hover:underline dark:text-brand-400">Back to Analyses</a>.</span>
+  {% else %}
+  <span>The framework has no section at this address. <a href="{{ up_url }}" class="font-medium text-brand-600 hover:underline dark:text-brand-400">Back to the framework</a>.</span>
+  {% endif %}
+</div>
+
+{% else %}
+<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
+  {{ m.breadcrumbs(trail) }}
+  <h1 class="text-2xl font-semibold tracking-tight">{{ section.title }}</h1>
+  {% if section.description %}
+  <p class="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">{{ section.description }}</p>
+  {% endif %}
+  <p class="mt-3 flex items-center gap-1.5 text-xs text-slate-400 dark:text-slate-500">
+    {{ m.icon("info-circle", "h-4 w-4 shrink-0") }}
+    {% if saves_answers %}
+    Answers save as you type. Click a heading or a question to edit it.
+    {% else %}
+    Click a heading or a question to edit it. The answer boxes are part of the template, so nothing typed in them is saved.
+    {% endif %}
+  </p>
+</div>
+
+{# A readable line length for the answers, which can run to paragraphs. The
+   heading cards are its `reorderable` items: their arrows move them here and
+   save the order (static/js/reorder.js).
+
+   `pr-9` is the gutter those arrows sit in, to the right of each card: their
+   width (h-7 w-7) plus the gap before them (ml-2). Padding rather than a
+   narrower card, so the add-heading button and the section links below line
+   up with the cards' right edge too. #}
+<div class="max-w-3xl space-y-6 pr-9"
+     x-data='reorderable({{ url_for("analysis_headings_order", section_id=section.id) | string | tojson }}, "heading")'>
+  {% for heading in section.headings %}{% include "partials/framework_heading.html" %}{% endfor %}
+
+  {# A new heading's card is inserted just before this form - after the last
+     heading - and the form closes, leaving the cursor in the new card. #}
+  <form x-data="{ open: false }"
+        hx-post="{{ url_for('analysis_heading_add', section_id=section.id) }}"
+        hx-target="this" hx-swap="beforebegin"
+        @htmx:after-request="if ($event.detail.successful) { $el.reset(); open = false }"
+        @keydown.escape="open = false">
+    <button type="button" :hidden="open" @click="open = true; $nextTick(() => $refs.title.focus())"
+            class="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 px-4 py-3 text-sm font-medium text-slate-500 transition-colors hover:border-brand-400 hover:text-brand-600 dark:border-slate-600 dark:text-slate-400 dark:hover:border-brand-500 dark:hover:text-brand-400">
+      {{ m.icon("plus", "h-4 w-4") }} Add heading
+    </button>
+    <div hidden :hidden="!open" class="card flex flex-wrap items-center gap-2 p-4">
+      <input type="text" name="title" x-ref="title" required pattern=".*\S.*" maxlength="255" autocomplete="off"
+             placeholder="Name the new heading, then press Enter" aria-label="New heading"
+             class="field-input min-w-0 flex-1 basis-60">
+      <button type="submit" class="btn-primary">Add heading</button>
+      <button type="button" @click="open = false" class="btn-secondary">Cancel</button>
+    </div>
+  </form>
+
+  {% if previous_section or next_section %}
+  <nav aria-label="Sections" class="grid grid-cols-1 gap-4 pt-2 sm:grid-cols-2">
+    {% if previous_section %}
+    <a href="{{ url_for('business_section_page', analysis_id=analysis.id, section_id=previous_section.id) if business else url_for('analysis_section_page', section_id=previous_section.id) }}"
+       class="card group flex flex-col gap-0.5 px-5 py-4 transition hover:shadow-md">
+      <span class="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
+        {{ m.icon("arrow-left", "h-3.5 w-3.5 transition group-hover:-translate-x-0.5") }} Previous
+      </span>
+      <span class="font-medium text-slate-900 dark:text-slate-100">{{ previous_section.title }}</span>
+    </a>
+    {% endif %}
+    {% if next_section %}
+    <a href="{{ url_for('business_section_page', analysis_id=analysis.id, section_id=next_section.id) if business else url_for('analysis_section_page', section_id=next_section.id) }}"
+       class="card group flex flex-col items-end gap-0.5 px-5 py-4 text-right transition hover:shadow-md sm:col-start-2">
+      <span class="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
+        Next {{ m.icon("arrow-right", "h-3.5 w-3.5 transition group-hover:translate-x-0.5") }}
+      </span>
+      <span class="font-medium text-slate-900 dark:text-slate-100">{{ next_section.title }}</span>
+    </a>
+    {% endif %}
+  </nav>
+  {% endif %}
+</div>
+
+{% if saves_answers %}
+{# What the answer boxes are doing (static/js/answers.js): one corner
+   indicator for the page, rather than a status under every box. #}
+<div x-data x-cloak x-show="$store.answers.pending || $store.answers.saved || $store.answers.failed"
+     x-transition.opacity.duration.300ms role="status" aria-live="polite"
+     class="fixed bottom-4 right-4 z-40 rounded-full px-3 py-1.5 text-xs font-medium text-white shadow-lg"
+     :class="$store.answers.failed ? 'bg-rose-600' : 'bg-slate-900/90 dark:bg-slate-600'"
+     x-text="$store.answers.failed ? 'Not saved - check the connection' : ($store.answers.pending ? 'Saving…' : 'Saved')"></div>
+{% endif %}
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/autogrow.js"></script>
+<script src="/static/js/inline-edit.js"></script>
+<script src="/static/js/reorder.js"></script>
+{% if saves_answers %}<script src="/static/js/answers.js"></script>{% endif %}
+{% endblock %}

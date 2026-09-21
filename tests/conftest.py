@@ -90,6 +90,8 @@ def _clean_database(request):
             "portfolio_holdings",  # cascades to portfolio_sales
             "portfolio_quotes",
             "portfolio_dividends",
+            "framework_sections",  # cascades to headings, and they to questions
+            "analyses",
             "schema_migrations",
         ):
             conn.execute(sa.text(f"DELETE FROM {table}"))

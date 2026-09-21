@@ -55,6 +55,14 @@
   <path d="M12 3a9 9 0 1 0 9 9" />
   {%- elif name == "arrow-right" %}
   <path d="M4.5 12h15" /><path d="m13 5.5 6.5 6.5-6.5 6.5" />
+  {%- elif name == "arrow-left" %}
+  <path d="M19.5 12h-15" /><path d="m11 5.5-6.5 6.5 6.5 6.5" />
+  {%- elif name == "chevron-right" %}
+  <path d="m9 6 6 6-6 6" />
+  {%- elif name == "grip" %}
+  <circle cx="9" cy="6" r="1.25" fill="currentColor" stroke="none" /><circle cx="15" cy="6" r="1.25" fill="currentColor" stroke="none" /><circle cx="9" cy="12" r="1.25" fill="currentColor" stroke="none" /><circle cx="15" cy="12" r="1.25" fill="currentColor" stroke="none" /><circle cx="9" cy="18" r="1.25" fill="currentColor" stroke="none" /><circle cx="15" cy="18" r="1.25" fill="currentColor" stroke="none" />
+  {%- elif name == "clipboard" %}
+  <rect x="8.5" y="2.5" width="7" height="4" rx="1" /><path d="M15.5 4.5H17a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2h1.5" /><path d="M9 11.5h6M9 15.5h4" />
   {%- elif name == "trending-up" %}
   <path d="m3 16 6-6 4 4 8-9" /><path d="M15 5h6v6" />
   {%- elif name == "chart-lines" %}
@@ -81,6 +89,127 @@
   {{ icon(icon_name, "w-5 h-5 shrink-0 " + ("text-brand-600 dark:text-brand-300" if active else "text-slate-400 group-hover:text-slate-500 dark:text-slate-500")) }}
   <span>{{ label }}</span>
 </a>
+{%- endmacro %}
+
+{# The pages above this one, as (href, label) pairs from the top down. The
+   current page is left out: its <h1> sits directly underneath. #}
+{% macro breadcrumbs(trail) -%}
+<nav aria-label="Breadcrumb" class="mb-2">
+  <ol class="flex flex-wrap items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400">
+    {% for href, label in trail %}
+    <li class="flex items-center gap-1.5">
+      {% if not loop.first %}{{ icon("chevron-right", "h-3.5 w-3.5 text-slate-300 dark:text-slate-600") }}{% endif %}
+      <a href="{{ href }}" class="hover:text-slate-800 hover:underline dark:hover:text-slate-200">{{ label }}</a>
+    </li>
+    {% endfor %}
+  </ol>
+</nav>
+{%- endmacro %}
+
+{#
+  Text that becomes a box when clicked and saves itself when left - driven by
+  static/js/inline-edit.js, which the page has to load. Enter or clicking away
+  saves, Escape puts the old text back. `url` is posted the one field and
+  answers with the value it stored, and that is what is shown afterwards.
+
+  The words take their font and colour from the element around them, and the
+  box inherits the same, so nothing shifts when one replaces the other.
+
+  `raise` lifts the words and the box above a stretched link: on a tile that
+  opens something when clicked, the words are then the one part that edits.
+
+  The text and the box swap with `hidden` rather than x-show, which only
+  reveals an element in a later task - after $nextTick has already tried, and
+  failed, to put the cursor in it.
+
+  Attributes holding `tojson` output are single-quoted, and have to be: it
+  emits double-quoted strings, and escapes ' but never ".
+#}
+{% macro inline_edit(url, field, value, multiline=false, required=true, placeholder="", max_length=255, display_id=none, raise=false) -%}
+{%- set lift = "relative z-10 " if raise else "" -%}
+{%- set box = lift ~ "-mx-1.5 -my-0.5 block w-[calc(100%_+_0.75rem)] cursor-text resize-none rounded-md border-0 bg-white px-1.5 py-0.5 ring-2 ring-brand-500 focus:outline-none dark:bg-slate-900" -%}
+<span class="block" x-data='inlineEdit({{ {"url": url | string, "field": field, "value": value or "", "required": required} | tojson }})'>
+  <button type="button" x-ref="display" :hidden="editing" @click="edit()" title="Click to edit"
+          {%- if display_id %} id="{{ display_id }}"{% endif %}
+          class="{{ lift }}-mx-1.5 -my-0.5 max-w-full cursor-text rounded-md px-1.5 py-0.5 text-left transition-colors hover:bg-slate-100 dark:hover:bg-slate-700/60"
+          :class="value ? '' : 'italic text-slate-400 dark:text-slate-500'"
+          x-text='value || {{ placeholder | tojson }}'>{{ value or placeholder }}</button>
+  {%- if multiline %}
+  <textarea x-ref="box" hidden :hidden="!editing" x-model="draft" rows="1" maxlength="{{ max_length }}" data-autogrow
+            @keydown="keydown($event)" @blur="save()" class="field-sizing-content {{ box }}"></textarea>
+  {%- else %}
+  <input type="text" x-ref="box" hidden :hidden="!editing" x-model="draft" maxlength="{{ max_length }}"
+         @keydown="keydown($event)" @blur="save()" class="{{ box }}">
+  {%- endif %}
+  <span x-show="error" x-cloak x-text="error" class="{{ lift }}mt-1 block text-xs font-normal text-rose-600 dark:text-rose-400"></span>
+</span>
+{%- endmacro %}
+
+{#
+  A remove button that asks twice, like the portfolio's: the first click arms
+  it (red, with a title saying what it takes), the second posts to `url`. The
+  answer is empty, and htmx swaps it in for the closest `target` - which removes
+  that element from the page.
+#}
+{% macro remove_button(url, what, target) -%}
+<button type="button"
+        x-data="{ confirming: false }"
+        @click="confirming ? $dispatch('confirmed') : confirming = true"
+        @click.outside="confirming = false"
+        @keydown.escape.window="confirming = false"
+        hx-post="{{ url }}" hx-trigger="confirmed" hx-target="closest {{ target }}" hx-swap="outerHTML"
+        title="Remove {{ what }}" aria-label="Remove {{ what }}"
+        :title='confirming ? {{ ("Click again to remove " ~ what) | tojson }} : {{ ("Remove " ~ what) | tojson }}'
+        :aria-label='confirming ? {{ ("Confirm removing " ~ what) | tojson }} : {{ ("Remove " ~ what) | tojson }}'
+        class="inline-flex shrink-0 cursor-pointer items-center rounded-md p-1 transition-colors"
+        :class="confirming
+          ? 'text-rose-600 dark:text-rose-400'
+          : 'text-slate-300 hover:text-slate-500 dark:text-slate-600 dark:hover:text-slate-400'">
+  {{ icon("x-circle", "h-4 w-4") }}
+</button>
+{%- endmacro %}
+
+{#
+  A small label that appears beside a control after two seconds of hovering it
+  (or of keyboard focus on it), and goes the moment the pointer leaves. The
+  control needs `group/tip relative`. The label sits to its LEFT unless `side`
+  says "right" - whichever keeps it over the page rather than off the edge of
+  the screen.
+
+  Not the `title` attribute, whose delay belongs to the browser and cannot be
+  set. The two seconds is a transition delay that only the shown state has, so
+  appearing waits and disappearing does not. Hidden outright while anything is
+  being dragged (static/js/reorder.js marks the page), since a grip keeps its
+  hover for the whole drag and would otherwise label itself mid-way. aria-hidden, because the control
+  carries the same words as its aria-label.
+#}
+{% macro hover_tip(text, side="left") -%}
+<span aria-hidden="true"
+      class="pointer-events-none absolute {{ 'left-full ml-2' if side == 'right' else 'right-full mr-2' }} top-1/2 z-20 -translate-y-1/2 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-xs font-medium text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover/tip:opacity-100 group-hover/tip:delay-2000 group-focus-visible/tip:opacity-100 group-focus-visible/tip:delay-2000 in-data-dragging:hidden dark:bg-slate-600">{{ text }}</span>
+{%- endmacro %}
+
+{#
+  The same asking-twice remove as `remove_button`, but posting a form and
+  landing on whatever the endpoint redirects to - for a row whose removal
+  changes more of the page than the row itself.
+#}
+{% macro remove_form(action, what) -%}
+<form method="post" action="{{ action }}"
+      x-data="{ confirming: false }"
+      @click.outside="confirming = false"
+      @keydown.escape.window="confirming = false"
+      @submit="if (!confirming) { $event.preventDefault(); confirming = true }">
+  <button type="submit"
+          title="Remove {{ what }}" aria-label="Remove {{ what }}"
+          :title='confirming ? {{ ("Click again to remove " ~ what) | tojson }} : {{ ("Remove " ~ what) | tojson }}'
+          :aria-label='confirming ? {{ ("Confirm removing " ~ what) | tojson }} : {{ ("Remove " ~ what) | tojson }}'
+          class="inline-flex shrink-0 cursor-pointer items-center rounded-md p-1.5 transition-colors"
+          :class="confirming
+            ? 'text-rose-600 dark:text-rose-400'
+            : 'text-slate-300 hover:text-slate-500 dark:text-slate-600 dark:hover:text-slate-400'">
+    {{ icon("x-circle", "h-4 w-4") }}
+  </button>
+</form>
 {%- endmacro %}
 
 {% macro field_error(errors, name) -%}

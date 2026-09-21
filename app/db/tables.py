@@ -17,6 +17,7 @@ undocumented. Included here as nullable to match how the old code treats it
 """
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.mysql import MEDIUMTEXT
 
 metadata = sa.MetaData()
 
@@ -400,4 +401,78 @@ portfolio_sales = sa.Table(
     # paid. Same two-rate rule as everywhere else.
     sa.Column("usd_rate", sa.Numeric(20, 10)),
     sa.Column("created", sa.TIMESTAMP, server_default=sa.text("CURRENT_TIMESTAMP")),
+)
+
+
+# The analysis framework (see migrations/006): the sections every business is
+# put through, the headings within each section, and the questions under each
+# heading. Edited from the Analyses pages, so it lives here rather than in code.
+#
+# `position` orders siblings. A new row goes after the last, and a removed one
+# leaves a gap the ordering does not notice. Reordering a section's headings
+# renumbers them 1, 2, 3... (the migration's own comment predates that, and is
+# left alone: editing an applied migration changes its recorded checksum).
+# Removing a heading removes its questions; sections are not removed from the
+# pages.
+#
+# The template and every business analysis share these tables (see
+# migrations/007): a section with no `analysis_id` is the template's, and one
+# with an `analysis_id` belongs to that analysis - a copy of the template taken
+# when the analysis was started, and independent of it from then on.
+framework_sections = sa.Table(
+    "framework_sections",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True),
+    sa.Column("analysis_id", sa.Integer, sa.ForeignKey("analyses.id", ondelete="CASCADE")),
+    sa.Column("title", sa.String(255), nullable=False),
+    # Optional - NULL rather than an empty string when there is none.
+    sa.Column("description", sa.Text),
+    sa.Column("position", sa.Integer, nullable=False),
+    sa.Column("created", sa.TIMESTAMP, server_default=sa.text("CURRENT_TIMESTAMP")),
+)
+
+framework_headings = sa.Table(
+    "framework_headings",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True),
+    sa.Column(
+        "section_id", sa.Integer, sa.ForeignKey("framework_sections.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    sa.Column("title", sa.String(255), nullable=False),
+    sa.Column("position", sa.Integer, nullable=False),
+    sa.Column("created", sa.TIMESTAMP, server_default=sa.text("CURRENT_TIMESTAMP")),
+)
+
+framework_questions = sa.Table(
+    "framework_questions",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True),
+    sa.Column(
+        "heading_id", sa.Integer, sa.ForeignKey("framework_headings.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    # A question or a task, as it is shown.
+    sa.Column("text", sa.Text, nullable=False),
+    # What was written in answer - only ever on an analysis's questions, since
+    # the template's answer boxes are not saved. NULL when there is none yet.
+    sa.Column("answer", MEDIUMTEXT),
+    sa.Column("position", sa.Integer, nullable=False),
+    sa.Column("created", sa.TIMESTAMP, server_default=sa.text("CURRENT_TIMESTAMP")),
+)
+
+
+# One business analysis per company (see migrations/007). The analysis itself
+# is its copy of the framework, in the framework tables under this id.
+analyses = sa.Table(
+    "analyses",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True),
+    # NULL for a company that could not be found, which has only a name. The
+    # unique key keeps one analysis per ticker; NULLs do not collide, and the
+    # application keeps ticker-less analyses one per name.
+    sa.Column("ticker", sa.String(50)),
+    sa.Column("company_name", sa.String(255), nullable=False),
+    sa.Column("created", sa.TIMESTAMP, server_default=sa.text("CURRENT_TIMESTAMP")),
+    sa.UniqueConstraint("ticker"),
 )

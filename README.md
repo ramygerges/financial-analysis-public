@@ -19,6 +19,7 @@ compile; no JavaScript bundler.
 | **Consolidated Analysis** | ~50 computed metrics per fiscal date for one company, with an optional currency multiplier and CSV export. **Update** fetches whatever that ticker and period are missing, from the source the company was added with (FMP, or DART for a Korean filer), and refreshes the table in place. |
 | **Company Screener** | ~20 filters over each company's latest fiscal period, sortable and paginated, with CSV export. |
 | **View Metrics** | Per-company trend charts, a DCF valuation, and raw statement tables. |
+| **Analyses** | One analysis per business you investigate, each worked through the same framework: six sections - Business Economics, Management, Products/Services, Competitive Advantages, Business Model, Growth Runway - each a page of headings with questions beneath them and an answer box for every question. Pick a company (or type the name of one you have not stored) to start its analysis, a copy of the framework template whose answers save as you type; the list underneath opens each one. The template and every analysis are edited in place the same way. |
 | **My Portfolio** | Positions you own, built from individual purchase lots and priced from the last daily close. Shows price gain and total return (price plus dividends received), in the local currency and USD. |
 | **Transactions** | Every buy and sell in the order it happened, with the position left after each. The one place a recorded trade can be corrected. |
 | **Dividends** | Every dividend your holdings have paid you, per ticker: each payment's ex-date, amount per share, the shares you held and what it came to, in the local currency and USD - plus totals for all time, the last 12 months and each year. |
@@ -80,6 +81,60 @@ close over the first, so the rules are about *which* two closes:
 The address bar carries the tickers and the window, so a reload, a bookmark or
 the back button returns to the same comparison. Histories share the six-hour
 cache described above.
+
+### The analysis framework
+
+The framework is stored in the database, in three tables - `framework_sections`,
+`framework_headings` and `framework_questions` - and is edited where it is
+read:
+
+- **On the Analysis Framework page**, click a section's name or description to
+  edit it. Clicking anywhere else on its tile opens the section.
+- **On a section's page**, click a heading or a question to edit it; add
+  questions under a heading, or a new heading at the bottom; remove either with
+  the remove button beside it, which asks for a second click first. Removing a
+  heading removes its questions. The arrows beside a heading move it up or down;
+  a question moves within its heading by dragging the grip to its left (or, with
+  the grip focused, the up and down arrow keys). A new order is saved as soon as
+  it changes.
+
+Enter or clicking away saves, and Escape puts the old text back. A name or
+question emptied and left is put back rather than saved.
+
+`migrations/006_add_analysis_framework.sql` creates the tables **and fills them
+with the starting framework**, so run it once with `financial-analysis migrate`.
+After that the database is the only copy: editing the migration changes nothing
+on a database that has already had it.
+
+Every question gets the same answer box, which starts one line tall and grows
+with what is typed, so a figure like `$2M` and a few paragraphs both fit. On the
+template the boxes only show what an analysis will look like, and nothing typed
+into them is saved.
+
+### Business analyses
+
+**Analyze a business**, on the Analyses tab, starts an analysis of one company:
+pick it from the suggestions (companies you have stored, by ticker or name), or
+- if it is not there - type its name and choose *Analyze by name*. There is one
+analysis per ticker, and one per name for a company without one; asking for a
+company that already has an analysis opens it instead.
+
+A new analysis is a **copy** of the template as it stands at that moment, and
+from then on the two are independent: reshape an analysis - rename, add,
+remove or reorder anything, exactly as on the template - and the template and
+every other analysis are untouched; change the template, and analyses already
+started keep what they had. Answers save as you type, a moment after you stop,
+and a corner indicator says when they have (or have not).
+
+Removing an analysis, with the button at the end of its row in the list, takes
+its copy of the framework and every answer in it - the button asks for a second
+click first, and the template and the other analyses are untouched. The company
+can be analysed again afterwards, from the template as it stands then.
+
+The copies live in the framework's own tables: a section with an `analysis_id`
+belongs to that analysis, one without belongs to the template.
+`migrations/007_add_business_analyses.sql` adds the `analyses` table, that
+column and the questions' `answer` - run it with `financial-analysis migrate`.
 
 ## Setup
 

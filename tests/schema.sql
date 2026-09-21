@@ -293,3 +293,48 @@ CREATE TABLE portfolio_sales (
     FOREIGN KEY (holding_id) REFERENCES portfolio_holdings(id) ON DELETE CASCADE,
     INDEX (holding_id)
 );
+
+-- Business analyses, one per company (see migrations/007). Ahead of the
+-- framework tables, whose sections refer to it.
+CREATE TABLE analyses (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    ticker VARCHAR(50),
+    company_name VARCHAR(255) NOT NULL,
+    created TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (ticker)
+);
+
+-- The analysis framework: sections, the headings within each, and the questions
+-- under each heading (see migrations/006). Created empty here; the migration
+-- also fills in the starting framework, which tests insert for themselves. A
+-- section with an analysis_id is that analysis's copy (migrations/007).
+CREATE TABLE framework_sections (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    analysis_id INT,
+    title VARCHAR(255) NOT NULL,
+    description TEXT,
+    position INT NOT NULL,
+    created TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (analysis_id) REFERENCES analyses(id) ON DELETE CASCADE
+);
+
+CREATE TABLE framework_headings (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    section_id INT NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    position INT NOT NULL,
+    created TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (section_id) REFERENCES framework_sections(id) ON DELETE CASCADE,
+    INDEX (section_id)
+);
+
+CREATE TABLE framework_questions (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    heading_id INT NOT NULL,
+    text TEXT NOT NULL,
+    answer MEDIUMTEXT,
+    position INT NOT NULL,
+    created TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (heading_id) REFERENCES framework_headings(id) ON DELETE CASCADE,
+    INDEX (heading_id)
+);

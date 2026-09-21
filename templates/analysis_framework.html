@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{#
+  A framework's sections as tiles: the template's, or - with `analysis` - one
+  business analysis's own copy of it. The two behave identically; only the
+  heading, the counts and where the tiles lead differ.
+#}
+{% block title %}{{ analysis.company_name if analysis else ("Analysis not found" if missing else "Analysis Framework") }} - Financial Analysis{% endblock %}
+
+{% block content %}
+{% if missing %}
+<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
+  {{ m.breadcrumbs([(url_for('analyses_page'), "Analyses")]) }}
+  <h1 class="text-2xl font-semibold tracking-tight">Analysis not found</h1>
+</div>
+<div class="card flex items-center gap-3 p-6 text-slate-500 dark:text-slate-400">
+  {{ m.icon("x-circle", "h-5 w-5 text-rose-500") }}
+  <span>There is no business analysis at this address. <a href="{{ url_for('analyses_page') }}" class="font-medium text-brand-600 hover:underline dark:text-brand-400">Back to Analyses</a>.</span>
+</div>
+
+{% else %}
+{% set question_total = sections | sum(attribute="question_count") %}
+<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
+  {{ m.breadcrumbs([(url_for('analyses_page'), "Analyses")]) }}
+  {% if analysis %}
+  <h1 class="text-2xl font-semibold tracking-tight">
+    {{ analysis.company_name }}
+    {% if analysis.ticker %}<span class="ml-1 font-mono text-base font-normal text-slate-400">{{ analysis.ticker }}</span>{% endif %}
+  </h1>
+  {% set answered = sections | sum(attribute="answered_count") %}
+  <p class="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">
+    {{ answered }} of {{ question_total }} question{{ "" if question_total == 1 else "s" }} answered.
+  </p>
+  {% else %}
+  <h1 class="text-2xl font-semibold tracking-tight">Analysis Framework</h1>
+  <p class="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">The template every business is worked through.</p>
+  {% endif %}
+  {% if sections %}
+  <p class="mt-3 flex items-center gap-1.5 text-xs text-slate-400 dark:text-slate-500">
+    {{ m.icon("info-circle", "h-4 w-4 shrink-0") }}
+    Click a section&rsquo;s name or description to edit it, or anywhere else on its tile to open it.
+  </p>
+  {% endif %}
+</div>
+
+{% if not sections %}
+<div class="card flex items-center gap-3 p-6 text-sm text-slate-500 dark:text-slate-400">
+  {{ m.icon("info-circle", "h-5 w-5 shrink-0") }}
+  {% if analysis %}
+  <span>This analysis has no sections: the framework it was copied from had none.</span>
+  {% else %}
+  <span>
+    The framework has no sections yet. They are created, with their headings and questions, by
+    <span class="font-mono">financial-analysis migrate</span>.
+  </span>
+  {% endif %}
+</div>
+{% else %}
+{#
+  Each tile opens its section through a STRETCHED LINK: the arrow's ::after
+  covers the whole card, so a click anywhere on it opens the section. The name
+  and description sit above that layer (`raise`) and edit instead of opening.
+
+  While either is being edited the link stops taking clicks, so clicking the
+  tile to finish an edit saves it rather than leaving the page. The tile lifts
+  only while the link itself is under the pointer - over the words it stays
+  put, because clicking there edits.
+#}
+<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+  {% for section in sections %}
+  {% set heading_count = section.headings | length %}
+  {% set edit_url = url_for('analysis_section_edit', section_id=section.id) %}
+  {% set open_url = url_for('business_section_page', analysis_id=analysis.id, section_id=section.id) if analysis
+                    else url_for('analysis_section_page', section_id=section.id) %}
+  <div class="card relative flex flex-col gap-2 p-5 transition has-[a:hover]:-translate-y-0.5 has-[a:hover]:shadow-md"
+       x-data="{ editors: 0 }" @edit-start="editors++" @edit-end="editors = Math.max(0, editors - 1)">
+    <div class="flex items-start justify-between gap-3">
+      <h2 class="min-w-0 flex-1 font-medium text-slate-900 dark:text-slate-100">
+        {{ m.inline_edit(edit_url, "title", section.title, display_id="section-" ~ section.id ~ "-title", raise=true) }}
+      </h2>
+      <a href="{{ open_url }}"
+         aria-labelledby="section-{{ section.id }}-title"
+         class="group/open mt-1 shrink-0 text-slate-300 after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-brand-500 dark:text-slate-600"
+         :class="editors ? 'pointer-events-none' : ''">
+        {{ m.icon("arrow-right", "h-4 w-4 transition group-hover/open:translate-x-0.5 group-hover/open:text-slate-400") }}
+      </a>
+    </div>
+    <div class="flex-1 text-sm text-slate-500 dark:text-slate-400">
+      {{ m.inline_edit(edit_url, "description", section.description, multiline=true, required=false,
+                       placeholder="Add a description", max_length=2000, raise=true) }}
+    </div>
+    <p class="text-xs text-slate-400 dark:text-slate-500">
+      {{ heading_count }} heading{{ "" if heading_count == 1 else "s" }}
+      &middot; {{ section.question_count }} question{{ "" if section.question_count == 1 else "s" }}
+      {% if analysis %}&middot; {{ section.answered_count }} answered{% endif %}
+    </p>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/autogrow.js"></script>
+<script src="/static/js/inline-edit.js"></script>
+{% endblock %}
