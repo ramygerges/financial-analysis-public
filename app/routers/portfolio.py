@@ -50,7 +50,9 @@ def _table_context(conn) -> dict:
     quotes = portfolio_repo.fetch_quotes(conn)
     dividends = portfolio_repo.fetch_dividends(conn)
     sales = portfolio_repo.fetch_sales(conn)
-    positions = valuation.value_positions(holdings, quotes, dividends, sales)
+    # What each lot's Short or Long term is measured to.
+    today = date.today()
+    positions = valuation.value_positions(holdings, quotes, dividends, sales, today)
 
     return {
         "positions": positions,
@@ -58,7 +60,7 @@ def _table_context(conn) -> dict:
         # know - see valuation.position_weights.
         "weights": valuation.position_weights(positions),
         # For the sale form's max= attribute: a sale cannot be in the future.
-        "today": date.today().isoformat(),
+        "today": today.isoformat(),
         # Totals still run over LOTS, so a position holding one unpriced lot is
         # counted as the one holding it is rather than as a whole position lost.
         "totals": valuation.total([lot for p in positions for lot in p.lots]),

@@ -20,11 +20,30 @@ compile; no JavaScript bundler.
 | **Company Screener** | ~20 filters over each company's latest fiscal period, sortable and paginated, with CSV export. |
 | **View Metrics** | Per-company trend charts, a DCF valuation, and raw statement tables - annual or quarterly, one at a time, switched beside the tabs. Both of the valuation's values per share are compared with today's price, which sits with its other assumptions and can be changed like them - in the values' own currency, or switched to the one the stock trades in. |
 | **Analyses** | One analysis per business you investigate, each worked through the same framework: six sections - Business Economics, Management, Products/Services, Competitive Advantages, Business Model, Growth Runway - each a page of headings with questions beneath them, an answer box for every question and, behind *Show prompt*, the prompt you would give an AI model for it. Pick a company (or type the name of one you have not stored) to start its analysis, a copy of the framework template whose answers save as you type; the list underneath opens each one. The template and every analysis are edited in place the same way. |
-| **My Portfolio** | Positions you own, built from individual purchase lots and priced from the last daily close. Shows price gain and total return (price plus dividends received), in the local currency and USD. |
+| **My Portfolio** | Positions you own, built from individual purchase lots and priced from the last daily close. Shows price gain and total return (price plus dividends received), in the local currency and USD, and whether each position and lot is held short- or long-term. |
 | **Transactions** | Every buy and sell in the order it happened, with the position left after each. The one place a recorded trade can be corrected. |
 | **Dividends** | Every dividend your holdings have paid you, per ticker: each payment's ex-date, amount per share, the shares you held and what it came to, in the local currency and USD - plus totals for all time, the last 12 months and each year. |
 | **vs S&P 500** | What the portfolio returned since a date - your first purchase by default - against what the index returned over the same days, as two percentages and a chart. |
 | **Compare Stocks** | Up to five tickers side by side over the same window - year to date, 1, 2 or 5 years, or a custom range - as one chart with every line starting from 0%, and each ticker's percentage change listed beside it, best first. |
+
+### Short and long term
+
+My Portfolio's **Term** column says whether what you hold has been held more
+than a year - the line between a short- and a long-term gain when you sell.
+Each lot is **Short** or **Long**. A position is **Long** when every lot it
+still holds is, **Short** when none is, and **Partial Long** when it is some of
+each. Two things about it are deliberate:
+
+- **The anniversary is still short-term.** The holding period starts the day
+  after the purchase and has to pass a year, so a lot bought on 5 February 2024
+  is Short on 5 February 2025 and Long on the 6th - the worked example in IRS
+  Publication 550. Years are calendar years, not 365 days.
+- **Only what you still hold counts.** A lot you have sold out of is not being
+  held at all, so it cannot make a position bought this year Partial Long. What
+  is left of a part-sold lot keeps its purchase date.
+
+Hovering a Term gives the date the next lot turns long-term. Sorting by the
+column ranks positions by how much of each is long-term.
 
 ### Comparing against the S&P 500
 
