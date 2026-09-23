@@ -1,6 +1,13 @@
 {% import "_macros.html" as m %}
+{#
+  The DCF, with both values per share compared with today's price (see
+  metrics_valuation_fragment). The values are in the currency the statements
+  report in, which is named beside them: the price box is in the one the stock
+  trades in, and the two differ more often than not.
+#}
 <div id="valuation-result">
   {% if error %}
+  {% if basis %}{{ m.latest_price_event(basis) }}{% endif %}
   <div class="flex items-center gap-3 rounded-lg bg-amber-50 p-4 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
     {{ m.icon("info-circle", "h-5 w-5 shrink-0") }}
     <span>{{ error }}</span>
@@ -8,16 +15,17 @@
 
   {% elif result %}
   <div class="grid grid-cols-1 gap-px overflow-hidden rounded-xl bg-slate-200 sm:grid-cols-2 lg:grid-cols-4 dark:bg-slate-700">
+    {% for figure, qualifier in [(result.value_per_share, "net of debt"), (result.value_per_share_excluding_debt, "excluding debt")] %}
     <div class="bg-white p-4 dark:bg-slate-800">
       <p class="text-xs uppercase tracking-wide text-slate-400">Value per share</p>
-      <p class="mt-1 text-2xl font-semibold tabular-nums">{{ result.value_per_share | format_ratio }}</p>
-      <p class="mt-0.5 text-xs text-slate-400">net of debt</p>
+      <p class="mt-1 text-2xl font-semibold tabular-nums">
+        {{ figure | format_ratio }}<span class="ml-1.5 text-sm font-normal text-slate-400">{{ value_currency }}</span>
+      </p>
+      <p class="mt-0.5 text-xs text-slate-400">{{ qualifier }}</p>
+      {# A line tall whether there is a comparison or not, so the tiles keep one height. #}
+      <p class="mt-1 h-4 text-xs">{{ m.gap_label(basis.gap(figure, value_currency) if basis else none, "this value") }}</p>
     </div>
-    <div class="bg-white p-4 dark:bg-slate-800">
-      <p class="text-xs uppercase tracking-wide text-slate-400">Value per share</p>
-      <p class="mt-1 text-2xl font-semibold tabular-nums">{{ result.value_per_share_excluding_debt | format_ratio }}</p>
-      <p class="mt-0.5 text-xs text-slate-400">excluding debt</p>
-    </div>
+    {% endfor %}
     <div class="bg-white p-4 dark:bg-slate-800">
       <p class="text-xs uppercase tracking-wide text-slate-400">Equity value</p>
       <p class="mt-1 text-2xl font-semibold tabular-nums">{{ result.equity_value | format_number }}</p>
@@ -28,6 +36,9 @@
       <p class="mt-0.5 text-xs text-slate-400">{{ (result.present_value_of_terminal_value / result.enterprise_value * 100) | round(0) | int }}% of enterprise value</p>
     </div>
   </div>
+  {% if basis %}
+  <p class="mt-2 text-xs text-slate-500 dark:text-slate-400">{% with what="the values" %}{% include "partials/price_basis.html" %}{% endwith %}</p>
+  {% endif %}
 
   <div class="mt-4 overflow-x-auto rounded-xl ring-1 ring-slate-200 dark:ring-slate-700">
     <table class="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-700">

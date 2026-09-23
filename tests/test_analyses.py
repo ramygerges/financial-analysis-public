@@ -1,0 +1,934 @@
+"""
+The Analyses tab and the framework every business is put through.
+
+The framework is data (migrations/006), edited on the pages that show it: a
+section's name and description on its tile, its headings and questions on its
+own page. So besides "does each page show what is stored", these pin the edits
+- each one reaches the database, arrives cleaned up, and is refused when it
+would leave something nameless behind - and the starting framework the
+migration writes, which a real database only ever gets once.
+"""
+
+import re
+from types import SimpleNamespace
+
+import httpx
+import pytest
+import sqlalchemy as sa
+from markupsafe import escape
+
+import app.db.engine as engine_module
+from app.db import migrations
+from app.db.repositories import analyses as analyses_repo
+from app.db.repositories import framework as framework_repo
+from app.db.tables import framework_sections
+from app.main import app as fastapi_app
+
+MIGRATION = migrations.MIGRATIONS_DIR / "006_add_analysis_framework.sql"
+
+
+@pytest.fixture
+def client(conn):
+    fastapi_app.dependency_overrides[engine_module.get_connection] = lambda: conn
+    yield httpx.AsyncClient(transport=httpx.ASGITransport(app=fastapi_app), base_url="http://test")
+    fastapi_app.dependency_overrides.clear()
+
+
+def add_section(conn, title: str, position: int, description: str | None = None) -> int:
+    """Sections are never added from the pages, so there is no repository call for it."""
+    result = conn.execute(
+        sa.insert(framework_sections).values(title=title, description=description, position=position)
+    )
+    conn.commit()
+    return result.inserted_primary_key[0]
+
+
+@pytest.fixture
+def framework(conn):
+    """Three sections: the first with two headings of questions, the last with no description."""
+    economics = add_section(conn, "Business Economics", 1, "What the business earns on its capital.")
+    management = add_section(conn, "Management", 2, "Who runs the business.")
+    runway = add_section(conn, "Growth Runway", 3)
+    figures = framework_repo.insert_heading(conn, economics, "Financial Information")
+    revenue = framework_repo.insert_question(conn, figures.id, "Revenue (latest fiscal year)")
+    margin = framework_repo.insert_question(conn, figures.id, "Operating margin")
+    resilience = framework_repo.insert_heading(conn, economics, "Resilience")
+    cyclical = framework_repo.insert_question(conn, resilience.id, "How cyclical is demand?")
+    return SimpleNamespace(
+        economics=economics, management=management, runway=runway,
+        figures=figures.id, resilience=resilience.id,
+        revenue=revenue.id, margin=margin.id, cyclical=cyclical.id,
+    )
+
+
+def section_links(body: str) -> list[int]:
+    """The id of every section page the body links to, in document order."""
+    return [int(i) for i in re.findall(r'href="[^"]*/analyses/framework/(\d+)"', body)]
+
+
+def stored(conn, section_id: int):
+    return next(s for s in framework_repo.fetch_framework(conn) if s.id == section_id)
+
+
+class TestTheStartingFramework:
+    def test_the_migration_fills_in_every_section(self, conn):
+        """
+        Only its INSERTs - the test database has the tables already, from
+        tests/schema.sql - and run the way `migrations.apply` runs them: split
+        by the same function and handed to the driver one at a time. A percent
+        sign or a stray semicolon in a question fails here, not on a real
+        database.
+        """
+        for statement in migrations.split_statements(MIGRATION.read_text()):
+            if statement.startswith("INSERT"):
+                conn.exec_driver_sql(statement)
+        conn.commit()
+
+        sections = framework_repo.fetch_framework(conn)
+        assert [section.title for section in sections] == [
+            "Business Economics",
+            "Management",
+            "Products/Services",
+            "Competitive Advantages",
+            "Business Model",
+            "Growth Runway",
+        ]
+        for section in sections:
+            assert section.description, section.title
+            assert section.headings, section.title
+            for heading in section.headings:
+                assert heading.questions, heading.title
+        # A doubled quote in the SQL is one apostrophe in the text.
+        assert sections[1].description.endswith("shareholders'.")
+
+
+class TestReading:
+    def test_the_framework_reads_back_in_order(self, conn, framework):
+        sections = framework_repo.fetch_framework(conn)
+        assert [s.title for s in sections] == ["Business Economics", "Management", "Growth Runway"]
+        economics = sections[0]
+        assert [h.title for h in economics.headings] == ["Financial Information", "Resilience"]
+        assert [q.text for q in economics.headings[0].questions] == [
+            "Revenue (latest fiscal year)",
+            "Operating margin",
+        ]
+        assert economics.question_count == 3
+        assert sections[2].headings == ()
+
+    def test_something_new_goes_last_even_after_a_gap(self, conn, framework):
+        framework_repo.delete_question(conn, framework.revenue)
+        framework_repo.insert_question(conn, framework.figures, "Free cash flow")
+        questions = stored(conn, framework.economics).headings[0].questions
+        assert [q.text for q in questions] == ["Operating margin", "Free cash flow"]
+
+    def test_removing_a_heading_takes_its_questions(self, conn, framework):
+        framework_repo.delete_heading(conn, framework.figures)
+        assert framework_repo.fetch_question(conn, framework.revenue) is None
+        assert framework_repo.fetch_question(conn, framework.cyclical) is not None
+
+
+class TestPages:
+    async def test_the_tab_is_in_the_navigation(self, client, framework):
+        async with client as ac:
+            response = await ac.get("/analyses")
+        assert response.status_code == 200
+        assert re.search(r'href="[^"]*/analyses"[^>]*>\s*<svg', response.text)
+
+    async def test_the_framework_tile_describes_the_template(self, client, framework):
+        async with client as ac:
+            response = await ac.get("/analyses")
+        assert re.search(r'href="[^"]*/analyses/framework"', response.text)
+        assert "The template every business is worked through." in response.text
+        assert "3 sections" in response.text
+        assert "3 questions" in response.text
+
+    async def test_the_framework_has_one_tile_per_section_in_order(self, client, framework):
+        async with client as ac:
+            response = await ac.get("/analyses/framework")
+        assert response.status_code == 200
+        assert section_links(response.text) == [framework.economics, framework.management, framework.runway]
+        assert "The template every business is worked through." in response.text
+
+    async def test_each_tile_edits_its_own_name_and_description(self, client, framework):
+        async with client as ac:
+            body = (await ac.get("/analyses/framework")).text
+        for section_id in (framework.economics, framework.management, framework.runway):
+            assert body.count(f"/analyses/sections/{section_id}/edit") == 2
+        # The section with nothing to describe offers to have something added.
+        assert "Add a description" in body
+
+    async def test_a_section_page_shows_its_headings_and_questions(self, client, framework):
+        async with client as ac:
+            response = await ac.get(f"/analyses/framework/{framework.economics}")
+        assert response.status_code == 200
+        body = response.text
+        assert re.search(r"<h1[^>]*>\s*Business Economics\s*</h1>", body)
+        for text in ("Financial Information", "Resilience", "Revenue (latest fiscal year)",
+                     "Operating margin", "How cyclical is demand?"):
+            assert str(escape(text)) in body
+
+    async def test_every_question_has_its_own_labelled_answer_box(self, client, framework):
+        async with client as ac:
+            body = (await ac.get(f"/analyses/framework/{framework.economics}")).text
+        labels = re.findall(r'<textarea aria-labelledby="(question-\d+)"', body)
+        assert labels == [f"question-{framework.revenue}", f"question-{framework.margin}",
+                          f"question-{framework.cyclical}"]
+        for label in labels:
+            assert f'id="{label}"' in body
+
+    @pytest.mark.parametrize("name, neighbours", [
+        ("economics", ["management"]),
+        ("management", ["economics", "runway"]),
+        ("runway", ["management"]),
+    ])
+    async def test_a_section_leads_to_its_neighbours(self, client, framework, name, neighbours):
+        async with client as ac:
+            body = (await ac.get(f"/analyses/framework/{getattr(framework, name)}")).text
+        assert section_links(body) == [getattr(framework, n) for n in neighbours]
+
+    async def test_an_unknown_section_is_a_404_with_a_way_back(self, client, framework):
+        async with client as ac:
+            response = await ac.get("/analyses/framework/999999")
+        assert response.status_code == 404
+        assert "Section not found" in response.text
+        assert re.search(r'href="[^"]*/analyses/framework"', response.text)
+
+    async def test_an_empty_framework_says_what_fills_it(self, client):
+        async with client as ac:
+            response = await ac.get("/analyses/framework")
+        assert response.status_code == 200
+        assert "financial-analysis migrate" in response.text
+
+
+class TestEditingSections:
+    async def test_renaming_a_section(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(
+                f"/analyses/sections/{framework.economics}/edit", data={"title": "  Unit \n Economics "}
+            )
+        assert response.status_code == 200
+        assert response.json() == {"title": "Unit Economics"}
+        assert stored(conn, framework.economics).title == "Unit Economics"
+
+    async def test_rewriting_a_description(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(
+                f"/analyses/sections/{framework.runway}/edit", data={"description": "How far it can go."}
+            )
+        assert response.json() == {"description": "How far it can go."}
+        assert stored(conn, framework.runway).description == "How far it can go."
+
+    async def test_a_section_cannot_lose_its_name(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(f"/analyses/sections/{framework.economics}/edit", data={"title": "   "})
+        assert response.status_code == 400
+        assert response.json()["detail"] == "The name can't be empty."
+        assert stored(conn, framework.economics).title == "Business Economics"
+
+    async def test_a_description_can_be_cleared(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(f"/analyses/sections/{framework.economics}/edit", data={"description": " "})
+        assert response.json() == {"description": ""}
+        assert stored(conn, framework.economics).description is None
+
+    async def test_a_name_that_will_not_fit_is_refused(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(f"/analyses/sections/{framework.economics}/edit", data={"title": "x" * 256})
+        assert response.status_code == 400
+        assert stored(conn, framework.economics).title == "Business Economics"
+
+    async def test_editing_a_missing_section_is_a_404(self, client, framework):
+        async with client as ac:
+            response = await ac.post("/analyses/sections/999999/edit", data={"title": "Anything"})
+        assert response.status_code == 404
+
+    async def test_an_edit_from_another_site_is_refused(self, client, conn, framework):
+        """These are writes a page on any other site could otherwise post to localhost."""
+        async with client as ac:
+            response = await ac.post(
+                f"/analyses/sections/{framework.economics}/edit",
+                data={"title": "Hijacked"},
+                headers={"Origin": "http://elsewhere.example"},
+            )
+        assert response.status_code == 403
+        assert stored(conn, framework.economics).title == "Business Economics"
+
+
+class TestEditingHeadings:
+    async def test_adding_a_heading_answers_with_its_card(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(
+                f"/analyses/sections/{framework.economics}/headings", data={"title": " Balance Sheet "}
+            )
+        assert response.status_code == 200
+        headings = stored(conn, framework.economics).headings
+        assert [h.title for h in headings] == ["Financial Information", "Resilience", "Balance Sheet"]
+        body = response.text
+        assert "data-heading" in body and "Balance Sheet" in body
+        # Ready for its first question, with the cursor already in the box.
+        assert f"/analyses/headings/{headings[-1].id}/questions" in body
+        assert " autofocus" in body
+
+    async def test_a_blank_heading_is_not_added(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(f"/analyses/sections/{framework.runway}/headings", data={"title": "  "})
+        assert response.status_code == 400
+        assert stored(conn, framework.runway).headings == ()
+
+    async def test_renaming_a_heading(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(
+                f"/analyses/headings/{framework.figures}/edit", data={"title": "Key Figures"}
+            )
+        assert response.json() == {"title": "Key Figures"}
+        assert framework_repo.fetch_heading(conn, framework.figures).title == "Key Figures"
+
+    async def test_a_heading_cannot_lose_its_name(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(f"/analyses/headings/{framework.figures}/edit", data={"title": ""})
+        assert response.status_code == 400
+        assert framework_repo.fetch_heading(conn, framework.figures).title == "Financial Information"
+
+    async def test_removing_a_heading_takes_its_questions(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(f"/analyses/headings/{framework.figures}/delete")
+        # Empty, which htmx swaps in for the card.
+        assert response.status_code == 200
+        assert response.text == ""
+        assert framework_repo.fetch_heading(conn, framework.figures) is None
+        assert framework_repo.fetch_question(conn, framework.revenue) is None
+
+
+class TestEditingQuestions:
+    async def test_adding_a_question_answers_with_its_row(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(
+                f"/analyses/headings/{framework.figures}/questions",
+                data={"text": "Net cash or net debt"},
+            )
+        assert response.status_code == 200
+        questions = stored(conn, framework.economics).headings[0].questions
+        assert [q.text for q in questions][-1] == "Net cash or net debt"
+        assert "data-question" in response.text
+        assert f'<textarea aria-labelledby="question-{questions[-1].id}"' in response.text
+
+    async def test_a_blank_question_is_not_added(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(
+                f"/analyses/headings/{framework.figures}/questions", data={"text": " \n "}
+            )
+        assert response.status_code == 400
+        assert stored(conn, framework.economics).question_count == 3
+
+    async def test_adding_to_a_missing_heading_is_a_404(self, client, framework):
+        async with client as ac:
+            response = await ac.post("/analyses/headings/999999/questions", data={"text": "Anything"})
+        assert response.status_code == 404
+
+    async def test_rewording_a_question(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(
+                f"/analyses/questions/{framework.margin}/edit",
+                data={"text": "Operating margin, and its range over 10 years"},
+            )
+        assert response.json() == {"text": "Operating margin, and its range over 10 years"}
+        assert framework_repo.fetch_question(conn, framework.margin).text.endswith("over 10 years")
+
+    async def test_removing_a_question(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(f"/analyses/questions/{framework.margin}/delete")
+        assert response.status_code == 200
+        assert response.text == ""
+        questions = stored(conn, framework.economics).headings[0].questions
+        assert [q.text for q in questions] == ["Revenue (latest fiscal year)"]
+
+
+class TestReorderingHeadings:
+    """
+    The arrows move cards on the page and post the order the page then shows,
+    whole - so what is checked here is that a whole order is saved as given,
+    and that one which does not match the section's headings is refused.
+    """
+
+    @pytest.fixture
+    def three(self, conn, framework):
+        """Business Economics with a third heading, so there is a middle to move."""
+        returns = framework_repo.insert_heading(conn, framework.economics, "Returns on Capital")
+        return SimpleNamespace(figures=framework.figures, resilience=framework.resilience, returns=returns.id)
+
+    def order_of(self, conn, section_id):
+        return [h.id for h in stored(conn, section_id).headings]
+
+    async def test_every_heading_has_arrows_and_the_list_saves_its_order(self, client, framework):
+        async with client as ac:
+            body = (await ac.get(f"/analyses/framework/{framework.economics}")).text
+        assert re.findall(r'<section data-heading data-order-id="(\d+)"', body) == [
+            str(framework.figures), str(framework.resilience)
+        ]
+        assert body.count('data-move="up"') == 2
+        assert body.count('data-move="down"') == 2
+        # Labelled by the two-second hover label, not by `title` - the browser
+        # would show that one sooner, on its own schedule.
+        assert body.count('aria-label="Move Up"') == 2
+        assert body.count('aria-label="Move Down"') == 2
+        assert ">Move Up</span>" in body and ">Move Down</span>" in body
+        assert not re.search(r'data-move="(up|down)"[^>]*\btitle=', body)
+        assert f'reorderable("http://test/analyses/sections/{framework.economics}/order", "heading")' in body
+
+    async def test_saving_a_new_order(self, client, conn, framework, three):
+        order = [three.returns, three.figures, three.resilience]
+        async with client as ac:
+            response = await ac.post(
+                f"/analyses/sections/{framework.economics}/order", data={"heading": [str(i) for i in order]}
+            )
+            page = (await ac.get(f"/analyses/framework/{framework.economics}")).text
+        assert response.status_code == 200
+        assert response.json() == {"order": order}
+        assert self.order_of(conn, framework.economics) == order
+        assert re.findall(r'<section data-heading data-order-id="(\d+)"', page) == [str(i) for i in order]
+
+    async def test_saving_the_same_order_twice_changes_nothing(self, client, conn, framework, three):
+        order = [three.resilience, three.returns, three.figures]
+        async with client as ac:
+            for _ in range(2):
+                response = await ac.post(
+                    f"/analyses/sections/{framework.economics}/order", data={"heading": [str(i) for i in order]}
+                )
+                assert response.status_code == 200
+        assert self.order_of(conn, framework.economics) == order
+
+    @pytest.mark.parametrize("shape", ["missing one", "repeating one", "with a stranger"])
+    async def test_an_order_that_does_not_match_the_headings_is_refused(
+        self, client, conn, framework, three, shape
+    ):
+        """A page out of step with the database - the 409 is what makes it reload."""
+        stranger = framework_repo.insert_heading(conn, framework.management, "Leadership").id
+        order = {
+            "missing one": [three.returns, three.figures],
+            "repeating one": [three.returns, three.returns, three.figures, three.resilience],
+            "with a stranger": [three.returns, three.figures, three.resilience, stranger],
+        }[shape]
+        before = self.order_of(conn, framework.economics)
+        async with client as ac:
+            response = await ac.post(
+                f"/analyses/sections/{framework.economics}/order", data={"heading": [str(i) for i in order]}
+            )
+        assert response.status_code == 409
+        assert self.order_of(conn, framework.economics) == before
+        assert self.order_of(conn, framework.management) == [stranger]
+
+    async def test_ordering_a_missing_section_is_a_404(self, client, framework):
+        async with client as ac:
+            response = await ac.post("/analyses/sections/999999/order", data={"heading": ["1"]})
+        assert response.status_code == 404
+
+    def test_a_heading_added_after_reordering_still_goes_last(self, conn, framework, three):
+        framework_repo.reorder_headings(conn, framework.economics, [three.returns, three.figures, three.resilience])
+        added = framework_repo.insert_heading(conn, framework.economics, "Balance Sheet")
+        assert self.order_of(conn, framework.economics)[-1] == added.id
+
+    def test_reordering_never_moves_another_sections_heading(self, conn, framework, three):
+        stranger = framework_repo.insert_heading(conn, framework.management, "Leadership")
+        framework_repo.reorder_headings(conn, framework.economics, [stranger.id, three.figures])
+        assert framework_repo.fetch_heading(conn, stranger.id).position == stranger.position
+
+
+class TestReorderingQuestions:
+    """
+    Questions are dragged rather than arrowed, but saved the same way: the
+    whole order of one heading's questions, refused when it does not match.
+    """
+
+    @pytest.fixture
+    def three(self, conn, framework):
+        """Financial Information with a third question, so there is a middle to move."""
+        cash = framework_repo.insert_question(conn, framework.figures, "Free cash flow")
+        return SimpleNamespace(revenue=framework.revenue, margin=framework.margin, cash=cash.id)
+
+    def order_of(self, conn, heading_id):
+        return [q.id for q in framework_repo.fetch_questions(conn, heading_id)]
+
+    async def test_every_question_has_a_grip_and_each_heading_saves_its_own_order(
+        self, client, framework, three
+    ):
+        async with client as ac:
+            body = (await ac.get(f"/analyses/framework/{framework.economics}")).text
+        rows = re.findall(r'<div data-question data-order-id="(\d+)"', body)
+        assert rows == [str(i) for i in (three.revenue, three.margin, three.cash, framework.cyclical)]
+        # The whole row picks the question up, not only its grip.
+        assert len(re.findall(r'<div data-question data-order-id="\d+" @pointerdown="grab\(\$el, \$event\)"', body)) == 4
+        assert body.count("data-drag-handle") == 4
+        assert body.count('aria-label="Drag to move"') == 4
+        for heading in (framework.figures, framework.resilience):
+            assert f'reorderable("http://test/analyses/headings/{heading}/order", "question")' in body
+
+    async def test_saving_a_new_order(self, client, conn, framework, three):
+        order = [three.cash, three.revenue, three.margin]
+        async with client as ac:
+            response = await ac.post(
+                f"/analyses/headings/{framework.figures}/order", data={"question": [str(i) for i in order]}
+            )
+            page = (await ac.get(f"/analyses/framework/{framework.economics}")).text
+        assert response.status_code == 200
+        assert response.json() == {"order": order}
+        assert self.order_of(conn, framework.figures) == order
+        rows = re.findall(r'<div data-question data-order-id="(\d+)"', page)
+        assert rows[:3] == [str(i) for i in order]
+
+    @pytest.mark.parametrize("shape", ["missing one", "repeating one", "with a stranger"])
+    async def test_an_order_that_does_not_match_the_questions_is_refused(
+        self, client, conn, framework, three, shape
+    ):
+        order = {
+            "missing one": [three.cash, three.revenue],
+            "repeating one": [three.cash, three.cash, three.revenue, three.margin],
+            # A question from the heading next door.
+            "with a stranger": [three.cash, three.revenue, three.margin, framework.cyclical],
+        }[shape]
+        before = self.order_of(conn, framework.figures)
+        async with client as ac:
+            response = await ac.post(
+                f"/analyses/headings/{framework.figures}/order", data={"question": [str(i) for i in order]}
+            )
+        assert response.status_code == 409
+        assert self.order_of(conn, framework.figures) == before
+        assert self.order_of(conn, framework.resilience) == [framework.cyclical]
+
+    async def test_ordering_a_missing_heading_is_a_404(self, client, framework):
+        async with client as ac:
+            response = await ac.post("/analyses/headings/999999/order", data={"question": ["1"]})
+        assert response.status_code == 404
+
+    def test_a_question_added_after_reordering_still_goes_last(self, conn, framework, three):
+        framework_repo.reorder_questions(conn, framework.figures, [three.cash, three.revenue, three.margin])
+        added = framework_repo.insert_question(conn, framework.figures, "Net cash or net debt")
+        assert self.order_of(conn, framework.figures)[-1] == added.id
+
+    def test_reordering_never_moves_another_headings_question(self, conn, framework, three):
+        stranger = framework_repo.fetch_question(conn, framework.cyclical)
+        framework_repo.reorder_questions(conn, framework.figures, [framework.cyclical, three.revenue])
+        assert framework_repo.fetch_question(conn, framework.cyclical).position == stranger.position
+
+
+# ------------------------------------------------------------ business analyses
+
+
+def shape(sections):
+    """A framework with its ids left out, to compare one copy with another."""
+    return [
+        (s.title, s.description, s.position, [
+            (h.title, h.position, [(q.text, q.prompt, q.position) for q in h.questions]) for h in s.headings
+        ])
+        for s in sections
+    ]
+
+
+def analysis_id_from(response) -> int:
+    assert response.status_code == 303, response.text[:300]
+    found = re.fullmatch(r"http://test/analyses/(\d+)", response.headers["location"])
+    assert found, response.headers["location"]
+    return int(found.group(1))
+
+
+@pytest.fixture
+def apple_listed(conn):
+    """A company stored in the database, so the picker can find it."""
+    from app.db.repositories import companies
+    from tests.fixtures.sample_data import make_company
+
+    return companies.insert(conn, make_company(ticker="AAPL", name="Apple Inc."))
+
+
+class TestStartingAnAnalysis:
+    async def test_the_tab_offers_a_company_picker_and_no_analyses_yet(self, client, framework):
+        async with client as ac:
+            body = (await ac.get("/analyses")).text
+        assert "Analyze a business" in body
+        assert "analysisPicker(" in body
+        assert "No businesses analyzed yet." in body
+
+    async def test_picking_a_company_starts_its_analysis_as_a_copy_of_the_template(
+        self, client, conn, framework, apple_listed
+    ):
+        template_before = shape(framework_repo.fetch_framework(conn))
+        async with client as ac:
+            response = await ac.post("/analyses", data={"ticker": "aapl", "company_name": "Apple Inc."})
+        analysis_id = analysis_id_from(response)
+
+        analysis = analyses_repo.fetch(conn, analysis_id)
+        assert (analysis.ticker, analysis.company_name) == ("AAPL", "Apple Inc.")
+        copy = framework_repo.fetch_framework(conn, analysis_id)
+        assert shape(copy) == template_before
+        assert all(section.analysis_id == analysis_id for section in copy)
+        # A copy, not a move: the template is still whole, and still only itself.
+        assert shape(framework_repo.fetch_framework(conn)) == template_before
+
+    async def test_only_one_analysis_per_ticker(self, client, conn, framework, apple_listed):
+        async with client as ac:
+            first = analysis_id_from(await ac.post("/analyses", data={"ticker": "AAPL", "company_name": "Apple Inc."}))
+            again = analysis_id_from(await ac.post("/analyses", data={"ticker": "aapl", "company_name": "Apple"}))
+        assert first == again
+        assert len(analyses_repo.fetch_all(conn)) == 1
+        assert len(framework_repo.fetch_framework(conn, first)) == 3
+
+    async def test_a_ticker_typed_in_full_is_that_company(self, client, conn, framework, apple_listed):
+        async with client as ac:
+            analysis_id = analysis_id_from(await ac.post("/analyses", data={"ticker": "", "company_name": "aapl"}))
+        analysis = analyses_repo.fetch(conn, analysis_id)
+        assert (analysis.ticker, analysis.company_name) == ("AAPL", "Apple Inc.")
+
+    async def test_a_company_that_is_not_listed_is_analysed_by_name(self, client, conn, framework):
+        async with client as ac:
+            analysis_id = analysis_id_from(
+                await ac.post("/analyses", data={"ticker": "", "company_name": "  Acme   Holdings "})
+            )
+        analysis = analyses_repo.fetch(conn, analysis_id)
+        assert (analysis.ticker, analysis.company_name) == (None, "Acme Holdings")
+        assert shape(framework_repo.fetch_framework(conn, analysis_id)) == shape(framework_repo.fetch_framework(conn))
+
+    async def test_the_same_name_opens_the_same_analysis(self, client, conn, framework):
+        async with client as ac:
+            first = analysis_id_from(await ac.post("/analyses", data={"company_name": "Acme Holdings"}))
+            again = analysis_id_from(await ac.post("/analyses", data={"company_name": "ACME holdings"}))
+        assert first == again
+        assert len(analyses_repo.fetch_all(conn)) == 1
+
+    async def test_nothing_picked_or_typed_is_refused(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post("/analyses", data={"ticker": " ", "company_name": " "})
+        assert response.status_code == 400
+        assert "Pick a company, or type the name of one that isn&#39;t listed." in response.text
+        assert analyses_repo.fetch_all(conn) == []
+
+    async def test_the_tab_lists_every_analysis_with_its_progress(self, client, conn, framework):
+        beta = analyses_repo.create(conn, None, "Beta Corp")
+        apple = analyses_repo.create(conn, "AAPL", "Apple Inc.")
+        async with client as ac:
+            body = (await ac.get("/analyses")).text
+        rows = re.findall(r'<a href="http://test/analyses/(\d+)"(.*?)</a>', body, re.S)
+        assert [int(analysis_id) for analysis_id, _ in rows] == [apple, beta]  # alphabetical by company
+        assert all("0 of 3 answered" in row for _, row in rows)
+        assert "No businesses analyzed yet." not in body
+
+    async def test_the_picker_knows_what_is_already_analysed(self, client, conn, framework):
+        apple = analyses_repo.create(conn, "AAPL", "Apple Inc.")
+        async with client as ac:
+            body = (await ac.get("/analyses")).text
+        assert f'"AAPL": "http://test/analyses/{apple}"' in body
+        assert f'"apple inc.": "http://test/analyses/{apple}"' in body
+
+
+class TestABusinessAnalysis:
+    @pytest.fixture
+    def apple(self, conn, framework):
+        return analyses_repo.create(conn, "AAPL", "Apple Inc.")
+
+    def first_question(self, conn, analysis_id=None):
+        return framework_repo.fetch_framework(conn, analysis_id)[0].headings[0].questions[0]
+
+    async def test_its_page_shows_the_company_and_leads_to_its_own_sections(self, client, conn, apple):
+        own = [s.id for s in framework_repo.fetch_framework(conn, apple)]
+        async with client as ac:
+            response = await ac.get(f"/analyses/{apple}")
+        assert response.status_code == 200
+        assert re.search(r"<h1[^>]*>\s*Apple Inc\.\s*<span[^>]*>AAPL</span>", response.text)
+        assert "0 of 3 questions answered." in response.text
+        assert [int(i) for i in re.findall(rf'href="[^"]*/analyses/{apple}/(\d+)"', response.text)] == own
+
+    async def test_its_answer_boxes_save_and_the_templates_do_not(self, client, conn, framework, apple):
+        section = framework_repo.fetch_framework(conn, apple)[0]
+        async with client as ac:
+            business = (await ac.get(f"/analyses/{apple}/{section.id}")).text
+            template = (await ac.get(f"/analyses/framework/{framework.economics}")).text
+        assert business.count("answerBox(") == section.question_count
+        assert "Answers save as you type." in business
+        assert "answerBox(" not in template
+        assert "/static/js/answers.js" in business and "/static/js/answers.js" not in template
+
+    async def test_an_answer_is_kept_as_written_and_shown_again(self, client, conn, apple):
+        question = self.first_question(conn, apple)
+        section = framework_repo.fetch_framework(conn, apple)[0]
+        async with client as ac:
+            saved = await ac.post(
+                f"/analyses/questions/{question.id}/answer", data={"answer": "  $2M\n\nUp from $1.5M <i>last</i> year  "}
+            )
+            page = (await ac.get(f"/analyses/{apple}/{section.id}")).text
+        assert saved.status_code == 204
+        # Trimmed at the ends; the paragraph break inside is the writer's.
+        assert framework_repo.fetch_question(conn, question.id).answer == "$2M\n\nUp from $1.5M <i>last</i> year"
+        assert ">$2M\n\nUp from $1.5M &lt;i&gt;last&lt;/i&gt; year</textarea>" in page
+
+    async def test_an_emptied_answer_stores_nothing(self, client, conn, apple):
+        question = self.first_question(conn, apple)
+        async with client as ac:
+            await ac.post(f"/analyses/questions/{question.id}/answer", data={"answer": "$2M"})
+            await ac.post(f"/analyses/questions/{question.id}/answer", data={"answer": "  \n "})
+        assert framework_repo.fetch_question(conn, question.id).answer is None
+
+    async def test_the_templates_questions_take_no_answers(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(f"/analyses/questions/{framework.revenue}/answer", data={"answer": "$2M"})
+        assert response.status_code == 400
+        assert framework_repo.fetch_question(conn, framework.revenue).answer is None
+
+    async def test_an_answer_to_a_missing_question_is_a_404(self, client, framework):
+        async with client as ac:
+            response = await ac.post("/analyses/questions/999999/answer", data={"answer": "$2M"})
+        assert response.status_code == 404
+
+    async def test_answers_count_towards_its_progress(self, client, conn, apple):
+        question = self.first_question(conn, apple)
+        async with client as ac:
+            await ac.post(f"/analyses/questions/{question.id}/answer", data={"answer": "$2M"})
+            tab = (await ac.get("/analyses")).text
+            page = (await ac.get(f"/analyses/{apple}")).text
+        assert "1 of 3 answered" in tab
+        assert "1 of 3 questions answered." in page
+
+    async def test_reshaping_an_analysis_leaves_the_template_alone(self, client, conn, framework, apple):
+        template_before = shape(framework_repo.fetch_framework(conn))
+        section = framework_repo.fetch_framework(conn, apple)[0]
+        heading, other = section.headings
+        async with client as ac:
+            await ac.post(f"/analyses/sections/{section.id}/edit", data={"title": "Unit Economics"})
+            await ac.post(f"/analyses/headings/{heading.id}/edit", data={"title": "Key Figures"})
+            await ac.post(f"/analyses/headings/{heading.id}/questions", data={"text": "Gross margin"})
+            await ac.post(f"/analyses/questions/{heading.questions[0].id}/delete")
+            await ac.post(f"/analyses/sections/{section.id}/order", data={"heading": [str(other.id), str(heading.id)]})
+        copy = framework_repo.fetch_framework(conn, apple)[0]
+        assert copy.title == "Unit Economics"
+        assert [h.title for h in copy.headings] == ["Resilience", "Key Figures"]
+        assert [q.text for q in copy.headings[1].questions] == ["Operating margin", "Gross margin"]
+        assert shape(framework_repo.fetch_framework(conn)) == template_before
+
+    async def test_changing_the_template_leaves_an_analysis_alone(self, client, conn, framework, apple):
+        analysis_before = shape(framework_repo.fetch_framework(conn, apple))
+        async with client as ac:
+            await ac.post(f"/analyses/headings/{framework.figures}/edit", data={"title": "Key Figures"})
+            await ac.post(f"/analyses/headings/{framework.figures}/questions", data={"text": "Gross margin"})
+        assert shape(framework_repo.fetch_framework(conn, apple)) == analysis_before
+
+    async def test_new_questions_and_headings_on_an_analysis_have_answer_boxes_that_save(self, client, conn, apple):
+        section = framework_repo.fetch_framework(conn, apple)[0]
+        async with client as ac:
+            card = await ac.post(f"/analyses/sections/{section.id}/headings", data={"title": "Balance Sheet"})
+            heading_id = int(re.search(r'data-order-id="(\d+)"', card.text).group(1))
+            row = await ac.post(f"/analyses/headings/{heading_id}/questions", data={"text": "Net cash?"})
+        assert row.status_code == 200
+        assert "answerBox(" in row.text
+
+    async def test_a_section_is_only_found_under_its_own_framework(self, client, conn, framework, apple):
+        own_section = framework_repo.fetch_framework(conn, apple)[0].id
+        other = analyses_repo.create(conn, None, "Beta Corp")
+        async with client as ac:
+            as_template = await ac.get(f"/analyses/framework/{own_section}")
+            template_under_analysis = await ac.get(f"/analyses/{apple}/{framework.economics}")
+            under_another = await ac.get(f"/analyses/{other}/{own_section}")
+        assert as_template.status_code == template_under_analysis.status_code == under_another.status_code == 404
+
+    async def test_an_unknown_analysis_is_a_404_with_a_way_back(self, client, framework):
+        async with client as ac:
+            page = await ac.get("/analyses/999999")
+            section = await ac.get("/analyses/999999/1")
+        assert page.status_code == section.status_code == 404
+        assert "Analysis not found" in page.text
+        assert re.search(r'href="[^"]*/analyses"', page.text)
+        assert re.search(r'href="[^"]*/analyses"[^>]*>Back to Analyses', section.text)
+
+
+class TestRemovingAnAnalysis:
+    async def test_the_list_offers_to_remove_each_one(self, client, conn, framework):
+        apple = analyses_repo.create(conn, "AAPL", "Apple Inc.")
+        async with client as ac:
+            body = (await ac.get("/analyses")).text
+        assert f'action="http://test/analyses/{apple}/delete"' in body
+        assert "Remove the analysis of Apple Inc., and every answer in it" in body
+
+    async def test_removing_one_takes_its_copy_and_answers_with_it(self, client, conn, framework):
+        apple = analyses_repo.create(conn, "AAPL", "Apple Inc.")
+        beta = analyses_repo.create(conn, None, "Beta Corp")
+        question = framework_repo.fetch_framework(conn, apple)[0].headings[0].questions[0]
+        gone = [q.id for s in framework_repo.fetch_framework(conn, apple) for h in s.headings for q in h.questions]
+        template_before = shape(framework_repo.fetch_framework(conn))
+        beta_before = shape(framework_repo.fetch_framework(conn, beta))
+
+        async with client as ac:
+            await ac.post(f"/analyses/questions/{question.id}/answer", data={"answer": "$2M"})
+            response = await ac.post(f"/analyses/{apple}/delete")
+            listing = (await ac.get("/analyses")).text
+
+        assert response.status_code == 303
+        assert response.headers["location"] == "http://test/analyses"
+        assert analyses_repo.fetch(conn, apple) is None
+        assert framework_repo.fetch_framework(conn, apple) == []
+        assert all(framework_repo.fetch_question(conn, question_id) is None for question_id in gone)
+        # Everything else stands: the template, and the other analysis.
+        assert shape(framework_repo.fetch_framework(conn)) == template_before
+        assert shape(framework_repo.fetch_framework(conn, beta)) == beta_before
+        assert "Apple Inc." not in listing and "Beta Corp" in listing
+
+    async def test_the_ticker_is_free_again_afterwards(self, client, conn, framework, apple_listed):
+        async with client as ac:
+            first = analysis_id_from(await ac.post("/analyses", data={"ticker": "AAPL", "company_name": "Apple Inc."}))
+            await ac.post(f"/analyses/{first}/delete")
+            second = analysis_id_from(await ac.post("/analyses", data={"ticker": "AAPL", "company_name": "Apple Inc."}))
+        assert second != first
+        assert shape(framework_repo.fetch_framework(conn, second)) == shape(framework_repo.fetch_framework(conn))
+
+    async def test_removing_the_last_one_empties_the_list(self, client, conn, framework):
+        only = analyses_repo.create(conn, None, "Beta Corp")
+        async with client as ac:
+            await ac.post(f"/analyses/{only}/delete")
+            body = (await ac.get("/analyses")).text
+        assert analyses_repo.fetch_all(conn) == []
+        assert "No businesses analyzed yet." in body
+
+    async def test_removing_one_that_is_already_gone_is_not_an_error(self, client, framework):
+        async with client as ac:
+            response = await ac.post("/analyses/999999/delete")
+        assert response.status_code == 303
+
+    async def test_a_removal_from_another_site_is_refused(self, client, conn, framework):
+        beta = analyses_repo.create(conn, None, "Beta Corp")
+        async with client as ac:
+            response = await ac.post(f"/analyses/{beta}/delete", headers={"Origin": "http://elsewhere.example"})
+        assert response.status_code == 403
+        assert analyses_repo.fetch(conn, beta) is not None
+
+
+# ---------------------------------------------------------------------- prompts
+
+
+def prompt_links(body: str) -> list[str]:
+    """
+    Per question, in order: the prompt link the page opens with - "enter" when
+    it has no prompt, "show" when it has one. Both are in every row, and the
+    server marks the one that does not apply `hidden`.
+    """
+    shown = []
+    for ref, attributes in re.findall(r'<button type="button" x-ref="(enter|toggle)"([^>]*)>', body):
+        if not re.search(r"\shidden\s", attributes + " "):
+            shown.append("enter" if ref == "enter" else "show")
+    return shown
+
+
+def prompt_shown(body: str, prompt: str) -> bool:
+    """Whether the page holds `prompt`, as written, where "Show prompt" reveals it."""
+    return f'x-text="value">{escape(prompt)}</button>' in body
+
+
+class TestPrompts:
+    """
+    Every question can carry a prompt: the question put the way an AI model
+    should be asked it. Written under the question on the template and on an
+    analysis alike, and - unlike an answer - saved on both, since a new
+    analysis starts with a copy of the template's.
+    """
+
+    ROCE = (
+        "Please calculate the average and median ROCE during the last 5 years.\n\n"
+        "When calculating the ROCE, generate both cash and ex-cash figures."
+    )
+
+    @pytest.fixture
+    def apple(self, conn, framework):
+        return analyses_repo.create(conn, "AAPL", "Apple Inc.")
+
+    def prompt_of(self, conn, question_id):
+        return framework_repo.fetch_question(conn, question_id).prompt
+
+    async def test_every_question_offers_to_enter_one_until_it_has_one(self, client, framework):
+        async with client as ac:
+            body = (await ac.get(f"/analyses/framework/{framework.economics}")).text
+        assert prompt_links(body) == ["enter", "enter", "enter"]
+        assert body.count("promptBox(") == 3
+        assert "/static/js/prompts.js" in body
+
+    async def test_a_prompt_is_kept_as_written_and_hidden_until_shown(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(
+                f"/analyses/questions/{framework.margin}/prompt", data={"prompt": f"  {self.ROCE} <b>now</b>\n "}
+            )
+            body = (await ac.get(f"/analyses/framework/{framework.economics}")).text
+        # Trimmed at the ends; the paragraph break inside is the writer's.
+        assert response.status_code == 200
+        assert response.json() == {"prompt": f"{self.ROCE} <b>now</b>"}
+        assert self.prompt_of(conn, framework.margin) == f"{self.ROCE} <b>now</b>"
+        assert prompt_links(body) == ["enter", "show", "enter"]
+        assert prompt_shown(body, f"{self.ROCE} <b>now</b>")
+        # Behind the link: the prompt starts out closed.
+        assert re.search(rf'<div id="prompt-{framework.margin}" hidden :hidden="!open"', body)
+
+    async def test_an_emptied_prompt_stores_nothing(self, client, conn, framework):
+        async with client as ac:
+            await ac.post(f"/analyses/questions/{framework.revenue}/prompt", data={"prompt": self.ROCE})
+            response = await ac.post(f"/analyses/questions/{framework.revenue}/prompt", data={"prompt": " \n "})
+            body = (await ac.get(f"/analyses/framework/{framework.economics}")).text
+        assert response.json() == {"prompt": ""}
+        assert self.prompt_of(conn, framework.revenue) is None
+        assert prompt_links(body) == ["enter", "enter", "enter"]
+
+    async def test_the_longest_prompt_fits_even_in_four_byte_characters(self, client, conn, framework):
+        """The column is TEXT: 10,000 characters at four bytes each is the most it has to hold."""
+        longest = "\N{CHART WITH UPWARDS TREND}" * 10_000
+        async with client as ac:
+            response = await ac.post(f"/analyses/questions/{framework.revenue}/prompt", data={"prompt": longest})
+        assert response.status_code == 200
+        assert self.prompt_of(conn, framework.revenue) == longest
+
+    async def test_a_prompt_that_will_not_fit_is_refused(self, client, conn, framework):
+        async with client as ac:
+            await ac.post(f"/analyses/questions/{framework.revenue}/prompt", data={"prompt": self.ROCE})
+            response = await ac.post(
+                f"/analyses/questions/{framework.revenue}/prompt", data={"prompt": "x" * 10_001}
+            )
+        assert response.status_code == 400
+        assert response.json()["detail"] == "The prompt is too long - keep it under 10,000 characters."
+        assert self.prompt_of(conn, framework.revenue) == self.ROCE
+
+    async def test_a_prompt_for_a_missing_question_is_a_404(self, client, framework):
+        async with client as ac:
+            response = await ac.post("/analyses/questions/999999/prompt", data={"prompt": self.ROCE})
+        assert response.status_code == 404
+
+    async def test_a_prompt_from_another_site_is_refused(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post(
+                f"/analyses/questions/{framework.revenue}/prompt",
+                data={"prompt": "Hijacked"},
+                headers={"Origin": "http://elsewhere.example"},
+            )
+        assert response.status_code == 403
+        assert self.prompt_of(conn, framework.revenue) is None
+
+    async def test_a_new_question_comes_with_a_link_to_enter_its_prompt(self, client, framework):
+        async with client as ac:
+            row = await ac.post(f"/analyses/headings/{framework.figures}/questions", data={"text": "Gross margin"})
+        assert "promptBox(" in row.text
+        assert prompt_links(row.text) == ["enter"]
+
+    async def test_an_analysis_starts_with_the_templates_prompts(self, client, conn, framework, apple_listed):
+        framework_repo.save_prompt(conn, framework.margin, self.ROCE)
+        async with client as ac:
+            analysis_id = analysis_id_from(
+                await ac.post("/analyses", data={"ticker": "AAPL", "company_name": "Apple Inc."})
+            )
+            section = framework_repo.fetch_framework(conn, analysis_id)[0]
+            body = (await ac.get(f"/analyses/{analysis_id}/{section.id}")).text
+        copied = section.headings[0].questions[1]
+        assert copied.id != framework.margin
+        assert copied.prompt == self.ROCE
+        assert shape(framework_repo.fetch_framework(conn, analysis_id)) == shape(framework_repo.fetch_framework(conn))
+        # Shown and edited on the analysis the same way, saving to its own question.
+        assert prompt_links(body) == ["enter", "show", "enter"]
+        assert prompt_shown(body, self.ROCE)
+        assert f"http://test/analyses/questions/{copied.id}/prompt" in body
+
+    async def test_an_analysiss_prompts_are_its_own(self, client, conn, framework, apple):
+        """Tailoring a prompt for one company leaves the template alone, and the other way round."""
+        copy = framework_repo.fetch_framework(conn, apple)[0].headings[0].questions[0]
+        async with client as ac:
+            await ac.post(f"/analyses/questions/{copy.id}/prompt", data={"prompt": "Revenue in RMB, please."})
+            await ac.post(f"/analyses/questions/{framework.revenue}/prompt", data={"prompt": "Revenue, please."})
+        assert self.prompt_of(conn, copy.id) == "Revenue in RMB, please."
+        assert self.prompt_of(conn, framework.revenue) == "Revenue, please."

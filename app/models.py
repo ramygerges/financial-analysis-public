@@ -321,3 +321,78 @@ class LotSale:
     def proceeds(self) -> float:
         """In the security's own currency."""
         return self.shares * self.price
+
+
+@dataclass(frozen=True, slots=True)
+class FrameworkQuestion:
+    """A question or task under one heading of the analysis framework."""
+
+    heading_id: int
+    text: str
+    position: int
+    # The question put the way an AI model should be asked it. Saved on the
+    # template's questions as well as an analysis's, and copied with them.
+    prompt: str | None = None
+    # Only ever on a business analysis's questions: the template's answer boxes
+    # are not saved.
+    answer: str | None = None
+    created: datetime | None = None
+    id: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FrameworkHeading:
+    """One heading within a framework section, grouping some of its questions."""
+
+    section_id: int
+    title: str
+    position: int
+    created: datetime | None = None
+    id: int | None = None
+    # Not a column: filled in, in order, when the framework is read as a whole.
+    questions: tuple[FrameworkQuestion, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class FrameworkSection:
+    """
+    One section of the analysis framework, such as Business Economics - the
+    template's when `analysis_id` is None, otherwise that business analysis's
+    own copy.
+    """
+
+    title: str
+    position: int
+    description: str | None = None
+    analysis_id: int | None = None
+    created: datetime | None = None
+    id: int | None = None
+    # Not a column: filled in, in order, when the framework is read as a whole.
+    headings: tuple[FrameworkHeading, ...] = ()
+
+    @property
+    def question_count(self) -> int:
+        return sum(len(heading.questions) for heading in self.headings)
+
+    @property
+    def answered_count(self) -> int:
+        return sum(1 for heading in self.headings for question in heading.questions if question.answer)
+
+
+@dataclass(frozen=True, slots=True)
+class Analysis:
+    """
+    One business's analysis: the company, and - in the framework tables, under
+    this id - its own copy of the framework, answered.
+
+    `ticker` is None for a company that could not be found and was entered by
+    name alone.
+    """
+
+    company_name: str
+    ticker: str | None = None
+    created: datetime | None = None
+    id: int | None = None
+    # Not columns: counted when the analyses are listed.
+    question_count: int = 0
+    answered_count: int = 0

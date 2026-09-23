@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Analyses - Financial Analysis{% endblock %}
+
+{% block content %}
+<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
+  <h1 class="text-2xl font-semibold tracking-tight">Analyses</h1>
+  <p class="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">
+    Every business you investigate is put through the same framework.
+  </p>
+</div>
+
+{% set question_total = sections | sum(attribute="question_count") %}
+<div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+  <a href="{{ url_for('analysis_framework_page') }}" class="card group flex flex-col gap-3 p-5 transition hover:-translate-y-0.5 hover:shadow-md">
+    <div class="flex items-center justify-between">
+      <span class="inline-flex rounded-lg bg-brand-50 p-2.5 text-brand-600 dark:bg-brand-900/30 dark:text-brand-300">{{ m.icon("clipboard", "h-5 w-5") }}</span>
+      {{ m.icon("arrow-right", "h-4 w-4 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-slate-400") }}
+    </div>
+    <div class="flex-1">
+      <h2 class="font-medium text-slate-900 dark:text-slate-100">Analysis Framework</h2>
+      <p class="mt-0.5 text-sm text-slate-500 dark:text-slate-400">The template every business is worked through.</p>
+    </div>
+    <p class="text-xs text-slate-400 dark:text-slate-500">
+      {{ sections | length }} section{{ "" if sections | length == 1 else "s" }}
+      &middot; {{ question_total }} question{{ "" if question_total == 1 else "s" }}
+    </p>
+  </a>
+
+  {#
+    Starts a business analysis, or opens the one that exists
+    (static/js/analysis-picker.js). Only the two hidden inputs are sent: the
+    ticker of a company picked from the suggestions, and its name - or, with
+    nothing picked, the name as typed.
+  #}
+  <form method="post" action="{{ url_for('business_analysis_create') }}" class="card p-5 lg:col-span-2"
+        x-data='analysisPicker({{ url_for("company_search_fragment") | string | tojson }}, {{ analysed | tojson }}, {{ typed | tojson }})'
+        @click.outside="close()" @keydown.escape="close()" @submit="if (!ready()) $event.preventDefault()">
+    <h2 class="font-medium text-slate-900 dark:text-slate-100">Analyze a business</h2>
+    <p class="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
+      Starts from a copy of the framework, which you fill in &mdash; and reshape, if you need to &mdash; for that company alone.
+    </p>
+
+    <div class="mt-4 flex flex-wrap items-start gap-2">
+      <div class="relative min-w-0 flex-1 basis-64">
+        <label for="analysis-company" class="sr-only">Company</label>
+        <input id="analysis-company" x-ref="input" type="text" autocomplete="off" spellcheck="false"
+               value="{{ typed }}" placeholder="Search by ticker or company name" class="field-input"
+               @input="onType($event.target.value)" @focus="search($event.target.value)"
+               @keydown.arrow-down.prevent="move(1)" @keydown.arrow-up.prevent="move(-1)"
+               @keydown.enter="choose($event)">
+        <input type="hidden" name="ticker" :value="picked ? picked.ticker : ''">
+        <input type="hidden" name="company_name" :value="picked ? picked.name : query.trim()">
+
+        <ul x-show="open" x-cloak
+            class="absolute z-30 mt-1 max-h-80 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-600 dark:bg-slate-800">
+          <template x-for="(result, index) in results" :key="result.id">
+            <li>
+              <button type="button" @click="pick(result)" @mouseenter="highlighted = index"
+                      :class="index === highlighted ? 'bg-brand-50 dark:bg-slate-700' : ''"
+                      class="flex w-full items-baseline gap-2 px-3 py-1.5 text-left text-sm">
+                <span class="shrink-0 font-mono font-medium" x-text="result.ticker"></span>
+                <span class="truncate text-slate-600 dark:text-slate-300" x-text="result.name"></span>
+                <span x-show="analysedAt(result)"
+                      class="ml-auto shrink-0 rounded-full bg-emerald-100 px-2 py-px text-xs font-medium text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300">Analyzed</span>
+              </button>
+            </li>
+          </template>
+          <li x-show="query.trim()" :class="results.length ? 'mt-1 border-t border-slate-100 pt-1 dark:border-slate-700' : ''">
+            <button type="button" @click="byName()"
+                    class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-700/60">
+              {{ m.icon("plus", "h-4 w-4 shrink-0 text-slate-400") }}
+              <span class="min-w-0">Not listed? Analyze &ldquo;<span class="font-medium" x-text="query.trim()"></span>&rdquo; by name</span>
+            </button>
+          </li>
+        </ul>
+      </div>
+      <button type="submit" class="btn-primary shrink-0" :disabled="!ready()">
+        <span x-text="action()">Start analysis</span>
+      </button>
+    </div>
+    {% if error %}
+    <p class="mt-2 text-sm text-rose-600 dark:text-rose-400">{{ error }}</p>
+    {% endif %}
+  </form>
+</div>
+
+<section class="mt-8" aria-labelledby="business-analyses">
+  <h2 id="business-analyses" class="text-lg font-semibold tracking-tight">Business analyses</h2>
+  {% if analyses %}
+  <ul class="card mt-3 divide-y divide-slate-100 overflow-hidden dark:divide-slate-700/60">
+    {% for analysis in analyses %}
+    {% set share = (analysis.answered_count / analysis.question_count * 100) if analysis.question_count else 0 %}
+    {# The remove control sits BESIDE the link, not inside it: a button within a
+       link is neither valid nor clickable. The row highlights as one. #}
+    <li class="flex items-center gap-2 pr-4 transition-colors hover:bg-slate-50 dark:hover:bg-slate-700/40">
+      <a href="{{ url_for('business_analysis_page', analysis_id=analysis.id) }}"
+         class="group flex min-w-0 flex-1 items-center gap-4 py-3.5 pl-5">
+        <div class="min-w-0 flex-1">
+          <p class="truncate font-medium text-slate-900 dark:text-slate-100">
+            {{ analysis.company_name }}
+            {% if analysis.ticker %}<span class="ml-1 font-mono text-xs font-normal text-slate-500 dark:text-slate-400">{{ analysis.ticker }}</span>{% endif %}
+          </p>
+          <p class="text-xs text-slate-400 dark:text-slate-500">
+            {% if analysis.created %}Started {{ analysis.created.day }} {{ analysis.created.strftime("%b %Y") }}{% endif %}
+            {# The progress bar has no room on a phone; its words go here instead. #}
+            <span class="sm:hidden">{% if analysis.created %}&middot; {% endif %}{{ analysis.answered_count }} of {{ analysis.question_count }} answered</span>
+          </p>
+        </div>
+        <div class="hidden w-40 shrink-0 sm:block">
+          <p class="text-right text-xs text-slate-500 dark:text-slate-400">{{ analysis.answered_count }} of {{ analysis.question_count }} answered</p>
+          <div class="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
+            <div class="h-full rounded-full bg-brand-500" style="width: {{ share | round(1) }}%"></div>
+          </div>
+        </div>
+        {{ m.icon("arrow-right", "h-4 w-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-slate-400") }}
+      </a>
+      {{ m.remove_form(url_for('business_analysis_delete', analysis_id=analysis.id),
+                       "the analysis of " ~ analysis.company_name ~ ", and every answer in it") }}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="card mt-3 p-5 text-sm text-slate-500 dark:text-slate-400">
+    No businesses analyzed yet. Pick a company above to start the first.
+  </p>
+  {% endif %}
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/analysis-picker.js"></script>
+{% endblock %}

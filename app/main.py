@@ -1,11 +1,11 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from fastapi.staticfiles import StaticFiles
 
 from app.db.engine import dispose_engine, get_engine
 from app.db.schema_check import log_startup_report
 from app.routers import (
+    analyses,
     benchmark,
     commands,
     compare_stocks,
@@ -18,6 +18,7 @@ from app.routers import (
     screener,
 )
 from app.security import SameOriginMiddleware
+from app.static_files import RevalidatedStaticFiles
 
 
 @asynccontextmanager
@@ -35,7 +36,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Financial Analysis", version="2.0.0", lifespan=lifespan)
 
 app.add_middleware(SameOriginMiddleware)
-app.mount("/static", StaticFiles(directory="static"), name="static")
+app.mount("/static", RevalidatedStaticFiles(directory="static"), name="static")
 
 app.include_router(dashboard.router)
 app.include_router(commands.router)
@@ -47,3 +48,4 @@ app.include_router(metrics.router)
 app.include_router(portfolio.router)
 app.include_router(benchmark.router)
 app.include_router(compare_stocks.router)
+app.include_router(analyses.router)

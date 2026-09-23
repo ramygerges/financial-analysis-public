@@ -18,10 +18,16 @@ import pytest
 
 from app.services.consolidated_analysis import (
     COLUMN_ORDER,
+    LIMIT_PRICE_COLUMNS,
     NON_MONETARY_COLUMNS,
+    ROW_METRICS,
+    LimitPrice,
     StatementBundle,
     build_consolidated_rows,
+    arrange_rows,
+    build_limit_prices,
     calculate_row,
+    limit_prices,
 )
 from tests.fixtures.sample_data import (
     make_balance_sheet,
@@ -448,3 +454,139 @@ def test_absent_cash_flow_statement_also_reports_na():
         financial_metrics=make_financial_metrics(COMPANY_ID, FISCAL_DATE),
     )
     assert calculate_row(bundle, [], 1.0)["D&A"] == "N/A"
+
+
+# --------------------------------------------------------------------------
+# The limit prices at full precision, which today's price is compared with
+# --------------------------------------------------------------------------
+
+
+def test_limit_prices_are_the_tables_figures_before_rounding():
+    """
+    With the fixtures' figures: 8 x (28M - (5M + 6M) / 2) / 10M shares,
+    7 x 30M / 10M, and 7 x 30M x 600M / (650M x 10M).
+    """
+    bundle = full_bundle()
+    prices = limit_prices(bundle)
+    assert prices["Limit Price FCF DAxCapex"].value == pytest.approx(18.0)
+    assert prices["Limit Price OI MCAP"].value == pytest.approx(21.0)
+    assert prices["Limit Price OI EV"].value == pytest.approx(21 * 600 / 650)
+    row = calculate_row(bundle, [], None)
+    assert [f"{prices[column].value:.2f}" for column in LIMIT_PRICE_COLUMNS] == [row[c] for c in LIMIT_PRICE_COLUMNS]
+
+
+def test_limit_prices_are_the_same_formulas_as_the_table():
+    """
+    The table's formulas themselves, not a copy of them that could drift:
+    wherever the table shows a limit price this has it unrounded, and wherever
+    the table says N/A this has none - across zeros, negatives and gaps.
+    """
+    rng = random.Random(20260921)
+
+    def maybe(value):
+        return rng.choice([value, None, 0, -value])
+
+    for _ in range(400):
+        bundle = StatementBundle(
+            income_statement=make_income_statement(
+                COMPANY_ID,
+                FISCAL_DATE,
+                operating_income=maybe(rng.randint(1, 10**9)),
+                weighted_average_shs_out_dil=rng.choice([None, 0, 1, 10**7]),
+            )
+            if rng.random() > 0.15
+            else None,
+            cash_flow=make_cash_flow_statement(
+                COMPANY_ID,
+                FISCAL_DATE,
+                operating_cash_flow=maybe(rng.randint(1, 10**9)),
+                depreciation_and_amortization=maybe(rng.randint(1, 10**8)),
+                capital_expenditure=maybe(-rng.randint(1, 10**8)),
+            )
+            if rng.random() > 0.15
+            else None,
+            financial_metrics=make_financial_metrics(
+                COMPANY_ID,
+                FISCAL_DATE,
+                market_cap=maybe(rng.randint(1, 10**11)),
+                enterprise_value=maybe(rng.randint(1, 10**11)),
+            )
+            if rng.random() > 0.15
+            else None,
+        )
+        if not any([bundle.income_statement, bundle.cash_flow, bundle.financial_metrics]):
+            continue
+        row = calculate_row(bundle, [], None)
+        prices = limit_prices(bundle)
+        for column in LIMIT_PRICE_COLUMNS:
+            value = prices[column].value
+            assert row[column] == ("N/A" if value is None else f"{value:.2f}"), (column, bundle)
+
+
+def test_the_currency_multiplier_scales_the_table_not_the_limit_prices_compared():
+    """
+    The percentages are ratios of a limit price to a price, so the multiplier
+    would cancel out of them: they are worked out from the reported figures.
+    """
+    bundle = full_bundle()
+    row = calculate_row(bundle, [], 2.5)
+    prices = limit_prices(bundle)
+    assert [row[column] for column in LIMIT_PRICE_COLUMNS] == [
+        f"{prices[column].value * 2.5:.2f}" for column in LIMIT_PRICE_COLUMNS
+    ]
+
+
+def test_each_limit_price_is_in_the_currency_its_money_was_reported_in():
+    """The FCF limit comes from the cash flow statement, the other two from operating income."""
+    prices = limit_prices(full_bundle(income={"currency": "CNY"}, cashflow={"currency": "HKD"}))
+    assert prices["Limit Price FCF DAxCapex"].currency == "HKD"
+    assert prices["Limit Price OI MCAP"].currency == "CNY"
+    assert prices["Limit Price OI EV"].currency == "CNY"
+
+
+def test_build_limit_prices_covers_the_same_dates_as_the_table():
+    dates = [date(year, 12, 31) for year in (2021, 2022, 2023)]
+    incomes = [make_income_statement(COMPANY_ID, day) for day in dates]
+    flows = [make_cash_flow_statement(COMPANY_ID, day) for day in dates[1:]]
+
+    rows = build_consolidated_rows(incomes, [], flows, [], from_date=dates[1])
+    prices = build_limit_prices(incomes, [], flows, [], from_date=dates[1])
+    assert list(prices) == [row["Fiscal Date"] for row in rows] == ["2022-12-31", "2023-12-31"]
+
+    # A year with no cash flow statement has no FCF limit, and no currency for one.
+    everything = build_limit_prices(incomes, [], flows, [])
+    assert everything["2021-12-31"]["Limit Price FCF DAxCapex"] == LimitPrice(None, None)
+    assert everything["2022-12-31"]["Limit Price FCF DAxCapex"] == LimitPrice(pytest.approx(18.0), "USD")
+
+
+# --------------------------------------------------------------------------
+# The order the table's rows are dragged into
+# --------------------------------------------------------------------------
+
+
+def test_nothing_saved_is_the_default_order():
+    assert arrange_rows([]) == list(ROW_METRICS)
+
+
+def test_a_saved_order_is_kept_as_it_is():
+    reversed_order = list(reversed(ROW_METRICS))
+    assert arrange_rows(reversed_order) == reversed_order
+
+
+def test_a_name_the_code_no_longer_has_is_dropped_and_one_saved_twice_counts_once():
+    saved = ["ROCE", "Retired metric", "PE", "ROCE"] + [m for m in ROW_METRICS if m not in ("ROCE", "PE")]
+    arranged = arrange_rows(saved)
+    assert arranged[:2] == ["ROCE", "PE"]
+    assert sorted(arranged) == sorted(ROW_METRICS)
+
+
+def test_a_metric_added_since_goes_in_after_its_usual_neighbour():
+    """Saved before "ROCE (ex cash)" existed: it turns up after ROCE, not at the bottom."""
+    saved = [m for m in reversed(ROW_METRICS) if m != "ROCE (ex cash)"]
+    arranged = arrange_rows(saved)
+    assert arranged.index("ROCE (ex cash)") == arranged.index("ROCE") + 1
+
+
+def test_a_new_first_metric_goes_first():
+    saved = [m for m in reversed(ROW_METRICS) if m != "PE"]
+    assert arrange_rows(saved)[0] == "PE"

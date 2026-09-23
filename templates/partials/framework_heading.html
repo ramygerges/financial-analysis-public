@@ -1,0 +1,70 @@
+{% import "_macros.html" as m %}
+{#
+  One heading on a framework section page, with its questions. Rendered in the
+  page's loop, and on its own as the answer to adding a heading - with
+  `just_added`, which puts the cursor in its question box.
+
+  A new question is inserted just BEFORE the add form (hx-target="this",
+  hx-swap="beforebegin"), which is to say after the last question, and the form
+  stays open for the next one.
+
+  The arrows call `move` on the section page's `reorderable` list
+  (static/js/reorder.js). They sit OUTSIDE the card, in the gutter the list
+  keeps on its right (`pr-9` on the section page, which is their width plus the
+  gap), centred on the card's height. The first card's up arrow and the last
+  card's down arrow are hidden by CSS alone - the cards are the only
+  <section>s in the list, so :first-of-type and :last-of-type pick them out -
+  which keeps them right however the cards are moved, added or removed.
+#}
+{% macro arrow(direction, step, label, hidden_at_the_end) -%}
+<button type="button" data-move="{{ direction }}" @click="move($el, {{ step }})" aria-label="{{ label }}"
+        class="group/tip relative flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200 {{ hidden_at_the_end }}">
+  {{ m.icon("chevron-" ~ direction, "h-4 w-4") }}
+  {{ m.hover_tip(label) }}
+</button>
+{%- endmacro %}
+<section data-heading data-order-id="{{ heading.id }}" class="group/heading card relative" aria-labelledby="heading-{{ heading.id }}">
+  <div class="absolute left-full top-1/2 ml-2 flex -translate-y-1/2 flex-col gap-1">
+    {{ arrow("up", -1, "Move Up", "group-first-of-type/heading:invisible") }}
+    {{ arrow("down", 1, "Move Down", "group-last-of-type/heading:invisible") }}
+  </div>
+
+  <div class="flex items-start gap-2 border-b border-slate-200 px-5 py-3 dark:border-slate-700">
+    <h2 class="min-w-0 flex-1 font-semibold">
+      {{ m.inline_edit(url_for('analysis_heading_edit', heading_id=heading.id), "title", heading.title,
+                       display_id="heading-" ~ heading.id) }}
+    </h2>
+    {{ m.remove_button(url_for('analysis_heading_delete', heading_id=heading.id), "this heading and its questions", "[data-heading]") }}
+  </div>
+
+  {# The heading's questions are a `reorderable` list of their own, dragged by
+     their grips and saved as a whole order, like the headings around them. #}
+  <div class="space-y-5 p-5"
+       x-data='reorderable({{ url_for("analysis_questions_order", heading_id=heading.id) | string | tojson }}, "question")'>
+    {% for question in heading.questions %}{% include "partials/framework_question.html" %}{% endfor %}
+
+    {# Open from the start when there are no questions yet. The initial state is
+       written into the HTML rather than left to Alpine: a card just added has to
+       show its box before Alpine reaches it, or htmx cannot focus it. `hidden`
+       rather than x-show throughout, because x-show reveals an element only in a
+       later task, after $nextTick has already tried to focus it. #}
+    <form x-data="{ open: {{ 'false' if heading.questions else 'true' }} }"
+          hx-post="{{ url_for('analysis_question_add', heading_id=heading.id) }}"
+          hx-target="this" hx-swap="beforebegin"
+          @htmx:after-request="if ($event.detail.successful) { $el.reset(); $refs.text.focus() }"
+          @keydown.escape="open = false">
+      <button type="button" :hidden="open" @click="open = true; $nextTick(() => $refs.text.focus())"
+              {% if not heading.questions %}hidden{% endif %}
+              class="-mx-2 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm font-medium text-brand-600 hover:bg-brand-50 dark:text-brand-400 dark:hover:bg-brand-900/30">
+        {{ m.icon("plus", "h-4 w-4") }} Add question
+      </button>
+      <div :hidden="!open" {% if heading.questions %}hidden{% endif %} class="flex flex-wrap items-center gap-2">
+        <input type="text" name="text" x-ref="text" required pattern=".*\S.*" maxlength="2000" autocomplete="off"
+               placeholder="Type a question or task, then press Enter" aria-label="New question"
+               class="field-input min-w-0 flex-1 basis-60"{% if just_added %} autofocus{% endif %}>
+        <button type="submit" class="btn-primary">Add</button>
+        <button type="button" @click="open = false" class="btn-secondary">Done</button>
+      </div>
+    </form>
+  </div>
+</section>

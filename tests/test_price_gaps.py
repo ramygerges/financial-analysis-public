@@ -1,0 +1,479 @@
+"""
+The limit prices on Consolidated Analysis, and the DCF values on View Metrics'
+Valuation tab, against the market's price: "20% undervalued" under each.
+
+The company here is set up the way Pop Mart is - statements in CNY, shares
+quoted in HKD - because that is the case a wrong answer hides in: compare the
+two unconverted and every percentage is off by the exchange rate, with nothing
+on the page to say so. With the fixtures' figures the three limit prices are
+CNY 18.00, 21.00 and 19.38 in both years.
+
+The latest year, 2024, is measured against today's price: at HKD 16.00 and 0.9
+CNY to the HKD, CNY 14.40 - 20%, 31% and 26% below the limit prices. 2023 is
+measured against its own year-end close: HKD 12.00 on Friday 29 December, at
+that day's 0.95 rather than today's 0.9, is CNY 11.40 - 37%, 46% and 41% below.
+
+Yahoo is served from dicts (see `serve`): conftest.py keeps the real one off
+the network, and these put prices and rates in its place.
+"""
+
+import html
+import re
+from datetime import date
+
+import httpx
+import pytest
+
+import app.db.engine as engine_module
+from app.db.repositories import balance_sheets, cash_flow_statements, companies, financial_metrics, income_statements
+from app.main import app as fastapi_app
+from app.services import market_prices
+from app.services.dcf_valuation import DCFInputs, value
+from app.services.market_prices import YEAR_END_WINDOW
+from app.services.price_gap import close_on_or_before, gap
+from app.services.yahoo_client import PriceHistory
+from tests.fixtures.sample_data import (
+    make_balance_sheet,
+    make_cash_flow_statement,
+    make_company,
+    make_financial_metrics,
+    make_income_statement,
+)
+
+YEARS = (date(2023, 12, 31), date(2024, 12, 31))
+TODAY = date(2026, 9, 21)
+LAST_2023_CLOSE = date(2023, 12, 29)
+
+# Pop Mart's prices, served whole: today's, and 2023's year-end close.
+POP_MART_PRICES = {"9992.HK": (16.0, "HKD")}
+POP_MART_YEAR_ENDS = {"9992.HK": {LAST_2023_CLOSE: 12.0}}
+POP_MART_RATES = {("HKD", "CNY"): {LAST_2023_CLOSE: 0.95, TODAY: 0.9}}
+
+
+@pytest.fixture
+def client(conn):
+    fastapi_app.dependency_overrides[engine_module.get_connection] = lambda: conn
+    yield httpx.AsyncClient(transport=httpx.ASGITransport(app=fastapi_app), base_url="http://test")
+    fastapi_app.dependency_overrides.clear()
+
+
+def seed(conn, ticker, *, trades_in, reports_in, years=YEARS, period="annual", **cash_flow):
+    """A company quoted in `trades_in` whose statements are in `reports_in`."""
+    company = companies.fetch_from_ticker(conn, ticker) or companies.insert(
+        conn, make_company(ticker=ticker, currency=trades_in, stock_exchange_short_name="HKSE_FAKE")
+    )
+    income_statements.bulk_insert_new(
+        conn, [make_income_statement(company.id, day, period, currency=reports_in) for day in years]
+    )
+    balance_sheets.bulk_insert_new(conn, [make_balance_sheet(company.id, day, period, currency=reports_in) for day in years])
+    cash_flow_statements.bulk_insert_new(
+        conn, [make_cash_flow_statement(company.id, day, period, currency=reports_in, **cash_flow) for day in years]
+    )
+    financial_metrics.bulk_insert_new(conn, [make_financial_metrics(company.id, day, period) for day in years])
+    return company
+
+
+@pytest.fixture
+def pop_mart(conn):
+    return seed(conn, "9992.HK", trades_in="HKD", reports_in="CNY")
+
+
+def serve(monkeypatch, quotes=None, rates=None, year_ends=None):
+    """
+    Yahoo as dicts. `quotes` is {symbol: (today's price, currency)} and
+    `year_ends` {symbol: {day: close}} for the closes before it; `rates` is
+    {(from, to): rate} - one rate for every day, or {day: rate}. Returns what
+    was asked for, so a test can check nothing was.
+    """
+    quotes, rates, year_ends = quotes or {}, rates or {}, year_ends or {}
+    asked = []
+
+    async def price_history(client, symbol):
+        asked.append(symbol)
+        if symbol not in quotes:
+            return None
+        price, currency = quotes[symbol]
+        return PriceHistory(symbol=symbol, closes={**year_ends.get(symbol, {}), TODAY: price}, currency=currency)
+
+    async def exchange_rate(client, from_currency, to_currency, on=None):
+        asked.append(f"{from_currency}{to_currency}")
+        if from_currency == to_currency:
+            return 1.0
+        rate = rates.get((from_currency, to_currency))
+        if isinstance(rate, dict):
+            found = close_on_or_before(rate, on, YEAR_END_WINDOW if on else None)
+            return found[1] if found else None
+        return rate
+
+    monkeypatch.setattr(market_prices, "price_history", price_history)
+    monkeypatch.setattr(market_prices, "exchange_rate", exchange_rate)
+    return asked
+
+
+def serve_pop_mart(monkeypatch):
+    return serve(monkeypatch, POP_MART_PRICES, POP_MART_RATES, POP_MART_YEAR_ENDS)
+
+
+def gaps_of(body: str) -> dict[str, str]:
+    """{slot id -> the words in it} for every out-of-band percentage in a fragment."""
+    return {
+        slot: re.sub(r"<[^>]+>", "", words).strip()
+        for slot, words in re.findall(r'<span id="(gap-\d-[\d-]+)" hx-swap-oob="true"[^>]*>(.*?)</span>\s*(?=<span id="gap-|$)', body, re.S)
+    }
+
+
+def latest_price_event(body: str) -> dict:
+    found = re.search(r"\$dispatch\(\"latest-price\", (\{.*?\})\)'", body)
+    assert found, "no latest-price event in the response"
+    import json
+
+    return json.loads(html.unescape(found.group(1)))
+
+
+# ------------------------------------------------------------ the page itself
+
+
+class TestThePage:
+    async def page(self, client, **params):
+        async with client as ac:
+            return await ac.get("/consolidated-analysis", params={"ticker": "9992.HK", **params})
+
+    async def test_every_limit_price_has_a_slot_for_its_percentage_and_nothing_else_does(self, client, pop_mart, monkeypatch):
+        asked = serve(monkeypatch)
+        body = (await self.page(client)).text
+        slots = re.findall(r'<span id="(gap-\d-[\d-]+)" class="block h-4 text-xs"></span>', body)
+        assert sorted(slots) == sorted(f"gap-{i}-{day}" for i in range(3) for day in ("2023-12-31", "2024-12-31"))
+        # The table never waits on Yahoo: the price comes in its own request.
+        assert asked == []
+
+    async def test_the_price_box_asks_for_the_percentages_with_the_tables_dates(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch)
+        body = (await self.page(client, from_date="2024-12-31")).text
+        assert 'hx-get="http://test/consolidated-analysis/price-gaps"' in body
+        assert "latestPrice(" in body and "/static/js/latest-price.js" in body
+        assert '<input type="hidden" name="ticker" value="9992.HK">' in body
+        assert '<input type="hidden" name="from_date" value="2024-12-31">' in body
+        # Only the dates on show have slots.
+        assert 'id="gap-0-2024-12-31"' in body and 'id="gap-0-2023-12-31"' not in body
+
+    async def test_a_cells_figure_is_its_data_value_so_its_percentage_is_not_compared(self, client, pop_mart, monkeypatch):
+        """The click-to-compare reads `data-value`; the cell's text also holds the percentage."""
+        serve(monkeypatch)
+        body = (await self.page(client)).text
+        assert re.search(r'<td data-value="18\.00" @click="select\(\'Limit Price FCF DAxCapex\', \'2024-12-31\', \$el\.dataset\.value\)"', body)
+
+    async def test_it_says_the_latest_year_meets_todays_price_and_the_rest_their_own_year_end(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch)
+        body = (await self.page(client)).text
+        assert "Today&rsquo;s price is measured against the latest year&rsquo;s limit prices, 2024-12-31." in body
+        assert "measured against what the stock closed at on that year end" in body
+
+    async def test_with_the_latest_year_filtered_out_it_says_where_todays_price_went(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch)
+        body = (await self.page(client, to_date="2023-12-31")).text
+        assert "Today&rsquo;s price goes with the latest year, 2024-12-31, outside these dates." in body
+
+    async def test_the_price_box_starts_in_the_limit_prices_currency_and_can_switch(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch)
+        body = (await self.page(client)).text
+        assert """latestPrice("HKD", "CNY")""" in body
+        assert re.search(r'<input type="hidden" name="price_currency" value="CNY" :value="currency">', body)
+        buttons = re.findall(r'<button type="button" @click="show\(\'(\w+)\'\)".*?title="([^"]*)".*?>(\w+)</button>', body, re.S)
+        assert buttons == [
+            ("statements", "The currency the limit prices are in", "CNY"),
+            ("quoted", "The currency the stock trades in", "HKD"),
+        ]
+
+    async def test_one_currency_needs_no_switch(self, client, conn, monkeypatch):
+        serve(monkeypatch)
+        seed(conn, "TSTX", trades_in="USD", reports_in="USD")
+        async with client as ac:
+            body = (await ac.get("/consolidated-analysis", params={"ticker": "TSTX"})).text
+        assert 'show(\'statements\')' not in body
+        assert re.search(r'<input type="hidden" name="price_currency" value="USD" :value="currency">', body)
+
+    async def test_quarterly_figures_are_not_compared_and_the_page_says_why(self, client, conn, monkeypatch):
+        serve(monkeypatch)
+        seed(conn, "9992.HK", trades_in="HKD", reports_in="CNY", years=(date(2024, 6, 30),), period="quarter")
+        body = (await self.page(client, period="quarter")).text
+        assert "price-gaps" not in body
+        assert 'id="gap-' not in body
+        assert "compared with today&rsquo;s price on annual figures only" in body
+
+
+# ------------------------------------------------------------- the percentages
+
+
+class TestThePercentages:
+    async def fragment(self, client, **params):
+        async with client as ac:
+            response = await ac.get("/consolidated-analysis/price-gaps", params={"ticker": "9992.HK", **params})
+        assert response.status_code == 200
+        return response.text
+
+    def year(self, gaps, day):
+        return [gaps[f"gap-{i}-{day}"] for i in range(3)]
+
+    async def test_the_latest_year_is_measured_against_todays_price_in_the_statements_currency(self, client, pop_mart, monkeypatch):
+        serve_pop_mart(monkeypatch)
+        body = await self.fragment(client)
+        assert self.year(gaps_of(body), "2024-12-31") == ["20% undervalued", "31% undervalued", "26% undervalued"]
+        assert "= CNY 14.40 at 0.9 CNY per HKD, the currency the limit prices are in." in body
+
+    async def test_an_earlier_year_is_measured_against_its_own_year_end_close_at_that_days_rate(self, client, pop_mart, monkeypatch):
+        """HKD 12.00 at 0.95 is CNY 11.40. At today's rate it would be 40%, 49% and 44%; at today's price, 20%, 31% and 26%."""
+        serve_pop_mart(monkeypatch)
+        body = await self.fragment(client)
+        assert self.year(gaps_of(body), "2023-12-31") == ["37% undervalued", "46% undervalued", "41% undervalued"]
+        # Hovering names the close, and what it came to in the statements' currency.
+        assert 'title="The 29 Dec 2023 close, HKD 12.00 or CNY 11.40, is 37% below this limit price"' in body
+
+    async def test_the_price_box_is_told_yahoos_price_as_it_would_be_typed_in_both_currencies(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch, {"9992.HK": (155.10000610351562, "HKD")}, {("HKD", "CNY"): 0.9})
+        assert latest_price_event(await self.fragment(client)) == {
+            "price": "155.1",
+            "currency": "HKD",
+            "date": "21 Sep 2026",
+            "statements": "CNY",
+            "statements_price": "139.59",
+            "rate": 0.9,
+        }
+
+    async def test_a_typed_price_moves_the_latest_year_and_nothing_else(self, client, pop_mart, monkeypatch):
+        serve_pop_mart(monkeypatch)
+        gaps = gaps_of(await self.fragment(client, price="24"))
+        # CNY 21.60 against 18.00, 21.00 and 19.38.
+        assert self.year(gaps, "2024-12-31") == ["20% overvalued", "3% overvalued", "11% overvalued"]
+        assert self.year(gaps, "2023-12-31") == ["37% undervalued", "46% undervalued", "41% undervalued"]
+
+    async def test_the_latest_year_is_the_companys_even_when_the_dates_shown_stop_earlier(self, client, pop_mart, monkeypatch):
+        """With 2024 filtered out, 2023 is still an earlier year: its own close, not today's price."""
+        serve_pop_mart(monkeypatch)
+        gaps = gaps_of(await self.fragment(client, to_date="2023-12-31"))
+        assert sorted(gaps) == [f"gap-{i}-2023-12-31" for i in range(3)]
+        assert self.year(gaps, "2023-12-31") == ["37% undervalued", "46% undervalued", "41% undervalued"]
+
+    async def test_an_earlier_year_with_no_close_near_its_year_end_has_none_and_the_line_says_why(self, client, pop_mart, monkeypatch):
+        """A stock that listed in 2024 closed nowhere near 31 December 2023."""
+        serve(monkeypatch, POP_MART_PRICES, POP_MART_RATES)
+        body = await self.fragment(client)
+        assert self.year(gaps_of(body), "2023-12-31") == ["", "", ""]
+        assert self.year(gaps_of(body), "2024-12-31") == ["20% undervalued", "31% undervalued", "26% undervalued"]
+        assert "Yahoo has no close near some earlier year ends" in body
+
+    async def test_overvalued_is_red_and_undervalued_green(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch, {"9992.HK": (16.0, "HKD")}, {("HKD", "CNY"): 0.9})
+        async with client as ac:
+            cheap = (await ac.get("/consolidated-analysis/price-gaps", params={"ticker": "9992.HK"})).text
+            dear = (await ac.get("/consolidated-analysis/price-gaps", params={"ticker": "9992.HK", "price": "24"})).text
+        assert 'text-emerald-600' in cheap and 'text-rose-600' not in cheap
+        assert 'text-rose-600' in dear
+        assert 'title="Today&#39;s price is 20% below this limit price"' in cheap
+        assert 'title="Your price is 20% above this limit price"' in dear
+
+    async def test_without_a_rate_nothing_is_compared_and_the_line_says_why(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch, POP_MART_PRICES, year_ends=POP_MART_YEAR_ENDS)
+        body = await self.fragment(client)
+        assert set(gaps_of(body).values()) == {""}
+        assert "Yahoo has no HKD to CNY rate, so the limit prices in CNY can&rsquo;t be compared with it." in body
+
+    async def test_without_any_price_every_slot_is_emptied(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch)
+        body = await self.fragment(client)
+        assert len(gaps_of(body)) == 6 and set(gaps_of(body).values()) == {""}
+        assert latest_price_event(body)["price"] is None
+        # Nothing to say about year ends for a stock Yahoo does not price at all.
+        assert "no close near" not in body
+
+    async def test_a_price_that_is_not_a_price_is_refused_and_the_earlier_years_stand(self, client, pop_mart, monkeypatch):
+        serve_pop_mart(monkeypatch)
+        body = await self.fragment(client, price="0")
+        assert self.year(gaps_of(body), "2024-12-31") == ["", "", ""]
+        assert self.year(gaps_of(body), "2023-12-31") == ["37% undervalued", "46% undervalued", "41% undervalued"]
+        assert "A price has to be more than zero." in body
+
+    async def test_only_the_dates_on_show_are_filled(self, client, pop_mart, monkeypatch):
+        serve_pop_mart(monkeypatch)
+        gaps = gaps_of(await self.fragment(client, from_date="2024-01-01"))
+        assert sorted(gaps) == [f"gap-{i}-2024-12-31" for i in range(3)]
+
+    async def test_a_negative_limit_price_has_no_percentage(self, client, conn, monkeypatch):
+        """Eight years of negative free cash flow is no price at all - not a bargain of hundreds of percent."""
+        serve_pop_mart(monkeypatch)
+        seed(conn, "9992.HK", trades_in="HKD", reports_in="CNY", operating_cash_flow=-50_000_000)
+        gaps = gaps_of(await self.fragment(client))
+        assert gaps["gap-0-2024-12-31"] == gaps["gap-0-2023-12-31"] == ""
+        assert gaps["gap-1-2024-12-31"] == "31% undervalued"
+
+    async def test_a_london_price_in_pence_is_compared_in_pounds(self, client, conn, monkeypatch):
+        """GBp 2,000 is GBP 20.00 - against an 18.00 limit, 11% overvalued rather than a hundredfold wrong."""
+        asked = serve(monkeypatch, {"ADM.L": (2000.0, "GBp")}, year_ends={"ADM.L": {LAST_2023_CLOSE: 1500.0}})
+        seed(conn, "ADM.L", trades_in="GBp", reports_in="GBP")
+        async with client as ac:
+            body = (await ac.get("/consolidated-analysis/price-gaps", params={"ticker": "ADM.L"})).text
+        gaps = gaps_of(body)
+        assert gaps["gap-0-2024-12-31"] == "11% overvalued"
+        # GBp 1,500 at the 2023 year end is GBP 15.00: 17% below the 18.00 limit.
+        assert gaps["gap-0-2023-12-31"] == "17% undervalued"
+        assert "= GBP 20.00, the currency the limit prices are in." in body
+        assert asked == ["ADM.L"]
+
+    async def test_statements_in_the_trading_currency_need_no_conversion_line(self, client, conn, monkeypatch):
+        serve(monkeypatch, {"TSTX": (15.0, "USD")})
+        seed(conn, "TSTX", trades_in="USD", reports_in="USD")
+        async with client as ac:
+            body = (await ac.get("/consolidated-analysis/price-gaps", params={"ticker": "TSTX"})).text
+        assert gaps_of(body)["gap-0-2024-12-31"] == "17% undervalued"
+        assert "the currency the limit prices are in" not in body
+
+    async def test_shown_in_the_statements_currency_the_line_gives_the_price_as_traded(self, client, pop_mart, monkeypatch):
+        serve_pop_mart(monkeypatch)
+        body = await self.fragment(client, price_currency="CNY")
+        assert "= HKD 16.00 as traded, at 0.9 CNY per HKD." in body
+        assert "the currency the limit prices are in" not in body
+
+    async def test_a_price_typed_in_the_statements_currency_is_measured_as_that(self, client, pop_mart, monkeypatch):
+        """CNY 21.60 is HKD 24.00 at 0.9: the same percentages as typing 24 in HKD."""
+        serve_pop_mart(monkeypatch)
+        body = await self.fragment(client, price="21.6", price_currency="CNY")
+        assert self.year(gaps_of(body), "2024-12-31") == ["20% overvalued", "3% overvalued", "11% overvalued"]
+        assert 'title="Your price is 20% above this limit price"' in body
+        assert "= HKD 24.00 as traded, at 0.9 CNY per HKD." in body
+
+    async def test_yahoos_price_shown_in_the_statements_currency_and_sent_back_is_still_yahoos(self, client, pop_mart, monkeypatch):
+        serve_pop_mart(monkeypatch)
+        body = await self.fragment(client, price="14.4", price_currency="CNY")
+        assert 'title="Today&#39;s price is 20% below this limit price"' in body
+
+    async def test_any_other_currency_is_taken_to_be_the_one_the_stock_trades_in(self, client, pop_mart, monkeypatch):
+        serve_pop_mart(monkeypatch)
+        gaps = gaps_of(await self.fragment(client, price="24", price_currency="EUR"))
+        assert self.year(gaps, "2024-12-31") == ["20% overvalued", "3% overvalued", "11% overvalued"]
+
+    async def test_without_a_rate_a_price_in_the_statements_currency_is_refused(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch, POP_MART_PRICES, year_ends=POP_MART_YEAR_ENDS)
+        body = await self.fragment(client, price="21.6", price_currency="CNY")
+        assert "Yahoo has no HKD to CNY rate, so a price in CNY can&#39;t be used." in body
+        assert set(gaps_of(body).values()) == {""}
+
+    async def test_without_a_rate_the_line_falls_back_to_the_trading_currency(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch, POP_MART_PRICES, year_ends=POP_MART_YEAR_ENDS)
+        body = await self.fragment(client, price_currency="CNY")
+        assert "as traded" not in body
+        assert "Yahoo has no HKD to CNY rate, so the limit prices in CNY can&rsquo;t be compared with it." in body
+        assert latest_price_event(body)["statements"] is None
+
+    async def test_a_lever_style_shaped_price_in_dollars(self, client, conn, monkeypatch):
+        """Reports in USD, trades in HKD: the box shows USD 0.17 for HKD 1.33, and the line the HKD."""
+        serve(monkeypatch, {"1346.HK": (1.33, "HKD")}, {("HKD", "USD"): 0.1275})
+        seed(conn, "1346.HK", trades_in="HKD", reports_in="USD")
+        async with client as ac:
+            body = (await ac.get("/consolidated-analysis/price-gaps", params={"ticker": "1346.HK", "price_currency": "USD"})).text
+        event = latest_price_event(body)
+        # Rounded as a price is shown: four significant figures under a dollar.
+        assert (event["statements"], event["statements_price"], event["rate"]) == ("USD", "0.1696", 0.1275)
+        assert "= HKD 1.33 as traded, at 0.1275 USD per HKD." in body
+
+    async def test_yahoos_price_as_the_box_shows_it_in_dollars_is_still_yahoos(self, client, conn, monkeypatch):
+        """USD 0.1696 is HKD 1.3302 back again - rounding, not a price of its own."""
+        serve(monkeypatch, {"1346.HK": (1.33, "HKD")}, {("HKD", "USD"): 0.1275})
+        seed(conn, "1346.HK", trades_in="HKD", reports_in="USD")
+        async with client as ac:
+            body = (await ac.get(
+                "/consolidated-analysis/price-gaps", params={"ticker": "1346.HK", "price": "0.1696", "price_currency": "USD"}
+            )).text
+        assert "Today&#39;s price is" in body and "Your price is" not in body
+
+    async def test_a_london_price_typed_in_pounds(self, client, conn, monkeypatch):
+        """GBP 20.00 is GBp 2,000 - no rate needed, just the hundred pence to the pound."""
+        serve(monkeypatch, {"ADM.L": (1800.0, "GBp")})
+        seed(conn, "ADM.L", trades_in="GBp", reports_in="GBP")
+        async with client as ac:
+            body = (await ac.get("/consolidated-analysis/price-gaps", params={"ticker": "ADM.L", "price": "20", "price_currency": "GBP"})).text
+        assert gaps_of(body)["gap-0-2024-12-31"] == "11% overvalued"
+        assert "= GBp 2,000.00 as traded." in body
+        assert (latest_price_event(body)["statements_price"], latest_price_event(body)["rate"]) == ("18", 0.01)
+
+    async def test_an_unknown_ticker_answers_with_nothing(self, client, monkeypatch):
+        serve(monkeypatch)
+        async with client as ac:
+            response = await ac.get("/consolidated-analysis/price-gaps", params={"ticker": "NOPE"})
+        assert (response.status_code, response.text) == (200, "")
+
+
+# --------------------------------------------------------- View Metrics' DCF
+
+
+class TestTheValuation:
+    async def valuation(self, client, company, **params):
+        async with client as ac:
+            response = await ac.get(f"/metrics/{company.id}/valuation", params=params)
+        assert response.status_code == 200
+        return response.text
+
+    def expected(self, price_in_cny):
+        """Both values per share for the fixtures' latest year, at the form's default assumptions, and their gaps."""
+        result = value(
+            DCFInputs(
+                latest_annual_free_cash_flow=22_000_000,
+                growth_rate=5.0,
+                discount_rate=0.10,
+                years_projected=10,
+                shares_outstanding=10_000_000,
+                cash_and_cash_equivalents=40_000_000,
+                total_debt=25_000_000,
+            )
+        )
+        return [
+            gap(result.value_per_share, price_in_cny),
+            gap(result.value_per_share_excluding_debt, price_in_cny),
+        ]
+
+    def labels(self, body):
+        return re.findall(r"(\d[\d,]*% (?:under|over)valued)", body)
+
+    async def test_both_values_per_share_are_compared_with_yahoos_price_in_their_currency(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch, {"9992.HK": (16.0, "HKD")}, {("HKD", "CNY"): 0.9})
+        body = await self.valuation(client, pop_mart)
+        net, gross = self.expected(14.4)
+        assert self.labels(body) == [
+            f"{abs(net):.0f}% {'undervalued' if net >= 0 else 'overvalued'}",
+            f"{abs(gross):.0f}% {'undervalued' if gross >= 0 else 'overvalued'}",
+        ]
+        assert "= CNY 14.40 at 0.9 CNY per HKD, the currency the values are in." in body
+
+    async def test_the_values_say_which_currency_they_are_in(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch, {"9992.HK": (16.0, "HKD")}, {("HKD", "CNY"): 0.9})
+        body = await self.valuation(client, pop_mart)
+        assert body.count('<span class="ml-1.5 text-sm font-normal text-slate-400">CNY</span>') == 2
+
+    async def test_a_typed_price_is_compared_instead(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch, {"9992.HK": (16.0, "HKD")}, {("HKD", "CNY"): 0.9})
+        body = await self.valuation(client, pop_mart, price="100", growth_rate="", discount_rate="", years_projected="")
+        net, _ = self.expected(90.0)
+        assert self.labels(body)[0] == f"{abs(net):.0f}% {'undervalued' if net >= 0 else 'overvalued'}"
+
+    async def test_without_a_price_the_values_stand_alone(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch)
+        body = await self.valuation(client, pop_mart)
+        assert self.labels(body) == []
+        assert "Equity value" in body
+        assert latest_price_event(body)["price"] is None
+
+    async def test_the_price_box_hears_yahoos_price_even_when_there_is_no_dcf(self, client, conn, monkeypatch):
+        """Otherwise the box would say it is fetching a price forever."""
+        serve(monkeypatch, {"TSTX": (15.0, "USD")})
+        company = companies.insert(conn, make_company(ticker="TSTX"))
+        body = await self.valuation(client, company)
+        assert "a DCF can&#39;t be built" in body or "a DCF can't be built" in body
+        assert latest_price_event(body) == {
+            "price": "15", "currency": "USD", "date": "21 Sep 2026", "statements": None, "statements_price": None, "rate": None,
+        }
+
+    async def test_the_tab_has_the_price_box_and_waits_to_be_opened(self, client, pop_mart, monkeypatch):
+        asked = serve(monkeypatch)
+        async with client as ac:
+            body = (await ac.get(f"/metrics/{pop_mart.id}")).text
+        assert 'id="price" name="price"' in body and "latestPrice(" in body
+        assert 'hx-trigger="intersect once, change, input changed delay:400ms"' in body
+        assert asked == []
