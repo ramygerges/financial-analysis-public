@@ -194,19 +194,7 @@
     <input id="price" name="price" type="number" step="any" min="0" autocomplete="off"
            x-model="price" x-ref="input" @input="typed()" class="field-input w-28 !py-1 tabular-nums">
     <span x-show="!canSwitch" {% if switchable %}x-cloak{% endif %} class="text-slate-500 dark:text-slate-400" x-text="currency">{{ company.currency }}</span>
-    {% if switchable %}
-    <span x-show="canSwitch" role="group" aria-label="Show the price in"
-          class="inline-flex overflow-hidden rounded-md text-xs font-medium ring-1 ring-inset ring-slate-300 dark:ring-slate-600">
-      <button type="button" @click="show('statements')" x-text="statements" :aria-pressed="showing === 'statements'"
-              title="The currency the limit prices are in"
-              :class="showing === 'statements' ? 'bg-brand-600 text-white' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'"
-              class="cursor-pointer px-2 py-1 transition-colors">{{ statements_currency }}</button>
-      <button type="button" @click="show('quoted')" x-text="quoted" :aria-pressed="showing === 'quoted'"
-              title="The currency the stock trades in"
-              :class="showing === 'quoted' ? 'bg-brand-600 text-white' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'"
-              class="cursor-pointer px-2 py-1 transition-colors">{{ company.currency }}</button>
-    </span>
-    {% endif %}
+    {% if switchable %}{{ m.price_currency_switch(statements_currency, company.currency, "the limit prices") }}{% endif %}
   </span>
   {{ m.price_status() }}
   <span id="price-basis" class="text-xs text-slate-500 dark:text-slate-400"></span>

@@ -304,6 +304,27 @@
 {%- endmacro %}
 
 {#
+  The price box's switch between its two currencies (static/js/latest-price.js):
+  `statements`, the one the values beside the box are in - `what` names them,
+  "the limit prices" - and `quoted`, the one the stock trades in. Only there
+  while the box can switch, which it cannot without a rate between the two.
+  Has to sit inside the box's `latestPrice` component.
+#}
+{% macro price_currency_switch(statements, quoted, what) -%}
+<span x-show="canSwitch" role="group" aria-label="Show the price in"
+      class="inline-flex shrink-0 overflow-hidden rounded-md text-xs font-medium ring-1 ring-inset ring-slate-300 dark:ring-slate-600">
+  <button type="button" @click="show('statements')" x-text="statements" :aria-pressed="showing === 'statements'"
+          title="The currency {{ what }} are in"
+          :class="showing === 'statements' ? 'bg-brand-600 text-white' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'"
+          class="cursor-pointer px-2 py-1 transition-colors">{{ statements }}</button>
+  <button type="button" @click="show('quoted')" x-text="quoted" :aria-pressed="showing === 'quoted'"
+          title="The currency the stock trades in"
+          :class="showing === 'quoted' ? 'bg-brand-600 text-white' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'"
+          class="cursor-pointer px-2 py-1 transition-colors">{{ quoted or "" }}</button>
+</span>
+{%- endmacro %}
+
+{#
   Tells the price box (static/js/latest-price.js) Yahoo's latest price for the
   stock, and the currency it is quoted in, when a result arrives with it. With
   `statements` - the currency the values are in, when the box can show its

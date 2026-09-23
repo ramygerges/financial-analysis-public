@@ -30,7 +30,7 @@ from app.main import app as fastapi_app
 from app.services import market_prices
 from app.services.dcf_valuation import DCFInputs, value
 from app.services.market_prices import YEAR_END_WINDOW
-from app.services.price_gap import close_on_or_before, gap
+from app.services.price_gap import close_on_or_before, describe, gap
 from app.services.yahoo_client import PriceHistory
 from tests.fixtures.sample_data import (
     make_balance_sheet,
@@ -477,3 +477,94 @@ class TestTheValuation:
         assert 'id="price" name="price"' in body and "latestPrice(" in body
         assert 'hx-trigger="intersect once, change, input changed delay:400ms"' in body
         assert asked == []
+
+    # ------------------------------------- the box's price in the values' currency
+
+    async def page(self, client, company, **params):
+        async with client as ac:
+            response = await ac.get(f"/metrics/{company.id}", params=params)
+        assert response.status_code == 200
+        return response.text
+
+    def described(self, price_in_cny):
+        return [describe(percent) for percent in self.expected(price_in_cny)]
+
+    async def test_the_price_box_starts_in_the_values_currency_and_can_switch(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch)
+        body = await self.page(client, pop_mart)
+        assert """latestPrice("HKD", "CNY")""" in body
+        assert re.search(r'<input type="hidden" name="price_currency" value="CNY" :value="currency">', body)
+        buttons = re.findall(r'<button type="button" @click="show\(\'(\w+)\'\)".*?title="([^"]*)".*?>(\w+)</button>', body, re.S)
+        assert buttons == [
+            ("statements", "The currency the values are in", "CNY"),
+            ("quoted", "The currency the stock trades in", "HKD"),
+        ]
+
+    async def test_the_values_currency_is_the_annual_statements_whichever_period_is_on_show(self, client, conn, monkeypatch):
+        """The DCF is built from annual figures: quarters reported in another currency do not move the box."""
+        serve(monkeypatch)
+        lever_style = seed(conn, "1346.HK", trades_in="HKD", reports_in="USD")
+        seed(conn, "1346.HK", trades_in="HKD", reports_in="HKD", years=(date(2025, 6, 30),), period="quarter")
+        assert """latestPrice("HKD", "USD")""" in await self.page(client, lever_style, period="quarter")
+
+    async def test_one_currency_needs_no_switch(self, client, conn, monkeypatch):
+        serve(monkeypatch)
+        body = await self.page(client, seed(conn, "TSTX", trades_in="USD", reports_in="USD"))
+        assert "show('statements')" not in body
+        assert re.search(r'<input type="hidden" name="price_currency" value="USD" :value="currency">', body)
+        # The label names the one currency instead.
+        assert """x-text="currency ? `(${currency})` : ''">(USD)</span>""" in body
+
+    async def test_shown_in_the_values_currency_the_line_gives_the_price_as_traded(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch, {"9992.HK": (16.0, "HKD")}, {("HKD", "CNY"): 0.9})
+        body = await self.valuation(client, pop_mart, price_currency="CNY")
+        assert "= HKD 16.00 as traded, at 0.9 CNY per HKD." in body
+        assert "the currency the values are in" not in body
+        # Compared just the same: HKD 16.00 is CNY 14.40 whichever the box shows.
+        assert self.labels(body) == self.described(14.4)
+
+    async def test_a_price_typed_in_the_values_currency_is_measured_as_that(self, client, pop_mart, monkeypatch):
+        """CNY 90 is HKD 100 at 0.9: the same percentages as typing 100 in HKD."""
+        serve(monkeypatch, {"9992.HK": (16.0, "HKD")}, {("HKD", "CNY"): 0.9})
+        async with client as ac:
+            url = f"/metrics/{pop_mart.id}/valuation"
+            in_cny = (await ac.get(url, params={"price": "90", "price_currency": "CNY"})).text
+            in_hkd = (await ac.get(url, params={"price": "100", "price_currency": "HKD"})).text
+        assert self.labels(in_cny) == self.labels(in_hkd) == self.described(90.0)
+        assert "= HKD 100.00 as traded, at 0.9 CNY per HKD." in in_cny
+
+    async def test_the_price_box_is_told_yahoos_price_in_both_currencies(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch, {"9992.HK": (155.10000610351562, "HKD")}, {("HKD", "CNY"): 0.9})
+        assert latest_price_event(await self.valuation(client, pop_mart)) == {
+            "price": "155.1",
+            "currency": "HKD",
+            "date": "21 Sep 2026",
+            "statements": "CNY",
+            "statements_price": "139.59",
+            "rate": 0.9,
+        }
+
+    async def test_a_lever_style_shaped_price_in_dollars(self, client, conn, monkeypatch):
+        """Reports in USD, trades in HKD: the box shows USD 0.1696 for HKD 1.33, and the line under the values the HKD."""
+        serve(monkeypatch, {"1346.HK": (1.33, "HKD")}, {("HKD", "USD"): 0.1275})
+        body = await self.valuation(client, seed(conn, "1346.HK", trades_in="HKD", reports_in="USD"), price_currency="USD")
+        assert latest_price_event(body)["statements_price"] == "0.1696"
+        assert "= HKD 1.33 as traded, at 0.1275 USD per HKD." in body
+
+    async def test_with_no_dcf_the_box_can_still_show_the_values_currency(self, client, conn, monkeypatch):
+        """No free cash flow to value, but the box shows its price in USD all the same, so it needs Yahoo's in USD."""
+        serve(monkeypatch, {"1346.HK": (1.33, "HKD")}, {("HKD", "USD"): 0.1275})
+        lever_style = seed(conn, "1346.HK", trades_in="HKD", reports_in="USD", free_cash_flow=None)
+        body = await self.valuation(client, lever_style, price_currency="USD")
+        assert "a DCF can&#39;t be built" in body
+        assert latest_price_event(body) == {
+            "price": "1.33", "currency": "HKD", "date": "21 Sep 2026", "statements": "USD", "statements_price": "0.1696", "rate": 0.1275,
+        }
+
+    async def test_without_a_rate_a_price_in_the_values_currency_is_refused(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch, {"9992.HK": (16.0, "HKD")})
+        body = await self.valuation(client, pop_mart, price="90", price_currency="CNY")
+        assert "Yahoo has no HKD to CNY rate, so a price in CNY can&#39;t be used." in body
+        assert self.labels(body) == []
+        # Nor can the box show one: without a rate it goes back to the currency the stock trades in.
+        assert latest_price_event(body)["statements"] is None

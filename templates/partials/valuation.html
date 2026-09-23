@@ -2,12 +2,13 @@
 {#
   The DCF, with both values per share compared with today's price (see
   metrics_valuation_fragment). The values are in the currency the statements
-  report in, which is named beside them: the price box is in the one the stock
-  trades in, and the two differ more often than not.
+  report in, which is named beside them - more often than not another than the
+  one the stock trades in. The price box shows its price in either - `shown` is
+  whichever it does - and the line under the values gives it in the other.
 #}
 <div id="valuation-result">
   {% if error %}
-  {% if basis %}{{ m.latest_price_event(basis) }}{% endif %}
+  {% if basis %}{{ m.latest_price_event(basis, statements_currency) }}{% endif %}
   <div class="flex items-center gap-3 rounded-lg bg-amber-50 p-4 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
     {{ m.icon("info-circle", "h-5 w-5 shrink-0") }}
     <span>{{ error }}</span>

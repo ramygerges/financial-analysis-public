@@ -18,7 +18,7 @@ compile; no JavaScript bundler.
 | **Delete Statements** | Remove stored statements for a ticker/period, optionally within a fiscal-date range. |
 | **Consolidated Analysis** | ~50 computed metrics per fiscal date for one company, with an optional currency multiplier and CSV export. Each year's three limit prices say how far the price was below or above them - *20% undervalued* - the latest year's against today's price, shown and changeable above the table - in the limit prices' own currency, or switched to the one the stock trades in - and each earlier year's against the stock's close on that year end. Drag the rows into the order you want; it is saved and kept. **Update** fetches whatever that ticker and period are missing, from the source the company was added with (FMP, or DART for a Korean filer), and refreshes the table in place. |
 | **Company Screener** | ~20 filters over each company's latest fiscal period, sortable and paginated, with CSV export. |
-| **View Metrics** | Per-company trend charts, a DCF valuation, and raw statement tables - annual or quarterly, one at a time, switched beside the tabs. Both of the valuation's values per share are compared with today's price, which sits with its other assumptions and can be changed like them. |
+| **View Metrics** | Per-company trend charts, a DCF valuation, and raw statement tables - annual or quarterly, one at a time, switched beside the tabs. Both of the valuation's values per share are compared with today's price, which sits with its other assumptions and can be changed like them - in the values' own currency, or switched to the one the stock trades in. |
 | **Analyses** | One analysis per business you investigate, each worked through the same framework: six sections - Business Economics, Management, Products/Services, Competitive Advantages, Business Model, Growth Runway - each a page of headings with questions beneath them, an answer box for every question and, behind *Show prompt*, the prompt you would give an AI model for it. Pick a company (or type the name of one you have not stored) to start its analysis, a copy of the framework template whose answers save as you type; the list underneath opens each one. The template and every analysis are edited in place the same way. |
 | **My Portfolio** | Positions you own, built from individual purchase lots and priced from the last daily close. Shows price gain and total return (price plus dividends received), in the local currency and USD. |
 | **Transactions** | Every buy and sell in the order it happened, with the position left after each. The one place a recorded trade can be corrected. |
@@ -121,14 +121,16 @@ waits on it. Today's price fills the price box, where you can type your own
 instead: the latest year's percentages recompute as you type, and *use it* puts
 Yahoo's back. A price you type lasts until you leave the page.
 
-On Consolidated Analysis the box shows its price **in the currency the limit
-prices are in** - Lever Style's in USD, though it trades in HKD - with a switch
-to the currency the stock trades in; the line beside the box gives it in the
-other. A price can be typed in either, whichever the box is showing, and
-switching carries it across at today's rate. Converted prices are rounded the
-way prices are shown - to the cent, or four significant figures under one -
-and switching back restores what was typed rather than a figure converted
-there and back.
+On both pages the box shows its price **in the currency the values are in** -
+the limit prices', or the DCF's: Lever Style's in USD, though it trades in HKD -
+with a switch to the currency the stock trades in; the line beside the box, or
+on View Metrics under the values, gives it in the other. The DCF's currency is
+that of the latest annual cash flow statement, whose free cash flow it values,
+whichever period the statement tabs show. A price can be typed in either,
+whichever the box is showing, and switching carries it across at today's rate.
+Converted prices are rounded the way prices are shown - to the cent, or four
+significant figures under one - and switching back restores what was typed
+rather than a figure converted there and back.
 
 ### Comparing stocks
 
