@@ -32,9 +32,14 @@ const PORTFOLIO_VIEW_STORAGE_KEY = 'portfolio-view';
 
    The gain AMOUNT has no such choice. Amounts in different currencies are not
    comparable at all (a 313,800 yen gain against a 1,950 dollar one ranks on
-   nothing), so that column always sorts by its USD value however it is shown. */
+   nothing), so that column always sorts by its USD value however it is shown.
+
+   Term ranks by the percentage of the shares held that are long-term, not by
+   its label: Short is 0 and Long 100, so every Partial Long falls between them,
+   and a position that is mostly long-term above one that barely is. */
 const PORTFOLIO_SORT_KEYS = {
   purchased: { attribute: 'purchased', numeric: false },
+  term: { attribute: 'term', numeric: true },
   'gain-percent': { attribute: 'gainPercent', localAttribute: 'gainPercentLocal', numeric: true },
   'gain-usd': { attribute: 'gainUsd', numeric: true },
   weight: { attribute: 'weight', numeric: true },

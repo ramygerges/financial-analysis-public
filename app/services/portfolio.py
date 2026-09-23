@@ -94,10 +94,21 @@ class HoldingValuation:
     realised_gain: float | None = 0.0      # local
     realised_gain_usd: float | None = 0.0
 
+    # HOLDING PERIOD of the shares still held, as of the day the lot was
+    # valued: SHORT_TERM until it has been held more than a year, LONG_TERM
+    # from `long_term_from` on. None once every share is sold - a lot you no
+    # longer hold is not being held for any length of time.
+    term: str | None = None
+
     @property
     def is_closed(self) -> bool:
         """Every share sold. The lot stays for its history, not for its value."""
         return self.shares_remaining <= 0 and self.shares_sold > 0
+
+    @property
+    def long_term_from(self) -> date:
+        """The first day this lot counts as long-term - see `first_long_term_day`."""
+        return first_long_term_day(self.holding.purchase_date)
 
     @property
     def has_price(self) -> bool:
@@ -303,12 +314,52 @@ def realised_for_sale(holding: PortfolioHolding, sale: LotSale) -> tuple[float, 
     return local, usd
 
 
+# ------------------------------------------------------------ holding period
+
+# Whether a lot has been held long enough for a gain on selling it to be
+# LONG-TERM, which is where the tax on it changes. A position can be both at
+# once, when the lots it holds fall either side of the line.
+SHORT_TERM = "short"
+LONG_TERM = "long"
+PARTIAL_LONG_TERM = "partial"
+
+
+def first_long_term_day(purchase_date: date) -> date:
+    """
+    The first day a lot bought on `purchase_date` has been held MORE than a
+    year - the day after its first anniversary, not the anniversary itself.
+
+    The holding period starts the day AFTER the purchase and has to pass a
+    year, so a lot bought on 5 February 2024 is still short-term on 5 February
+    2025 and long-term on the 6th. That is the worked example in IRS
+    Publication 550, and it is the off-by-one worth getting right: a sale on
+    the anniversary is taxed as short-term.
+
+    Counted in calendar years rather than 365 days, so a leap year does not
+    move the date. The one day a year cannot always land on is 29 February: a
+    purchase on the 28th of a leap year starts its holding period on the 29th,
+    which the next year does not have, so it goes long-term on 1 March.
+    """
+    starts = purchase_date + timedelta(days=1)
+    try:
+        return starts.replace(year=starts.year + 1)
+    except ValueError:
+        return date(starts.year + 1, 3, 1)
+
+
+def holding_term(purchase_date: date, today: date) -> str:
+    """SHORT_TERM or LONG_TERM, for a lot bought on `purchase_date`, as of `today`."""
+    return LONG_TERM if today >= first_long_term_day(purchase_date) else SHORT_TERM
+
+
 def value_holding(
     holding: PortfolioHolding,
     quote: PortfolioQuote | None,
     payments: list[DividendPayment] | None = None,
     sales: list[LotSale] | None = None,
+    today: date | None = None,
 ) -> HoldingValuation:
+    today = today or date.today()
     sales = sorted(sales or [], key=lambda s: s.sold_on)
 
     # WHAT IS STILL HELD sizes cost, value and unrealised gain - not what was
@@ -421,6 +472,7 @@ def value_holding(
         proceeds=proceeds,
         realised_gain=realised_gain,
         realised_gain_usd=realised_usd,
+        term=holding_term(holding.purchase_date, today) if remaining > 0 else None,
     )
 
 
@@ -512,6 +564,41 @@ class PositionValuation:
         return self.shares <= 0 and self.shares_sold > 0
 
     @property
+    def term(self) -> str | None:
+        """
+        The position's HOLDING PERIOD: LONG_TERM when every lot it still holds
+        is, SHORT_TERM when none is, PARTIAL_LONG_TERM when it is some of each.
+        None once it is sold out.
+
+        Only the lots still held count. One sold out of long ago is not being
+        held for any length of time, so it cannot make a position bought last
+        month partly long-term.
+        """
+        terms = {lot.term for lot in self.lots if lot.term is not None}
+        if not terms:
+            return None
+        return terms.pop() if len(terms) == 1 else PARTIAL_LONG_TERM
+
+    @property
+    def long_term_shares(self) -> float:
+        """How many of `shares` are in lots held more than a year."""
+        return sum(lot.shares_remaining for lot in self.lots if lot.term == LONG_TERM)
+
+    @property
+    def long_term_percent(self) -> float | None:
+        """
+        `long_term_shares` as a share of `shares`: 0 when Short, 100 when Long,
+        in between when Partial Long. What the Term column sorts on, so a
+        position that is mostly long-term ranks above one that is barely so.
+        """
+        return _percent(self.long_term_shares, self.shares)
+
+    @property
+    def next_long_term(self) -> date | None:
+        """The day the next lot still short-term turns long-term, if one is."""
+        return min((lot.long_term_from for lot in self.lots if lot.term == SHORT_TERM), default=None)
+
+    @property
     def overall_gain_usd(self) -> float | None:
         """
         EVERYTHING this position has made: unrealised price movement on what is
@@ -572,10 +659,14 @@ def value_position(
     quote: PortfolioQuote | None,
     payments: list[DividendPayment] | None = None,
     sales: dict[int, list[LotSale]] | None = None,
+    today: date | None = None,
 ) -> PositionValuation:
     payments = payments or []
     sales = sales or {}
-    lots = [value_holding(h, quote, payments, sales.get(h.id, [])) for h in holdings]
+    # One day for every lot, so a page rendered across midnight cannot call a
+    # position's lots by two different days.
+    today = today or date.today()
+    lots = [value_holding(h, quote, payments, sales.get(h.id, []), today) for h in holdings]
 
     # REMAINING shares, not acquired: a position half sold is half a position.
     shares = sum(lot.shares_remaining for lot in lots)
@@ -667,14 +758,16 @@ def value_positions(
     quotes: dict[str, PortfolioQuote],
     dividends: dict[str, list[DividendPayment]] | None = None,
     sales: dict[int, list[LotSale]] | None = None,
+    today: date | None = None,
 ) -> list[PositionValuation]:
     """One row per ticker, lots grouped underneath, ordered by ticker."""
     dividends = dividends or {}
+    today = today or date.today()
     by_ticker: dict[str, list[PortfolioHolding]] = {}
     for holding in holdings:
         by_ticker.setdefault(holding.ticker, []).append(holding)
     return [
-        value_position(ticker, lots, quotes.get(ticker), dividends.get(ticker), sales)
+        value_position(ticker, lots, quotes.get(ticker), dividends.get(ticker), sales, today)
         for ticker, lots in sorted(by_ticker.items())
     ]
 

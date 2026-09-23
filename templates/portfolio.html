@@ -120,7 +120,7 @@
   See static/js/portfolio-table.js.
 #}
 <div x-data='portfolioView(
-       {{ ["name", "purchased", "shares", "avg_price", "last_close", "cost", "value", "weight", "gain", "gain_pct", "dividend", "div_pct", "div_usd", "total_usd", "total_pct"] | tojson }},
+       {{ ["name", "purchased", "term", "shares", "avg_price", "last_close", "cost", "value", "weight", "gain", "gain_pct", "dividend", "div_pct", "div_usd", "total_usd", "total_pct"] | tojson }},
        {{ ["name"] | tojson }}
      )'>
   {% include "partials/portfolio_table.html" with context %}

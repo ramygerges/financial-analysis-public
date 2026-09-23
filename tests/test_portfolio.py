@@ -1006,7 +1006,8 @@ class TestTableView:
         """
         async with client as ac:
             body = (await ac.get("/portfolio")).text
-        assert body.count('x-data="{ info: false }"') == 2
+        # One per explained column: these two, and Term.
+        assert body.count('x-data="{ info: false }"') == 3
         assert "aria-label=\"What is Total dividend gain (USD)?\"" in body
         assert "aria-label=\"What is Total dividend (%)?\"" in body
         assert "CUMULATIVE" in body and "NOT a yearly rate" in body
@@ -1573,3 +1574,175 @@ class TestAddValidation:
     async def test_the_other_fields_survive_a_rejection(self, client):
         response = await self._post(client, shares="-1", ticker="MSFT")
         assert 'value="MSFT"' in response.text
+
+
+class TestHoldingPeriod:
+    """
+    Short, Long or Partial Long. A lot is long-term once it has been held MORE
+    than a year, and that boundary is what is worth pinning: on the anniversary
+    itself it is still short-term, and a sale that day is taxed as one.
+    """
+
+    TODAY = date(2026, 9, 23)
+
+    def _position(self, *lots, sales=None, today=TODAY):
+        """(purchase date, shares) per lot -> one valued position, lot ids from 1."""
+        holdings = [
+            make_holding(id=i, ticker="T", purchase_date=bought, shares=shares)
+            for i, (bought, shares) in enumerate(lots, start=1)
+        ]
+        return portfolio.value_position("T", holdings, make_quote(ticker="T"), [], sales, today)
+
+    def _sold(self, holding_id, shares):
+        sale = LotSale(id=holding_id, holding_id=holding_id, sold_on=date(2025, 6, 1),
+                       shares=shares, price=120.0, usd_rate=1.0)
+        return {holding_id: [sale]}
+
+    def test_the_anniversary_is_still_short_term_and_the_day_after_is_long(self):
+        """IRS Publication 550's own worked example."""
+        assert portfolio.first_long_term_day(date(2024, 2, 5)) == date(2025, 2, 6)
+        assert portfolio.holding_term(date(2024, 2, 5), date(2025, 2, 5)) == portfolio.SHORT_TERM
+        assert portfolio.holding_term(date(2024, 2, 5), date(2025, 2, 6)) == portfolio.LONG_TERM
+
+    def test_a_lot_bought_today_is_short_term(self):
+        assert portfolio.holding_term(self.TODAY, self.TODAY) == portfolio.SHORT_TERM
+
+    @pytest.mark.parametrize(
+        "bought,long_term_from",
+        [
+            (date(2024, 2, 29), date(2025, 3, 1)),   # 2025 has no 29 February
+            (date(2024, 2, 28), date(2025, 3, 1)),   # held from the 29th, which 2025 lacks
+            (date(2023, 2, 28), date(2024, 3, 1)),   # held from 1 March, so a year runs to 29 February
+            (date(2024, 12, 31), date(2026, 1, 1)),  # across a year end
+        ],
+    )
+    def test_a_year_is_a_calendar_year_counted_from_the_day_after(self, bought, long_term_from):
+        """
+        Not 365 days, and not the anniversary plus one. The 2023 purchase is
+        where those two go wrong: held from 1 March 2023, its year ends on 29
+        February 2024, so only a sale after that is long-term.
+        """
+        assert portfolio.first_long_term_day(bought) == long_term_from
+
+    def test_a_position_whose_lots_are_all_long_term_is_long(self):
+        p = self._position((date(2023, 1, 10), 100.0), (date(2025, 6, 1), 50.0))
+        assert [lot.term for lot in p.lots] == [portfolio.LONG_TERM, portfolio.LONG_TERM]
+        assert p.term == portfolio.LONG_TERM
+        assert p.long_term_percent == pytest.approx(100.0)
+        assert p.next_long_term is None
+
+    def test_a_position_whose_lots_are_all_short_term_is_short(self):
+        p = self._position((date(2026, 1, 10), 100.0), (date(2026, 6, 1), 50.0))
+        assert p.term == portfolio.SHORT_TERM
+        assert p.long_term_percent == 0
+        # The older lot is the next to cross.
+        assert p.next_long_term == date(2027, 1, 11)
+
+    def test_lots_either_side_of_a_year_make_it_partial_long(self):
+        p = self._position((date(2024, 1, 10), 600.0), (date(2026, 6, 1), 400.0))
+        assert [lot.term for lot in p.lots] == [portfolio.LONG_TERM, portfolio.SHORT_TERM]
+        assert p.term == portfolio.PARTIAL_LONG_TERM
+        assert p.long_term_shares == pytest.approx(600.0)
+        assert p.long_term_percent == pytest.approx(60.0)
+        assert p.next_long_term == date(2027, 6, 2)
+
+    def test_a_position_turns_long_the_day_after_its_newest_lot_s_anniversary(self):
+        lots = ((date(2024, 1, 10), 100.0), (date(2025, 9, 23), 100.0))
+        assert self._position(*lots, today=date(2026, 9, 23)).term == portfolio.PARTIAL_LONG_TERM
+        assert self._position(*lots, today=date(2026, 9, 24)).term == portfolio.LONG_TERM
+
+    def test_a_lot_sold_out_of_is_left_out(self):
+        """
+        No longer held, so not being held for any length of time. Counting it
+        would call a position bought this year partly long-term on the strength
+        of shares that are gone.
+        """
+        p = self._position((date(2023, 1, 10), 100.0), (date(2026, 6, 1), 50.0), sales=self._sold(1, 100.0))
+        assert p.lots[0].is_closed and p.lots[0].term is None
+        assert p.term == portfolio.SHORT_TERM
+
+    def test_what_is_left_of_a_part_sold_lot_keeps_its_purchase_date(self):
+        p = self._position((date(2023, 1, 10), 100.0), sales=self._sold(1, 40.0))
+        assert p.term == portfolio.LONG_TERM
+        assert p.long_term_shares == pytest.approx(60.0)
+
+    def test_a_position_sold_out_entirely_has_no_term(self):
+        p = self._position((date(2023, 1, 10), 100.0), sales=self._sold(1, 100.0))
+        assert p.is_closed
+        assert p.term is None and p.long_term_percent is None and p.next_long_term is None
+
+    def test_every_position_is_measured_to_the_day_it_is_given(self):
+        holdings = [
+            make_holding(id=1, ticker="AAA", purchase_date=date(2025, 9, 23)),
+            make_holding(id=2, ticker="BBB", purchase_date=date(2025, 9, 22)),
+        ]
+        quotes = {"AAA": make_quote(ticker="AAA"), "BBB": make_quote(ticker="BBB")}
+        positions = portfolio.value_positions(holdings, quotes, today=date(2026, 9, 23))
+        assert [p.term for p in positions] == [portfolio.SHORT_TERM, portfolio.LONG_TERM]
+
+
+class TestTermColumn:
+    async def test_the_column_is_offered_shown_by_default_and_sortable(self, client, conn):
+        repo.insert_holding(conn, make_holding(ticker="AAPL"))
+        repo.upsert_quote(conn, make_quote(ticker="AAPL"))
+        async with client as ac:
+            body = (await ac.get("/portfolio")).text
+
+        assert ">Term<" in body
+        assert "toggleColumn('term')" in body and "sortBy('term')" in body
+        # In the component's list of columns, and not in its hidden-by-default one.
+        columns, hidden = body.split("portfolioView(")[1].split(")'")[0].split("],")
+        assert '"term"' in columns and '"term"' not in hidden
+
+    async def test_a_position_and_each_of_its_lots_say_which_they_are(self, client, conn):
+        today = date.today()
+        repo.insert_holding(conn, make_holding(ticker="AAPL", purchase_date=today - timedelta(days=800)))
+        repo.insert_holding(conn, make_holding(ticker="AAPL", purchase_date=today - timedelta(days=30)))
+        repo.upsert_quote(conn, make_quote(ticker="AAPL"))
+
+        async with client as ac:
+            body = (await ac.get("/portfolio")).text
+        position = body.split('<td x-show="cols[\'term\']"')[1].split("</td>")[0]
+        assert ">Partial Long<" in position
+        assert "10.00 of 20.00 shares held more than a year" in position
+        assert 'data-term="50.0"' in body
+
+        # A lot is one or the other, never partly.
+        lots = body.split('<table class="w-full text-xs">')[1].split("</table>")[0]
+        assert ">Long<" in lots and ">Short<" in lots
+        assert "Partial" not in lots
+
+    async def test_every_term_is_styled_alike(self, client, conn):
+        """Short, Long and Partial Long differ in their word, not in their look."""
+        today = date.today()
+        for ticker, ages in [("LONG", [800]), ("MIXED", [800, 30]), ("SHORT", [30])]:
+            for days in ages:
+                repo.insert_holding(conn, make_holding(ticker=ticker, purchase_date=today - timedelta(days=days)))
+            repo.upsert_quote(conn, make_quote(ticker=ticker))
+
+        async with client as ac:
+            body = (await ac.get("/portfolio")).text
+        badges = re.findall(r'<span class="([^"]*)" title="[^"]*">(Long|Short|Partial Long)</span>', body)
+        assert {word for _, word in badges} == {"Long", "Short", "Partial Long"}
+        assert len({style for style, _ in badges}) == 1
+
+    async def test_a_sold_out_position_shows_a_dash_rather_than_a_term(self, client, conn):
+        lot = repo.insert_holding(conn, make_holding(ticker="GONE", purchase_date=date.today() - timedelta(days=800)))
+        repo.upsert_quote(conn, make_quote(ticker="GONE"))
+        repo.insert_sale(conn, LotSale(holding_id=lot.id, sold_on=date.today() - timedelta(days=10),
+                                       shares=10.0, price=150.0, usd_rate=1.0))
+        async with client as ac:
+            body = (await ac.get("/portfolio")).text
+        cell = body.split('<td x-show="cols[\'term\']"')[1].split("</td>")[0]
+        assert "&mdash;" in cell and "Sold out" in cell
+        assert ">Long<" not in cell and ">Short<" not in cell
+        # Empty, not zero, so sorting by Term sinks it rather than ranking it Short.
+        assert 'data-term=""' in body
+
+    async def test_the_column_explains_that_the_anniversary_is_still_short(self, client, conn):
+        repo.insert_holding(conn, make_holding(ticker="AAPL"))
+        repo.upsert_quote(conn, make_quote(ticker="AAPL"))
+        async with client as ac:
+            body = (await ac.get("/portfolio")).text
+        assert 'aria-label="What is Term?"' in body
+        assert "year ago today is still Short" in body

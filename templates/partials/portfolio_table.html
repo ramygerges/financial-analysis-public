@@ -26,6 +26,7 @@
 {% set columns = [
   ('name',       'Company',     none,           'left',  true),
   ('purchased',  'Purchased',   'purchased',    'left',  false),
+  ('term',       'Term',        'term',         'left',  false),
   ('shares',     'Shares',      none,           'right', false),
   ('avg_price',  'Avg price',   none,           'right', false),
   ('last_close', 'Last close',  none,           'right', false),
@@ -58,6 +59,20 @@
 
 {% macro gain_tone(value) -%}
 {{ 'text-emerald-600 dark:text-emerald-400' if value and value > 0 else ('text-rose-600 dark:text-rose-400' if value and value < 0) }}
+{%- endmacro %}
+
+{# SHORT or LONG term - held a year or less, or more than a year - and, for a
+   position, PARTIAL LONG when the lots it still holds are some of each
+   (services/portfolio.py decides which). ONE style for all three: none of
+   them is good or bad, and the word already says which it is. A macro so a
+   position and its lots cannot disagree about the words or the look. Nothing
+   held is a dash, like any other empty cell. #}
+{% macro term_badge(term, title) -%}
+{% if term is none -%}
+<span class="text-slate-300 dark:text-slate-600" title="{{ title }}">&mdash;</span>
+{%- else -%}
+<span class="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-700/60 dark:text-slate-300" title="{{ title }}">{{ {'long': 'Long', 'partial': 'Partial Long', 'short': 'Short'}[term] }}</span>
+{%- endif %}
 {%- endmacro %}
 
 <div id="portfolio-table"
@@ -223,13 +238,23 @@
                 {% endif %}
 
                 {#
-                  A CLICKABLE explainer, not a hover tooltip, for the two columns
-                  whose meaning is genuinely not guessable from the heading. Both
-                  are cumulative-since-purchase rather than rates, which is the
-                  single thing a reader is most likely to get wrong - and a title
-                  attribute is no good for something you need to read twice.
+                  A CLICKABLE explainer, not a hover tooltip, for the columns
+                  whose meaning is genuinely not guessable from the heading. The
+                  two dividend columns are cumulative-since-purchase rather than
+                  rates, which is the single thing a reader is most likely to get
+                  wrong about them; Term turns on a boundary - more than a year,
+                  so not yet on the anniversary - that decides how a sale is
+                  taxed. A title attribute is no good for something you need to
+                  read twice.
                 #}
                 {% set info = {
+                  'term': [
+                    "Whether what you still hold has been held more than a year.",
+                    "A lot is Long from the day after its first anniversary, so one bought a
+                     year ago today is still Short. A position is Long when every lot it still
+                     holds is, Short when none is, and Partial Long when it is some of each.
+                     Lots you have sold out of are left out.",
+                  ],
                   'div_usd': [
                     "Every dividend this position has actually been paid.",
                     "Summed across all its lots, each credited only with the payments that
@@ -253,8 +278,12 @@
                           :class="info ? 'text-brand-600 dark:text-brand-400' : ''">
                     {{ m.icon("info-circle", "h-3.5 w-3.5") }}
                   </button>
+                  {# Opens away from the table's nearer edge, which would
+                     otherwise cut off a left-hand column's. `whitespace-normal`
+                     because the heading it sits in is nowrap, and without it
+                     the text runs out of the box on one line. #}
                   <div x-show="info" x-cloak
-                       class="absolute right-0 top-6 z-40 w-72 rounded-lg border border-slate-200 bg-white p-3 text-left
+                       class="absolute {{ 'left-0' if align == 'left' else 'right-0' }} top-6 z-40 w-72 whitespace-normal rounded-lg border border-slate-200 bg-white p-3 text-left
                               text-xs font-normal normal-case leading-relaxed shadow-lg dark:border-slate-600 dark:bg-slate-800">
                     <p class="font-medium text-slate-900 dark:text-slate-100">{{ info[0] }}</p>
                     <p class="mt-1.5 text-slate-500 dark:text-slate-400">{{ info[1] }}</p>
@@ -293,6 +322,7 @@
               data-holding="{{ v.ticker }}"
               data-order="{{ loop.index0 }}"
               data-purchased="{{ v.first_purchase }}"
+              data-term="{{ v.long_term_percent if v.long_term_percent is not none else '' }}"
               data-gain-percent="{{ v.gain_percent_usd if v.gain_percent_usd is not none else '' }}"
               data-gain-percent-local="{{ v.gain_percent_local if v.gain_percent_local is not none else '' }}"
               data-gain-usd="{{ v.gain_usd if v.gain_usd is not none else '' }}"
@@ -323,6 +353,22 @@
             </td>
 
             <td x-show="cols['purchased']" class="whitespace-nowrap px-3 py-2 text-slate-500 dark:text-slate-400">{{ v.first_purchase }}</td>
+
+            {# The hover says how much of it is long-term and when the next lot
+               gets there - the date that decides whether to sell now or wait. #}
+            <td x-show="cols['term']" class="whitespace-nowrap px-3 py-2">
+              {% if v.term == 'long' %}
+                {% set term_title = "Every share held more than a year" %}
+              {% elif v.term == 'partial' %}
+                {% set term_title = (v.long_term_shares | format_ratio) ~ " of " ~ (v.shares | format_ratio) ~ " shares held more than a year — the next lot goes long-term on " ~ v.next_long_term %}
+              {% elif v.term == 'short' %}
+                {% set term_title = "Every share held a year or less — the next lot goes long-term on " ~ v.next_long_term %}
+              {% else %}
+                {% set term_title = "Sold out — nothing left to hold" %}
+              {% endif %}
+              {{ term_badge(v.term, term_title) }}
+            </td>
+
             <td x-show="cols['shares']" class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ v.shares | format_ratio }}</td>
 
             {# Purchase price and last close are ALWAYS in the security's own
@@ -486,6 +532,7 @@
                   <tr class="text-slate-400">
                     <th class="py-1 pr-4 text-left font-medium">Lot</th>
                     <th class="py-1 pr-4 text-left font-medium">Purchased</th>
+                    <th class="py-1 pr-4 text-left font-medium">Term</th>
                     <th class="py-1 pr-4 text-right font-medium">Shares</th>
                     <th class="py-1 pr-4 text-right font-medium">Sold</th>
                     <th class="py-1 pr-4 text-right font-medium">Price</th>
@@ -501,6 +548,18 @@
                   <tr class="border-t border-slate-200/70 dark:border-slate-700/50">
                     <td class="py-1 pr-4 text-slate-400">#{{ loop.index }}</td>
                     <td class="py-1 pr-4 tabular-nums text-slate-500 dark:text-slate-400">{{ lot.holding.purchase_date }}</td>
+                    {# Short or Long only - one lot has one purchase date, so it
+                       cannot be partly either. #}
+                    <td class="whitespace-nowrap py-1 pr-4">
+                      {% if lot.term == 'long' %}
+                        {% set term_title = "Held more than a year — long-term since " ~ lot.long_term_from %}
+                      {% elif lot.term == 'short' %}
+                        {% set term_title = "Held a year or less — long-term from " ~ lot.long_term_from %}
+                      {% else %}
+                        {% set term_title = "Sold out — nothing left to hold" %}
+                      {% endif %}
+                      {{ term_badge(lot.term, term_title) }}
+                    </td>
                     {# What is LEFT, with what was acquired alongside it once they
                        differ - a lot that has been sold down is not the lot you
                        entered, and showing only one of the two numbers hides
