@@ -14,10 +14,11 @@
  * shows it there. Either way it is the box's own change event that asks for
  * the recompute: the form's hx-trigger is what listens for it.
  *
- * TWO CURRENCIES, where the page offers them (Consolidated Analysis): the one
- * the stock trades in, and the one its statements - and so the values beside
- * it - are in. Lever Style trades in HKD and reports in USD, so a USD limit
- * price sits better beside a USD price. The box starts in the statements' and
+ * TWO CURRENCIES, where the stock trades in one and reports in another: the
+ * one it trades in, and the one its statements - and so the values beside the
+ * box, Consolidated Analysis' limit prices or View Metrics' DCF values - are
+ * in. Lever Style trades in HKD and reports in USD, so its USD values sit
+ * better beside a USD price. The box starts in the statements' and
  * can switch; switching carries a typed price across at today's rate rather
  * than losing it, rounded as prices are shown - and switching back restores
  * what was typed, rather than a figure converted there and back. Whichever it

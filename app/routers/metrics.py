@@ -101,6 +101,10 @@ def metrics_detail_page(
             income_statement_fields=INCOME_STATEMENT_FIELDS,
             balance_sheet_fields=BALANCE_SHEET_FIELDS,
             cash_flow_statement_fields=CASH_FLOW_STATEMENT_FIELDS,
+            # For the valuation's price box - annual, whichever period the tabs show, as the valuation is.
+            statements_currency=_values_currency(
+                cash_flow_statements.fetch_all_for_company_and_period(conn, company_id, "annual")
+            ),
         )
 
     return templates.TemplateResponse(
@@ -167,6 +171,15 @@ def _total_debt(sheet) -> int:
     return (sheet.short_term_debt or 0) + (sheet.long_term_debt or 0)
 
 
+def _values_currency(cash_flows) -> str | None:
+    """
+    The currency the valuation's values are in, for the price box to show its
+    price in: the latest annual cash flow statement's, whose free cash flow
+    the DCF is built from.
+    """
+    return cash_flows[-1].currency if cash_flows else None
+
+
 @router.get("/metrics/{company_id}/valuation", name="metrics_valuation_fragment")
 async def metrics_valuation_fragment(
     request: Request,
@@ -175,6 +188,7 @@ async def metrics_valuation_fragment(
     discount_rate: OptionalFloat = None,
     years_projected: OptionalInt = None,
     price: OptionalFloat = None,
+    price_currency: str = Query(default=""),
     conn=Depends(get_connection),
 ):
     """
@@ -183,10 +197,13 @@ async def metrics_valuation_fragment(
     back to its default rather than erroring.
 
     Both values per share are also compared with today's price - `price` when
-    one is typed in, in the currency the stock trades in, and Yahoo's latest
-    otherwise - converted into the currency the statements report in. The
-    values come from the cash flow statement's free cash flow, so theirs is
-    the currency they are in.
+    one is typed in, and Yahoo's latest otherwise - converted into the currency
+    the statements report in. The values come from the cash flow statement's
+    free cash flow, so theirs is the currency they are in.
+
+    The box shows its price in that currency, or the one the stock trades in -
+    `price_currency` says which, and so which one a typed `price` is in.
+    Anything but the values' currency is the trading one.
     """
     growth_rate = 5.0 if growth_rate is None else growth_rate
     discount_rate = 0.10 if discount_rate is None else discount_rate
@@ -202,6 +219,7 @@ async def metrics_valuation_fragment(
         "inputs": None,
         "error": None,
         "basis": None,
+        "statements_currency": None,
     }
     if company is None:
         context["error"] = "Company not found."
@@ -217,11 +235,23 @@ async def metrics_valuation_fragment(
 
     # Asked for even when no DCF can be built, so the price box still shows
     # Yahoo's price rather than waiting on one that never comes.
-    currencies = [latest_cash_flow.currency] if latest_cash_flow else []
+    statements_currency = _values_currency(cash_flows)
+    currencies = [statements_currency] if statements_currency else []
+    in_statements_currency = bool(statements_currency) and price_currency.strip() == statements_currency
     basis = await market_prices.fetch_price_basis(
-        company.ticker, typed=price, fallback_currency=company.currency, value_currencies=currencies
+        company.ticker,
+        typed=price,
+        typed_currency=statements_currency if in_statements_currency else None,
+        fallback_currency=company.currency,
+        value_currencies=currencies,
     )
-    context.update(basis=basis, currencies=currencies)
+    context.update(
+        basis=basis,
+        currencies=currencies,
+        statements_currency=statements_currency,
+        # The currency the box shows: the line under the values gives the price in the others.
+        shown=statements_currency if in_statements_currency else basis.currency,
+    )
 
     if latest_cash_flow is None or latest_cash_flow.free_cash_flow is None:
         context["error"] = "No annual free cash flow stored for this company, so a DCF can't be built."
