@@ -53,6 +53,18 @@ not serve is dropped from the value series AND from the flows - keeping its
 purchases while losing its prices would report a portfolio that pays for shares
 it never receives - and its ticker is returned in `missing` so the page can say
 whose numbers are not in the total.
+
+A SELECTION IS A PORTFOLIO. Comparing some of your positions - or one - is the
+same arithmetic over fewer lots, so `compare` measures whichever holdings it is
+handed and the page decides which. `compare_positions` runs it once per
+position, each over its own days.
+
+SOLD OUT IS THE END OF THE WINDOW. When nothing is held at the last close, the
+comparison ends on the last day any capital was at work - the day the last
+share was sold. Run on to today, the index would go on compounding through
+months the holdings sat out, and the gap between the lines would be that
+stretch of calendar rather than anything either side did: the head start the
+start date is clamped against, handed over at the other end instead.
 """
 
 from dataclasses import dataclass, replace
@@ -131,6 +143,11 @@ class Comparison:
     # the ones that are in. Both, because "3 of 11 holdings" needs the two.
     missing: tuple[str, ...] = ()
     included: tuple[str, ...] = ()
+
+    # The day the last share was sold, when nothing was left at the end of the
+    # window - and so the day `end` was brought back to. None while anything is
+    # still held. See the module docstring.
+    sold_out_on: date | None = None
 
     @property
     def difference(self) -> float | None:
@@ -417,6 +434,9 @@ def compare(
 
     growth = 1.0
     started = False
+    # The last day any capital was at work, which is where a sold-out
+    # selection's comparison ends.
+    last_active = 0
     base = next((value for value in benchmark if value is not None), None)
     points: list[Point] = []
     value = previous
@@ -440,6 +460,7 @@ def compare(
         if invested > 1e-9:
             growth *= 1 + (value + earned + proceeds - previous - spent) / invested
             started = True
+            last_active = index
 
         previous = value
 
@@ -456,9 +477,18 @@ def compare(
     contributions = sum(bought)
     withdrawals = sum(sold)
 
+    # Nothing held at the last close: the window ends on the day the last share
+    # went, and the index is read on that day too - see the module docstring.
+    # The days cut off carry no flows and no income, since there was nothing
+    # left to buy with, sell or be paid on, so the totals above stand.
+    sold_out_on = None
+    if started and value <= 1e-9:
+        sold_out_on = days[last_active]
+        points = points[: last_active + 1]
+
     return Comparison(
         start=days[0],
-        end=days[-1],
+        end=points[-1].day,
         total_return=total_return,
         benchmark_symbol=benchmark_symbol,
         benchmark_name=benchmark_name,
@@ -472,7 +502,56 @@ def compare(
         dividends_usd=dividends_total,
         missing=tuple(missing),
         included=tuple(tickers),
+        sold_out_on=sold_out_on,
     )
+
+
+def compare_positions(
+    holdings: list[PortfolioHolding],
+    sales: dict[int, list[LotSale]],
+    dividends: dict[str, list[DividendPayment]],
+    closes: dict[str, dict[date, float]],
+    fx: dict[str, dict[date, float]],
+    currencies: dict[str, str | None],
+    benchmark_closes: dict[date, float],
+    start: date | None,
+    end: date,
+    *,
+    total_return: bool = True,
+    benchmark_symbol: str = SP500_TOTAL_RETURN,
+) -> dict[str, Comparison]:
+    """
+    Every position on its own against the index, keyed by ticker.
+
+    EACH OVER ITS OWN DAYS: from the later of `start` and the position's first
+    purchase - its first purchase when `start` is None - to the end of the
+    window, or to the day it was sold out. Measured from a common start, a
+    position bought last spring would be set against the index's run from
+    before it was held, the head start the whole portfolio's start date is
+    clamped against, only one row at a time. So the index's figure is not the
+    same on every row: each is the index over exactly that position's days.
+    """
+    by_ticker: dict[str, list[PortfolioHolding]] = {}
+    for holding in holdings:
+        by_ticker.setdefault(holding.ticker, []).append(holding)
+
+    results = {}
+    for ticker, lots in sorted(by_ticker.items()):
+        opened = inception(lots)
+        results[ticker] = compare(
+            holdings=lots,
+            sales=sales,
+            dividends=dividends,
+            closes=closes,
+            fx=fx,
+            currencies=currencies,
+            benchmark_closes=benchmark_closes,
+            start=max(start, opened) if start else opened,
+            end=end,
+            total_return=total_return,
+            benchmark_symbol=benchmark_symbol,
+        )
+    return results
 
 
 def _value(

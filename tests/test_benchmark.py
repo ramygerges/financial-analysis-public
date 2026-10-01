@@ -20,6 +20,7 @@ The other three are the ones that produce a believable wrong number:
   rougher answer - it is a wrong one.
 """
 
+import json
 from datetime import date, datetime, timedelta
 
 import httpx
@@ -416,6 +417,138 @@ class TestInception:
         assert benchmark.inception([]) is None
 
 
+class TestASelection:
+    """
+    Some of the positions - or one - compared as a portfolio of their own. The
+    arithmetic is the same over fewer lots, so what is tested here is that the
+    lots left out are really out.
+    """
+
+    TWO = dict(closes={"AAA": RISING, "BBB": FLAT}, currencies={"AAA": "USD", "BBB": "USD"})
+
+    def test_one_position_is_its_own_return(self):
+        result = run([lot(id=1, ticker="AAA")], **self.TWO)
+        assert result.portfolio_percent == pytest.approx(20.0)
+        assert result.included == ("AAA",)
+
+    def test_the_whole_is_both_together(self):
+        """Equal money in each, one up 20% and one flat: 10% between them."""
+        result = run([lot(id=1, ticker="AAA"), lot(id=2, ticker="BBB")], **self.TWO)
+        assert result.portfolio_percent == pytest.approx(10.0)
+
+
+class TestSoldOut:
+    """
+    Nothing held at the end of the window: the comparison ends on the day the
+    last share went. Run on to the end, the index would keep compounding over
+    days the holding sat out - its head start, handed over at the other end.
+    """
+
+    def sold_out(self, **kwargs):
+        sale = LotSale(
+            id=1, holding_id=1, sold_on=DAYS[10], shares=10.0, price=RISING[DAYS[10]], usd_rate=1.0
+        )
+        return run([lot()], sales={1: [sale]}, closes={"AAA": RISING}, **kwargs)
+
+    def test_the_window_ends_on_the_day_of_the_last_sale(self):
+        result = self.sold_out()
+        assert result.sold_out_on == DAYS[10]
+        assert result.end == DAYS[10]
+        assert result.points[-1].day == DAYS[10]
+
+    def test_the_index_is_read_on_that_day_too(self):
+        result = self.sold_out()
+        assert result.benchmark_percent == pytest.approx((INDEX[DAYS[10]] / INDEX[DAYS[0]] - 1) * 100)
+
+    def test_the_holding_s_own_return_is_what_it_made_while_held(self):
+        result = self.sold_out()
+        assert result.portfolio_percent == pytest.approx((RISING[DAYS[10]] / RISING[DAYS[0]] - 1) * 100)
+        assert result.withdrawals_usd == pytest.approx(10 * RISING[DAYS[10]])
+
+    def test_a_part_sale_leaves_the_window_running_to_the_end(self):
+        sale = LotSale(id=1, holding_id=1, sold_on=DAYS[10], shares=5.0, price=100.0, usd_rate=1.0)
+        result = run([lot()], sales={1: [sale]})
+        assert result.sold_out_on is None
+        assert result.end == LAST
+
+    def test_selling_out_and_buying_back_is_not_the_end(self):
+        sale = LotSale(id=1, holding_id=1, sold_on=DAYS[10], shares=10.0, price=100.0, usd_rate=1.0)
+        result = run([lot(id=1), lot(id=2, purchase_date=DAYS[20])], sales={1: [sale]})
+        assert result.sold_out_on is None
+        assert result.end == LAST
+
+    def test_sold_out_before_the_window_has_no_figure_and_no_end_to_move(self):
+        """Nothing was at work on any day of it, so there is nothing to end."""
+        sale = LotSale(id=1, holding_id=1, sold_on=DAYS[5], shares=10.0, price=100.0, usd_rate=1.0)
+        result = run([lot()], sales={1: [sale]}, start=DAYS[20])
+        assert result.portfolio_percent is None
+        assert result.sold_out_on is None
+
+
+def positions(holdings, sales=None, closes=None, start=None):
+    """`compare_positions` with the dollar, two-ticker defaults filled in."""
+    return benchmark.compare_positions(
+        holdings=holdings,
+        sales=sales or {},
+        dividends={},
+        closes=closes or {"AAA": RISING, "BBB": RISING},
+        fx={},
+        currencies={"AAA": "USD", "BBB": "USD"},
+        benchmark_closes=INDEX,
+        start=start,
+        end=LAST,
+        total_return=False,
+        benchmark_symbol=benchmark.SP500_PRICE,
+    )
+
+
+class TestEachPositionOnItsOwn:
+    """
+    The table's figures: every position against the index over its own days,
+    so one bought partway through is not set against the index's run from
+    before it was held.
+    """
+
+    HOLDINGS = [
+        lot(id=1, ticker="AAA"),
+        lot(id=2, ticker="BBB", purchase_date=DAYS[20], average_purchase_price=RISING[DAYS[20]]),
+    ]
+
+    def test_one_figure_per_ticker_whatever_the_lots(self):
+        results = positions(self.HOLDINGS + [lot(id=3, ticker="AAA", purchase_date=DAYS[5])])
+        assert sorted(results) == ["AAA", "BBB"]
+
+    def test_with_no_start_each_starts_from_its_own_first_purchase(self):
+        results = positions(self.HOLDINGS)
+        assert results["AAA"].start == DAYS[0]
+        assert results["BBB"].start == DAYS[20]
+        assert results["BBB"].portfolio_percent == pytest.approx(
+            (RISING[LAST] / RISING[DAYS[20]] - 1) * 100
+        )
+
+    def test_the_index_is_measured_over_each_position_s_own_days(self):
+        results = positions(self.HOLDINGS)
+        assert results["AAA"].benchmark_percent == pytest.approx((INDEX[LAST] / INDEX[DAYS[0]] - 1) * 100)
+        assert results["BBB"].benchmark_percent == pytest.approx((INDEX[LAST] / INDEX[DAYS[20]] - 1) * 100)
+
+    def test_a_start_date_moves_only_the_positions_already_held_by_then(self):
+        results = positions(self.HOLDINGS, start=DAYS[10])
+        assert results["AAA"].start == DAYS[10]
+        assert results["BBB"].start == DAYS[20]
+
+    def test_a_sold_out_position_ends_on_its_sale_while_the_others_run_on(self):
+        sale = LotSale(id=1, holding_id=1, sold_on=DAYS[10], shares=10.0, price=100.0, usd_rate=1.0)
+        results = positions(self.HOLDINGS, sales={1: [sale]})
+        assert results["AAA"].end == DAYS[10]
+        assert results["BBB"].end == LAST
+
+    def test_a_position_yahoo_cannot_price_is_flagged_on_its_own_row(self):
+        results = positions(self.HOLDINGS, closes={"AAA": RISING})
+        assert results["BBB"].missing == ("BBB",)
+        assert results["BBB"].portfolio_percent is None
+        assert results["AAA"].missing == ()
+
+
 # ------------------------------------------------------------------ the page
 
 
@@ -441,6 +574,9 @@ def cached_histories(monkeypatch):
             "^GSPC": INDEX,
             "^SP500TR": INDEX,
             "AAPL": RISING,
+            # Flat, so a pick of AAPL (+20%), of KO (0%) and of both (+10%)
+            # each has its own answer.
+            "KO": FLAT,
         }.get(symbol.upper(), {})
 
     async def fake_histories(client, symbols):
@@ -485,7 +621,7 @@ class TestPage:
         store(conn, "AAPL", name="Apple")
         async with client as ac:
             response = await ac.get("/portfolio/benchmark")
-        assert 'hx-trigger="load, change, submit"' in response.text
+        assert 'hx-trigger="load, submit"' in response.text
         assert "benchmark/result" in response.text
 
     async def test_the_date_field_defaults_and_is_bounded_to_inception(self, client, conn):
@@ -547,6 +683,150 @@ class TestPage:
         async with client as ac:
             response = await ac.get(f"/portfolio/benchmark/result?start={DAYS[0].isoformat()}&mode=price")
         assert "is not the return" in response.text
+
+
+class TestPickingPositions:
+    """
+    The table to pick from, and a comparison of whatever is picked. The
+    histories fixture has AAPL up 20% and KO flat, so every pick has its own
+    answer: AAPL alone +20%, KO alone 0%, the two together +10% - against an
+    index up 3.9% throughout.
+    """
+
+    async def test_the_page_lists_every_position_to_pick_from(self, client, conn):
+        store(conn, "AAPL", name="Apple")
+        store(conn, "KO", name="Coca-Cola")
+        async with client as ac:
+            response = await ac.get("/portfolio/benchmark")
+        assert 'id="benchmark-positions"' in response.text
+        assert response.text.count('x-model="selected"') == 2
+        assert "Coca-Cola" in response.text
+
+    async def test_the_address_picks_positions_and_nothing_picks_them_all(self, client, conn):
+        store(conn, "AAPL")
+        store(conn, "KO")
+        async with client as ac:
+            whole = await ac.get("/portfolio/benchmark")
+            one = await ac.get("/portfolio/benchmark?tickers=ko")
+        assert 'name="tickers" value=""' in whole.text
+        assert 'name="tickers" value="KO"' in one.text
+
+    async def test_a_link_to_positions_no_longer_held_opens_on_everything(self, client, conn):
+        store(conn, "AAPL")
+        async with client as ac:
+            response = await ac.get("/portfolio/benchmark?tickers=GONE")
+        assert 'name="tickers" value=""' in response.text
+
+    async def test_the_date_field_opens_on_the_picked_position_s_first_purchase(self, client, conn):
+        store(conn, "AAPL", purchase_date=DAYS[0])
+        store(conn, "KO", purchase_date=DAYS[20])
+        async with client as ac:
+            response = await ac.get("/portfolio/benchmark?tickers=KO")
+        assert f'value="{DAYS[20].isoformat()}"' in response.text
+
+    async def test_only_the_picked_positions_are_compared(self, client, conn, cached_histories):
+        store(conn, "AAPL")
+        store(conn, "KO")
+        async with client as ac:
+            aapl = await ac.get("/portfolio/benchmark/result?tickers=AAPL&mode=price")
+            ko = await ac.get("/portfolio/benchmark/result?tickers=KO&mode=price")
+            both = await ac.get("/portfolio/benchmark/result?mode=price")
+        # The gap to the index, which only the right return produces.
+        assert "+16.10%" in aapl.text
+        assert "-3.90%" in ko.text
+        assert "+6.10%" in both.text
+
+    async def test_one_position_is_named_where_my_portfolio_was(self, client, conn, cached_histories):
+        store(conn, "AAPL", name="Apple Inc.")
+        store(conn, "KO", name="Coca-Cola")
+        async with client as ac:
+            one = await ac.get("/portfolio/benchmark/result?tickers=AAPL")
+            whole = await ac.get("/portfolio/benchmark/result")
+        assert "My portfolio" not in one.text
+        assert "Apple Inc." in one.text
+        assert "My portfolio" in whole.text
+
+    async def test_since_inception_starts_on_the_picked_position_s_first_purchase(
+        self, client, conn, cached_histories
+    ):
+        """Nothing was asked for before the position existed, so nothing is clamped."""
+        store(conn, "AAPL", purchase_date=DAYS[0])
+        store(conn, "KO", purchase_date=DAYS[20])
+        async with client as ac:
+            response = await ac.get("/portfolio/benchmark/result?tickers=KO")
+        assert "head start" not in response.text
+        assert f"Growth since {DAYS[20]:%-d %b %Y}" in response.text
+
+    async def test_an_earlier_date_is_clamped_to_the_pick_and_names_it(self, client, conn, cached_histories):
+        store(conn, "AAPL", purchase_date=DAYS[0])
+        store(conn, "KO", purchase_date=DAYS[20])
+        async with client as ac:
+            response = await ac.get(f"/portfolio/benchmark/result?tickers=KO&start={DAYS[0].isoformat()}")
+        assert f"You first bought KO on {DAYS[20]:%-d %b %Y}" in response.text
+        assert "head start the position never had" in response.text
+
+    async def test_a_ticker_not_in_the_portfolio_is_named_and_left_out(self, client, conn, cached_histories):
+        store(conn, "AAPL")
+        store(conn, "KO")
+        async with client as ac:
+            response = await ac.get("/portfolio/benchmark/result?tickers=AAPL,NOPE&mode=price")
+        assert "NOPE is not in your portfolio, so it is left out." in response.text
+        assert "+20.00%" in response.text
+
+    async def test_no_ticker_the_portfolio_has_is_an_error(self, client, conn, cached_histories):
+        store(conn, "AAPL")
+        async with client as ac:
+            response = await ac.get("/portfolio/benchmark/result?tickers=NOPE")
+        assert "NOPE is not in your portfolio, so there is nothing to compare." in response.text
+        assert "HX-Replace-Url" not in response.headers
+
+    async def test_every_position_s_own_figures_ride_along_in_an_event(self, client, conn, cached_histories):
+        """All of them, not only the picked ones: the table shows every row."""
+        store(conn, "AAPL")
+        store(conn, "KO")
+        async with client as ac:
+            response = await ac.get("/portfolio/benchmark/result?tickers=KO&mode=price")
+        figures = json.loads(response.headers["HX-Trigger"])["benchmark-drawn"]["positions"]
+        assert sorted(figures) == ["AAPL", "KO"]
+        assert figures["AAPL"]["percent"] == pytest.approx(20.0)
+        assert figures["AAPL"]["difference"] == pytest.approx(16.1)
+        assert figures["KO"]["percent"] == pytest.approx(0.0)
+
+    async def test_an_error_clears_the_table_s_figures(self, client, conn, cached_histories):
+        """Left alone, the table would go on showing figures for a window no longer asked for."""
+        store(conn, "AAPL")
+        async with client as ac:
+            response = await ac.get("/portfolio/benchmark/result?tickers=NOPE")
+        assert json.loads(response.headers["HX-Trigger"]) == {"benchmark-drawn": {"positions": {}}}
+
+    async def test_the_address_bar_carries_the_pick(self, client, conn, cached_histories):
+        store(conn, "AAPL")
+        store(conn, "KO")
+        store(conn, "DEAD")
+        async with client as ac:
+            picked = await ac.get(
+                f"/portfolio/benchmark/result?tickers=KO,AAPL&start={DAYS[5].isoformat()}&mode=price"
+            )
+            whole = await ac.get("/portfolio/benchmark/result")
+        # In the portfolio's order, whatever order they were ticked in.
+        assert picked.headers["HX-Replace-Url"] == (
+            f"/portfolio/benchmark?tickers=AAPL,KO&start={DAYS[5].isoformat()}&mode=price"
+        )
+        assert whole.headers["HX-Replace-Url"] == "/portfolio/benchmark"
+
+    async def test_a_sold_out_pick_ends_on_the_sale_and_says_so(self, client, conn, cached_histories):
+        store(conn, "AAPL")
+        store(conn, "KO")
+        aapl = next(h for h in repo.fetch_all_holdings(conn) if h.ticker == "AAPL")
+        repo.insert_sale(
+            conn,
+            LotSale(holding_id=aapl.id, sold_on=DAYS[10], shares=10.0, price=RISING[DAYS[10]], usd_rate=1.0),
+        )
+        async with client as ac:
+            response = await ac.get("/portfolio/benchmark/result?tickers=AAPL&mode=price")
+        assert f"You sold the last of AAPL on {DAYS[10]:%-d %b %Y}" in response.text
+        assert f"Growth from {DAYS[0]:%-d %b %Y} to {DAYS[10]:%-d %b %Y}" in response.text
+        assert "Value at end" in response.text
 
 
 class TestHistoryCache:

@@ -23,7 +23,7 @@ compile; no JavaScript bundler.
 | **My Portfolio** | Positions you own, built from individual purchase lots and priced from the last daily close. Shows price gain and total return (price plus dividends received), in the local currency and USD, and whether each position and lot is held short- or long-term. |
 | **Transactions** | Every buy and sell in the order it happened, with the position left after each. The one place a recorded trade can be corrected. |
 | **Dividends** | Every dividend your holdings have paid you, per ticker: each payment's ex-date, amount per share, the shares you held and what it came to, in the local currency and USD - plus totals for all time, the last 12 months and each year. |
-| **vs S&P 500** | What the portfolio returned since a date - your first purchase by default - against what the index returned over the same days, as two percentages and a chart. |
+| **vs S&P 500** | What the portfolio returned since a date - your first purchase by default - against what the index returned over the same days, as two percentages and a chart. A table of your positions shows each one against the index on its own; tick the ones to compare together, or pick **Only** on a row to compare just that one. |
 | **Compare Stocks** | Up to five tickers side by side over the same window - year to date, 1, 2 or 5 years, or a custom range - as one chart with every line starting from 0%, and each ticker's percentage change listed beside it, best first. |
 
 ### Short and long term
@@ -78,6 +78,34 @@ Price histories are fetched once and cached in-process for six hours, so
 changing the date recomputes without touching the network. The page renders
 first and loads the comparison into itself, because a cold cache is a dozen
 Yahoo requests.
+
+### Comparing some of your positions
+
+The table under the controls lists every position you have held, sold-out
+ones included. All of them are ticked to begin with, which is the whole
+portfolio. Untick some and the figures, the chart and the card underneath
+cover only the ones left, measured as a portfolio of their own - the same
+time-weighted arithmetic over fewer lots. **Only**, at the end of a row,
+compares that position by itself; **Compare all**, or the box in the header,
+brings the rest back. The address bar keeps the choice, so a reload or a
+bookmark returns to it, and a link like `/portfolio/benchmark?tickers=AAPL`
+opens on one position.
+
+Each row also shows that position alone - its return, the index's and the
+difference - whatever is ticked. Two rules keep those figures honest:
+
+- **Each position is measured over its own days.** A row starts from the later
+  of the start date and the position's first purchase, and the index's figure
+  on that row is over the same days, so it differs from row to row. The same
+  goes for what is ticked: *Since inception* starts from the first purchase of
+  those positions, not of the whole portfolio. An earlier date you pick
+  yourself is brought forward to it, and the page says so.
+- **A position sold out ends on its last sale.** Measured on to today, the index
+  would keep compounding through months the money was no longer in it. So a
+  sold-out position's row, and a comparison of positions that had all been
+  sold, stop on the day the last share went - and the page says that too.
+  Selling out and buying back later is not an end: the days in between count
+  as cash earning nothing, as they always have.
 
 ### Arranging the Consolidated Analysis rows
 
