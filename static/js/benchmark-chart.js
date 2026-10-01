@@ -78,7 +78,8 @@ function draw(canvas) {
     data: {
       labels: series.labels,
       datasets: [
-        line('My portfolio', series.portfolio, PORTFOLIO_COLOUR, false),
+        // Named for what is being compared: My portfolio, or the positions picked.
+        line(series.portfolio_label || 'My portfolio', series.portfolio, PORTFOLIO_COLOUR, false),
         line(series.benchmark_label || 'S&P 500', series.benchmark, BENCHMARK_COLOUR, true),
       ],
     },
@@ -100,7 +101,8 @@ function draw(canvas) {
               const point = items.find((item) => item.datasetIndex === 0);
               if (!point || !series.value) return '';
               const value = series.value[point.dataIndex];
-              return value === null || value === undefined ? '' : `Portfolio value: $${money.format(value)}`;
+              const label = series.value_label || 'Portfolio value';
+              return value === null || value === undefined ? '' : `${label}: $${money.format(value)}`;
             },
           },
         },

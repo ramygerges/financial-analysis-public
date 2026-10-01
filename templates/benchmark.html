@@ -7,7 +7,8 @@
   <div>
     <h1 class="text-2xl font-semibold tracking-tight">Portfolio vs S&amp;P 500</h1>
     <p class="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">
-      What your holdings returned since a date, against what the index returned over the same days.
+      What your holdings returned since a date, against what the index returned over the same days &mdash;
+      the whole portfolio, or the positions you pick from the table.
       Both sides are <em>time-weighted</em>: buying more shares raises what the portfolio is worth
       without being a return, so the money you put in is removed from the figure &mdash; which is
       what makes it comparable to an index at all.
@@ -25,45 +26,77 @@
 </div>
 
 {% else %}
+{% set window_on = "bg-brand-600 text-white border-brand-600" %}
+{% set window_off = "border-slate-300 text-slate-600 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700" %}
+
 {#
-  The controls sit OUTSIDE the swapped result, so recomputing never re-renders
-  the date you just picked. `hx-trigger="load"` runs the first comparison as
-  soon as the page is up - see the module docstring in routers/benchmark.py for
-  why the work is not done in the page request itself.
+  Which positions, and from when, are client state held by one Alpine
+  component (static/js/benchmark-view.js) around the controls, the table and
+  the result. Every change resubmits the form, whose hidden inputs carry that
+  state; they hold their starting values in plain HTML too, because htmx fires
+  the first request on `load` and it must not depend on Alpine having bound
+  them first.
+
+  The controls and the table sit OUTSIDE the swapped result, so recomputing
+  never re-renders the date you just picked or the box you just ticked. See the
+  module docstring in routers/benchmark.py for why the work is not done in the
+  page request itself.
+
+  hx-sync replaces a request still in flight rather than queueing behind it:
+  ticking three boxes in a row wants the answer for all three, not for each on
+  the way there.
 #}
-<form class="card mb-6 p-4"
+<div x-data='benchmarkView({{ view | tojson }})'
+     @benchmark-drawn="figures = $event.detail.positions">
+
+<form class="card mb-4 p-4"
+      x-ref="form"
       hx-get="{{ url_for('benchmark_result_fragment') }}"
       hx-target="#benchmark-result"
       hx-swap="innerHTML"
-      hx-trigger="load, change, submit"
-      hx-indicator="#benchmark-busy"
-      x-data="{ start: '{{ inception.isoformat() }}' }"
+      hx-trigger="load, submit"
+      hx-sync="this:replace"
+      hx-indicator="#benchmark-busy, #benchmark-result, #benchmark-positions"
       @submit.prevent>
+  <input type="hidden" name="tickers" value="{{ tickers_param }}" :value="tickersParam()">
+  <input type="hidden" name="start" value="{{ start_param }}" :value="start">
 
   <div class="flex flex-wrap items-end gap-4">
+    {# No name: the hidden `start` is what is sent, blank for since inception,
+       while this shows the date that is. An emptied field is an edit still
+       being typed, not a choice, so it changes nothing. The debounce is for the
+       year typed digit by digit, which passes through 0002 and 0020 on its way
+       to 2020. #}
     <div>
       <label for="start" class="field-label">Compare since</label>
-      <input id="start" name="start" type="date" class="field-input"
-             x-model="start"
-             min="{{ inception.isoformat() }}" max="{{ today.isoformat() }}">
+      <input id="start" type="date" class="field-input"
+             value="{{ shown_start }}" :value="shownStart()"
+             min="{{ inception.isoformat() }}" max="{{ today.isoformat() }}"
+             @change.debounce.400ms="$event.target.value && choose($event.target.value)">
     </div>
 
     <div>
       <span class="field-label">Window</span>
       <div class="flex flex-wrap gap-1.5">
+        {# Since the first purchase of whatever is ticked, not of the whole
+           portfolio: one position bought last year opens on the day it was
+           bought, not on a date before it was held. #}
+        {# The colours only ever come from :class. Alpine takes away only the
+           classes it added itself, so a colour also written into `class` would
+           stay put, and fight the other state's for the button. #}
         <button type="button"
-                @click="start = '{{ inception.isoformat() }}'; $nextTick(() => $el.form.requestSubmit())"
-                :class="start === '{{ inception.isoformat() }}' ? 'bg-brand-600 text-white border-brand-600' : 'border-slate-300 text-slate-600 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700'"
-                class="rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors">
+                @click="choose('')"
+                class="rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors"
+                :class="start === '' ? '{{ window_on }}' : '{{ window_off }}'">
           Since inception
         </button>
         {# The router only offers the windows the portfolio is actually old
            enough for - see _presets in routers/benchmark.py. #}
         {% for label, from_day in presets %}
         <button type="button"
-                @click="start = '{{ from_day.isoformat() }}'; $nextTick(() => $el.form.requestSubmit())"
-                :class="start === '{{ from_day.isoformat() }}' ? 'bg-brand-600 text-white border-brand-600' : 'border-slate-300 text-slate-600 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700'"
-                class="rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors">
+                @click="choose('{{ from_day.isoformat() }}')"
+                class="rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors"
+                :class="start === '{{ from_day.isoformat() }}' ? '{{ window_on }}' : '{{ window_off }}'">
           {{ label }}
         </button>
         {% endfor %}
@@ -78,9 +111,9 @@
     #}
     <div>
       <label for="mode" class="field-label">Measure</label>
-      <select id="mode" name="mode" class="field-input">
-        <option value="total">Total return (with dividends)</option>
-        <option value="price">Price only (no dividends)</option>
+      <select id="mode" name="mode" class="field-input" @change="recompute()">
+        <option value="total" {{ "selected" if total_return }}>Total return (with dividends)</option>
+        <option value="price" {{ "selected" if not total_return }}>Price only (no dividends)</option>
       </select>
     </div>
 
@@ -93,21 +126,152 @@
   </div>
 
   <p class="mt-3 text-xs text-slate-400">
-    Covering {{ position_count }} position{{ "" if position_count == 1 else "s" }}
-    across {{ holding_count }} lot{{ "" if holding_count == 1 else "s" }}, priced daily in USD.
-    First purchase {{ inception.strftime("%-d %b %Y") }}.
+    Priced daily in USD. First purchase {{ inception.strftime("%-d %b %Y") }}.
   </p>
 </form>
 
-<div id="benchmark-result">
+{#
+  THE POSITIONS, to pick from and to read. Ticking a box adds a position to the
+  ones compared as one portfolio; Only compares that position alone. The three
+  figures on each row are that position on its own against the index over its
+  own days, whatever is ticked - they arrive with each result, in its
+  `benchmark-drawn` event, and dim while the next is on its way.
+
+  Rows in ticker order, as on My Portfolio. A sold-out position is listed too:
+  its history before the sale is part of the portfolio's.
+#}
+<div id="benchmark-positions" class="card mb-4 overflow-hidden">
+  <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-slate-200 px-4 py-3 dark:border-slate-700">
+    <h2 class="text-sm font-medium text-slate-700 dark:text-slate-200">
+      Positions
+      <span class="ml-1 font-normal text-slate-400"
+            x-text="allSelected() ? 'all {{ positions | length }} compared' : `${selected.length} of {{ positions | length }} compared`">all {{ positions | length }} compared</span>
+    </h2>
+    <p class="text-xs text-slate-500 dark:text-slate-400">
+      <span x-show="!allSelected()" x-cloak>
+        <button type="button" @click="selectAll()" class="font-medium text-brand-600 hover:underline dark:text-brand-400">Compare all</button>
+        &middot;
+      </span>
+      Tick positions to compare them together, or pick <span class="font-medium text-slate-600 dark:text-slate-300">Only</span> to compare one.
+    </p>
+  </div>
+
+  {# `relative` holds the header's screen-reader label inside the scroller: an
+     absolutely positioned element otherwise hangs off the page itself, from
+     the far end of the table, and on a phone widens the whole page to reach it. #}
+  <div class="relative overflow-x-auto">
+    <table class="min-w-full text-sm">
+      <thead>
+        <tr class="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+          <th class="w-px py-2 pl-4 pr-2 text-left">
+            <input type="checkbox" aria-label="Compare every position"
+                   class="h-4 w-4 rounded border-slate-300 accent-brand-600 dark:border-slate-600"
+                   checked :checked="allSelected()"
+                   x-effect="$el.indeterminate = someSelected()"
+                   @change="toggleAll()">
+          </th>
+          <th class="py-2 pr-4 text-left font-medium">Position</th>
+          <th class="hidden py-2 pr-4 text-left font-medium md:table-cell">First bought</th>
+          <th class="hidden py-2 pr-4 text-right font-medium md:table-cell"
+              title="Share of what the portfolio is worth today">Weight</th>
+          {# On a phone only the difference is shown, so it and Only fit
+             without scrolling sideways; Only puts the rest in the cards. #}
+          <th class="hidden py-2 pr-4 text-right font-medium sm:table-cell"
+              title="Time-weighted, from the later of the start date and the first purchase">Return</th>
+          <th class="hidden py-2 pr-4 text-right font-medium sm:table-cell"
+              title="The index over the same days as the position's return">S&amp;P 500</th>
+          <th class="py-2 pr-4 text-right font-medium"
+              title="The position's return less the index's, in percentage points">vs S&amp;P 500</th>
+          <th class="py-2 pr-4"><span class="sr-only">Compare only this position</span></th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100 dark:divide-slate-700/60">
+        {% for position in positions %}
+        {% set pick_id = "pick-" ~ loop.index %}
+        <tr x-data='{ ticker: {{ position.ticker | tojson }} }'
+            class="hover:bg-slate-50 dark:hover:bg-slate-700/30">
+          <td class="py-2 pl-4 pr-2">
+            <input type="checkbox" id="{{ pick_id }}" :value="ticker" x-model="selected"
+                   {{ "checked" if position.ticker in view.selected }}
+                   class="h-4 w-4 rounded border-slate-300 accent-brand-600 dark:border-slate-600"
+                   @change="recompute()">
+          </td>
+          {# Unticked rows fade to the side, so a single position picked out of
+             a dozen is the one that reads at a glance.
+
+             The cell takes the width the others leave (w-full), and max-w-0
+             stops its name setting the table's width instead: a long company
+             name is cut short rather than pushing the figures and Only off a
+             phone's screen. #}
+          <td class="w-full max-w-0 py-2 pr-4">
+            <label for="{{ pick_id }}" class="flex min-w-0 cursor-pointer items-baseline gap-2 transition-opacity"
+                   :class="isSelected(ticker) ? '' : 'opacity-50'">
+              <span class="shrink-0 font-mono font-medium">{{ position.ticker }}</span>
+              {% if position.name %}
+              <span class="truncate text-slate-500 dark:text-slate-400" title="{{ position.name }}">{{ position.name }}</span>
+              {% endif %}
+            </label>
+          </td>
+          <td class="hidden whitespace-nowrap py-2 pr-4 text-slate-500 md:table-cell dark:text-slate-400">
+            {{ position.first_purchase.strftime("%-d %b %Y") }}
+          </td>
+          <td class="hidden whitespace-nowrap py-2 pr-4 text-right tabular-nums md:table-cell">
+            {% if position.is_closed %}
+            <span class="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-500 dark:bg-slate-700/60 dark:text-slate-400"
+                  title="Every share sold. Its history before the sale is still in the portfolio's comparison.">Sold out</span>
+            {% elif weights[position.ticker] is none %}
+            <span class="text-slate-400">N/A</span>
+            {% else %}
+            {{ weights[position.ticker] | format_ratio(1) }}%
+            {% endif %}
+          </td>
+          {# The figures: `…` until the first result arrives, a dash where the
+             position has none over this window. The tooltip says which days
+             they cover. #}
+          <td class="hidden whitespace-nowrap py-2 pr-4 text-right tabular-nums transition-opacity sm:table-cell [.htmx-request_&]:opacity-50"
+              :class="tone(ticker, 'percent')" :title="span(ticker)" x-text="cell(ticker, 'percent')">&hellip;</td>
+          <td class="hidden whitespace-nowrap py-2 pr-4 text-right tabular-nums transition-opacity sm:table-cell [.htmx-request_&]:opacity-50"
+              :class="tone(ticker, 'benchmark')" :title="span(ticker)" x-text="cell(ticker, 'benchmark')">&hellip;</td>
+          <td class="whitespace-nowrap py-2 pr-4 text-right font-medium tabular-nums transition-opacity [.htmx-request_&]:opacity-50"
+              :class="tone(ticker, 'difference')" :title="span(ticker)" x-text="cell(ticker, 'difference', ' pts')">&hellip;</td>
+          <td class="py-2 pr-4 text-right">
+            <button type="button" @click="only(ticker)"
+                    :aria-pressed="isOnly(ticker).toString()"
+                    :aria-label="`Compare only ${ticker}`"
+                    class="rounded-md border px-2 py-1 text-xs font-medium transition-colors"
+                    :class="isOnly(ticker) ? '{{ window_on }}' : '{{ window_off }}'">
+              Only
+            </button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <p class="border-t border-slate-200 px-4 py-2 text-xs text-slate-400 dark:border-slate-700">
+    Each row is that position alone: from the later of the start date and its first purchase, to today or the
+    day it was sold out, against the index over the same days.
+  </p>
+</div>
+
+<div x-show="!selected.length" x-cloak class="card p-6 text-sm text-slate-500 dark:text-slate-400">
+  Tick at least one position to compare it against the index.
+</div>
+
+{# Held at reduced opacity while a recompute is in flight, so the previous
+   answer stays readable instead of flashing to a spinner. #}
+<div id="benchmark-result" x-show="selected.length" class="transition-opacity [&.htmx-request]:opacity-50">
   <div class="card p-6 text-sm text-slate-500 dark:text-slate-400">
     {{ m.icon("spinner", "mr-2 inline h-4 w-4 animate-spin") }} Loading the comparison&hellip;
   </div>
+</div>
 </div>
 {% endif %}
 {% endblock %}
 
 {% block scripts %}
 <script src="/static/js/vendor/chart.umd.js"></script>
+<script src="/static/js/benchmark-view.js"></script>
 <script src="/static/js/benchmark-chart.js"></script>
 {% endblock %}

@@ -31,25 +31,41 @@
 </div>
 
 {% elif comparison is none or comparison.portfolio_percent is none %}
+{# Two different reasons there can be no figure: prices Yahoo would not serve,
+   or nothing held in the window at all - a position sold out before it
+   began. #}
 <div class="card p-6 text-sm text-slate-500 dark:text-slate-400">
-  Nothing to compare over that window &mdash; no holding was priced on any day in it.
   {% if comparison and comparison.missing %}
+  Nothing to compare over that window &mdash; no holding was priced on any day in it.
   Yahoo served no price history for {{ comparison.missing | join(", ") }}.
+  {% else %}
+  Nothing to compare over that window &mdash;
+  {{ "nothing was held" if whole else ("it was not held" if picked | length == 1 else "none of these was held") }}
+  on any day in it.
   {% endif %}
 </div>
 
 {% else %}
-{% if notice %}
+{% for notice in notices %}
 <div class="card mb-4 flex items-start gap-3 border-l-4 border-l-amber-400 p-4">
   {{ m.icon("info-circle", "h-5 w-5 shrink-0 text-amber-500") }}
   <p class="text-sm text-slate-700 dark:text-slate-200">{{ notice }}</p>
 </div>
-{% endif %}
+{% endfor %}
 
 {# --------------------------------------------------------- the two numbers #}
 <div class="mb-4 grid grid-cols-1 gap-4 md:grid-cols-3">
   <div class="card p-5">
-    <p class="text-xs uppercase tracking-wide text-slate-400">My portfolio</p>
+    {# What is being compared: My portfolio for all of it, otherwise the
+       positions picked - named when there are few, and one with the company
+       it is. The full list is in the tooltip when only a count fits. #}
+    <p class="text-xs uppercase tracking-wide text-slate-400"
+       {% if not whole and picked | length > 1 %}title="{{ picked | join(', ') }}"{% endif %}>
+      {{ label }}
+      {%- if not whole and picked | length == 1 and names.get(picked[0]) %}
+      <span class="normal-case tracking-normal">&middot; {{ names[picked[0]] }}</span>
+      {%- endif %}
+    </p>
     <p class="mt-1 text-4xl font-semibold tabular-nums {{ tone(comparison.portfolio_percent) }}">
       {{ signed(comparison.portfolio_percent) }}
     </p>
@@ -109,7 +125,11 @@
 <div class="card mb-4 p-4">
   <div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
     <h2 class="text-sm font-medium text-slate-700 dark:text-slate-200">
+      {% if comparison.sold_out_on %}
+      Growth from {{ comparison.start.strftime("%-d %b %Y") }} to {{ comparison.end.strftime("%-d %b %Y") }}, both from zero
+      {% else %}
       Growth since {{ comparison.start.strftime("%-d %b %Y") }}, both from zero
+      {% endif %}
     </h2>
     <p class="text-xs text-slate-400">Cumulative %, not annualised</p>
   </div>
@@ -120,6 +140,8 @@
               "portfolio": comparison.points | map(attribute="portfolio_percent") | map("round", 3) | list,
               "benchmark": comparison.points | map(attribute="benchmark_percent") | map("round", 3) | list,
               "value": comparison.points | map(attribute="portfolio_value_usd") | map("round", 2) | list,
+              "portfolio_label": label,
+              "value_label": "Portfolio value" if whole else "Value",
               "benchmark_label": comparison.benchmark_name,
             } | tojson }}'></canvas>
   </div>
@@ -133,7 +155,7 @@
       <dd class="mt-0.5 text-lg font-semibold tabular-nums">{{ comparison.start_value_usd | format_ratio }}</dd>
     </div>
     <div class="bg-white px-4 py-3 dark:bg-slate-800">
-      <dt class="text-xs uppercase tracking-wide text-slate-400">Value now</dt>
+      <dt class="text-xs uppercase tracking-wide text-slate-400">{{ "Value at end" if comparison.sold_out_on else "Value now" }}</dt>
       <dd class="mt-0.5 text-lg font-semibold tabular-nums">{{ comparison.end_value_usd | format_ratio }}</dd>
     </div>
     <div class="bg-white px-4 py-3 dark:bg-slate-800">
