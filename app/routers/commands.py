@@ -2,6 +2,7 @@ from fastapi import APIRouter, Form, Request
 
 from app.db.engine import get_engine
 from app.services import ingest_diagnostics, jobs, providers
+from app.services.filings_client import tickers_with_filings
 from app.services.ingestion import ingest_ticker
 from app.templating import templates
 
@@ -21,6 +22,7 @@ def commands_page(request: Request):
             # truth for it - the same one `is_source_available` enforces with.
             "source_options": {
                 "fallbacks": providers.FALLBACK_BY_SUFFIX,
+                "filed": tickers_with_filings(),
                 "labels": {name: providers.describe(name) for name in providers.DATA_SOURCES},
             },
         },

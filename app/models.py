@@ -323,6 +323,26 @@ class LotSale:
         return self.shares * self.price
 
 
+# How far along each part of the analysis framework is - a question, a heading,
+# a section - marked beside it on the pages that show it. A question is complete
+# once it has a prompt. Anything with parts under it is complete once all of
+# them are, empty while none has been started - as is anything with no parts at
+# all - and in progress in between. static/js/completion.js works out the same
+# again on a section page, as it is edited.
+COMPLETE = "complete"
+IN_PROGRESS = "in-progress"
+EMPTY = "empty"
+
+
+def _completion(parts) -> str:
+    statuses = list(parts)
+    if statuses and all(status == COMPLETE for status in statuses):
+        return COMPLETE
+    if all(status == EMPTY for status in statuses):
+        return EMPTY
+    return IN_PROGRESS
+
+
 @dataclass(frozen=True, slots=True)
 class FrameworkQuestion:
     """A question or task under one heading of the analysis framework."""
@@ -339,6 +359,10 @@ class FrameworkQuestion:
     created: datetime | None = None
     id: int | None = None
 
+    @property
+    def completion(self) -> str:
+        return COMPLETE if self.prompt else EMPTY
+
 
 @dataclass(frozen=True, slots=True)
 class FrameworkHeading:
@@ -351,6 +375,10 @@ class FrameworkHeading:
     id: int | None = None
     # Not a column: filled in, in order, when the framework is read as a whole.
     questions: tuple[FrameworkQuestion, ...] = ()
+
+    @property
+    def completion(self) -> str:
+        return _completion(question.completion for question in self.questions)
 
 
 @dataclass(frozen=True, slots=True)
@@ -377,6 +405,10 @@ class FrameworkSection:
     @property
     def answered_count(self) -> int:
         return sum(1 for heading in self.headings for question in heading.questions if question.answer)
+
+    @property
+    def completion(self) -> str:
+        return _completion(heading.completion for heading in self.headings)
 
 
 @dataclass(frozen=True, slots=True)

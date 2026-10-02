@@ -932,3 +932,111 @@ class TestPrompts:
             await ac.post(f"/analyses/questions/{framework.revenue}/prompt", data={"prompt": "Revenue, please."})
         assert self.prompt_of(conn, copy.id) == "Revenue in RMB, please."
         assert self.prompt_of(conn, framework.revenue) == "Revenue, please."
+
+
+# ------------------------------------------------------------------- completion
+
+
+def marks(body: str, level: str) -> list[str]:
+    """The status of every completion mark at `level` on the page, in document order."""
+    return re.findall(rf'data-completion="{level}" data-status="([a-z-]+)"', body)
+
+
+class TestCompletion:
+    """
+    Every question, heading and section is marked complete, in progress or
+    empty. A question is complete once it has a prompt; a heading once all its
+    questions are, and a section once all its headings are - empty while none
+    of them has been started, and in progress in between.
+    """
+
+    def completion(self, conn, section_id):
+        section = stored(conn, section_id)
+        return (
+            section.completion,
+            [heading.completion for heading in section.headings],
+            [[question.completion for question in heading.questions] for heading in section.headings],
+        )
+
+    def test_nothing_prompted_is_empty_all_the_way_up(self, conn, framework):
+        assert self.completion(conn, framework.economics) == (
+            "empty", ["empty", "empty"], [["empty", "empty"], ["empty"]],
+        )
+
+    def test_one_prompt_puts_its_heading_and_section_in_progress(self, conn, framework):
+        framework_repo.save_prompt(conn, framework.revenue, "What was revenue last year?")
+        assert self.completion(conn, framework.economics) == (
+            "in-progress", ["in-progress", "empty"], [["complete", "empty"], ["empty"]],
+        )
+
+    def test_a_heading_is_complete_once_all_its_questions_are(self, conn, framework):
+        framework_repo.save_prompt(conn, framework.revenue, "What was revenue last year?")
+        framework_repo.save_prompt(conn, framework.margin, "What was the operating margin?")
+        assert self.completion(conn, framework.economics) == (
+            "in-progress", ["complete", "empty"], [["complete", "complete"], ["empty"]],
+        )
+
+    def test_a_section_is_complete_once_all_its_headings_are(self, conn, framework):
+        for question in (framework.revenue, framework.margin, framework.cyclical):
+            framework_repo.save_prompt(conn, question, "Answer this, please.")
+        assert self.completion(conn, framework.economics) == (
+            "complete", ["complete", "complete"], [["complete", "complete"], ["complete"]],
+        )
+
+    def test_an_emptied_prompt_is_empty_again(self, conn, framework):
+        framework_repo.save_prompt(conn, framework.cyclical, "How cyclical is demand?")
+        framework_repo.save_prompt(conn, framework.cyclical, None)
+        assert self.completion(conn, framework.economics)[0] == "empty"
+
+    def test_with_nothing_under_it_there_is_nothing_complete(self, conn, framework):
+        """A heading with no questions yet is empty - and so keeps its section from being complete."""
+        for question in (framework.revenue, framework.margin, framework.cyclical):
+            framework_repo.save_prompt(conn, question, "Answer this, please.")
+        framework_repo.insert_heading(conn, framework.economics, "Moat")
+        assert self.completion(conn, framework.economics) == (
+            "in-progress", ["complete", "complete", "empty"], [["complete", "complete"], ["complete"], []],
+        )
+        assert stored(conn, framework.management).completion == "empty"
+
+    async def test_each_tile_marks_its_section(self, client, conn, framework):
+        framework_repo.save_prompt(conn, framework.revenue, "What was revenue last year?")
+        async with client as ac:
+            body = (await ac.get("/analyses/framework")).text
+        assert marks(body, "section") == ["in-progress", "empty", "empty"]
+        assert "A question is complete once it has a prompt" in body
+
+    async def test_a_section_page_marks_the_section_its_headings_and_their_questions(
+        self, client, conn, framework
+    ):
+        framework_repo.save_prompt(conn, framework.revenue, "What was revenue last year?")
+        framework_repo.save_prompt(conn, framework.margin, "What was the operating margin?")
+        async with client as ac:
+            body = (await ac.get(f"/analyses/framework/{framework.economics}")).text
+        assert marks(body, "section") == ["in-progress"]
+        assert marks(body, "heading") == ["complete", "empty"]
+        assert marks(body, "question") == ["complete", "complete", "empty"]
+        # What static/js/completion.js keeps them current from, as prompts are saved.
+        assert body.count("data-prompt-filled>") == 2
+        assert "/static/js/completion.js" in body
+
+    async def test_a_business_analysis_is_marked_by_its_own_prompts(self, client, conn, framework):
+        framework_repo.save_prompt(conn, framework.cyclical, "How cyclical is demand?")
+        apple = analyses_repo.create(conn, "AAPL", "Apple Inc.")
+        section = framework_repo.fetch_framework(conn, apple)[0]
+        framework_repo.save_prompt(conn, section.headings[0].questions[0].id, "Revenue in RMB, please.")
+        async with client as ac:
+            tiles = (await ac.get(f"/analyses/{apple}")).text
+            page = (await ac.get(f"/analyses/{apple}/{section.id}")).text
+        assert marks(tiles, "section") == ["in-progress", "empty", "empty"]
+        assert marks(page, "heading") == ["in-progress", "complete"]
+        assert marks(page, "question") == ["complete", "empty", "complete"]
+        # The template has only the prompt it was given.
+        assert stored(conn, framework.economics).headings[0].completion == "empty"
+
+    async def test_a_new_heading_and_a_new_question_start_out_empty(self, client, framework):
+        async with client as ac:
+            card = await ac.post(f"/analyses/sections/{framework.economics}/headings", data={"title": "Moat"})
+            row = await ac.post(f"/analyses/headings/{framework.figures}/questions", data={"text": "Gross margin"})
+        assert marks(card.text, "heading") == ["empty"]
+        assert marks(row.text, "question") == ["empty"]
+        assert "data-prompt-filled>" not in row.text
