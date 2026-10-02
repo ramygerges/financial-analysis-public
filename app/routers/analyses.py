@@ -20,7 +20,9 @@ to, which is what keeps the two behaving identically.
 Edits arrive in two shapes and are answered in kind. Renaming is posted by the
 click-to-edit text (static/js/inline-edit.js), and a question's prompt by its
 own box (static/js/prompts.js); both are answered with JSON: the value as
-stored, which is what the page then shows. Adding and removing are htmx
+stored, which is what the page then shows. An answer, saved as it is typed
+(static/js/answers.js), is answered with JSON too: the answer rendered from
+Markdown, which its box shows once it is left. Adding and removing are htmx
 requests answered with HTML - the new card or row to insert, or nothing, which
 htmx swaps in for the one removed.
 
@@ -32,13 +34,14 @@ on the clipboard (static/js/copy-prompts.js).
 from dataclasses import replace
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from sqlalchemy.exc import IntegrityError
 
 from app.db.engine import get_connection
 from app.db.repositories import analyses as analyses_repo
 from app.db.repositories import companies as companies_repo
 from app.db.repositories import framework as framework_repo
+from app.services import markdown
 from app.services.combined_prompt import combined_prompt
 from app.templating import templates
 
@@ -400,7 +403,8 @@ def analysis_answer_save(question_id: int, answer: str = Form(default=""), conn=
     Saves what is written under one of a business analysis's questions, sent by
     its answer box as it is typed (static/js/answers.js). Kept as written - an
     answer can run to paragraphs, so its line breaks stay - and only trimmed at
-    the ends; an emptied box stores nothing.
+    the ends; an emptied box stores nothing. Answers with it rendered from
+    Markdown (app/services/markdown.py), which the box shows once it is left.
     """
     exists, analysis_id = framework_repo.question_scope(conn, question_id)
     if not exists:
@@ -411,7 +415,7 @@ def analysis_answer_save(question_id: int, answer: str = Form(default=""), conn=
     if len(answer) > MAX_ANSWER:
         raise HTTPException(400, f"The answer is too long - keep it under {MAX_ANSWER:,} characters.")
     framework_repo.save_answer(conn, question_id, answer or None)
-    return Response(status_code=204)
+    return {"html": markdown.to_html(answer)}
 
 
 @router.post("/analyses/questions/{question_id}/delete", name="analysis_question_delete")

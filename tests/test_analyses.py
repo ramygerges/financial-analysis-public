@@ -9,6 +9,7 @@ would leave something nameless behind - and the starting framework the
 migration writes, which a real database only ever gets once.
 """
 
+import json
 import re
 from dataclasses import replace
 from types import SimpleNamespace
@@ -526,6 +527,11 @@ def shape(sections):
     ]
 
 
+def answer_box(body: str) -> dict:
+    """What the first answer box on a page starts with: its `answerBox({...})`, read back from the JSON."""
+    return json.loads(re.search(r"answerBox\((\{.*?\})\)'", body, re.S).group(1))
+
+
 def analysis_id_from(response) -> int:
     assert response.status_code == 303, response.text[:300]
     found = re.fullmatch(r"http://test/analyses/(\d+)", response.headers["location"])
@@ -656,10 +662,39 @@ class TestABusinessAnalysis:
                 f"/analyses/questions/{question.id}/answer", data={"answer": "  $2M\n\nUp from $1.5M <i>last</i> year  "}
             )
             page = (await ac.get(f"/analyses/{apple}/{section.id}")).text
-        assert saved.status_code == 204
         # Trimmed at the ends; the paragraph break inside is the writer's.
         assert framework_repo.fetch_question(conn, question.id).answer == "$2M\n\nUp from $1.5M <i>last</i> year"
-        assert ">$2M\n\nUp from $1.5M &lt;i&gt;last&lt;/i&gt; year</textarea>" in page
+        # Back in its box as written, to change; shown rendered, the HTML in it as text.
+        assert answer_box(page)["value"] == "$2M\n\nUp from $1.5M <i>last</i> year"
+        rendered = "<p>$2M</p>\n<p>Up from $1.5M &lt;i&gt;last&lt;/i&gt; year</p>\n"
+        assert saved.status_code == 200
+        assert saved.json() == {"html": rendered}
+        assert rendered in page
+
+    async def test_an_answer_pasted_as_markdown_shows_as_a_table(self, client, conn, apple):
+        question = self.first_question(conn, apple)
+        section = framework_repo.fetch_framework(conn, apple)[0]
+        pasted = "| Year | Revenue |\n|---|---:|\n| 2024 | **$391B** |"
+        async with client as ac:
+            saved = (await ac.post(f"/analyses/questions/{question.id}/answer", data={"answer": pasted})).json()
+            page = (await ac.get(f"/analyses/{apple}/{section.id}")).text
+        assert '<td style="text-align:right"><strong>$391B</strong></td>' in saved["html"]
+        assert saved["html"] in page
+        assert answer_box(page)["value"] == pasted
+
+    async def test_an_answer_shows_rendered_and_an_empty_one_as_its_box(self, client, conn, apple):
+        question = self.first_question(conn, apple)
+        section = framework_repo.fetch_framework(conn, apple)[0]
+        async with client as ac:
+            await ac.post(f"/analyses/questions/{question.id}/answer", data={"answer": "$2M"})
+            page = (await ac.get(f"/analyses/{apple}/{section.id}")).text
+        answered, *unanswered = re.findall(r"answerBox\(.*?</textarea>", page, re.S)
+        # Before Alpine starts, so neither flashes up first: the answer, not its box...
+        assert re.search(r'<div x-ref="display" :hidden="!showing"\s', answered)
+        assert re.search(r'<textarea [^>]*:hidden="showing" hidden', answered)
+        # ...and an unanswered question's box, ready to type in.
+        assert all(re.search(r'<div x-ref="display" :hidden="!showing" hidden', box) for box in unanswered)
+        assert all(re.search(r'<textarea [^>]*:hidden="showing"\s', box) for box in unanswered)
 
     async def test_an_emptied_answer_stores_nothing(self, client, conn, apple):
         question = self.first_question(conn, apple)

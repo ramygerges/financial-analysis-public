@@ -19,6 +19,8 @@ dependencies = [
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
     "typer>=0.13",
+    # Renders the Markdown that analysis answers are pasted in as (app/services/markdown.py).
+    "markdown-it-py>=3.0",
 ]
 
 [project.optional-dependencies]

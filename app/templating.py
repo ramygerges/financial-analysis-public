@@ -3,7 +3,7 @@ from urllib.parse import urlencode
 
 from fastapi.templating import Jinja2Templates
 
-from app.services import price_gap
+from app.services import markdown, price_gap
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -78,4 +78,5 @@ templates.env.filters["format_price"] = format_price
 templates.env.filters["describe_gap"] = price_gap.describe
 templates.env.filters["plain_number"] = price_gap.plain_number
 templates.env.filters["rounded_price"] = price_gap.rounded_price
+templates.env.filters["markdown"] = markdown.to_html
 templates.env.globals["APP_VERSION"] = "2.0.0"

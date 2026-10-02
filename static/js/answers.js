@@ -12,6 +12,16 @@
  * by analysis_section.html) rather than a status under every box: "Saving",
  * then "Saved" for a moment - or, until a later save gets through, that
  * something has not been saved.
+ *
+ * A save is answered with the answer rendered from Markdown, and once the box
+ * is left that is shown in its place - a table pasted from an AI model reads
+ * as a table. Only once what is in the box has been saved, though: until then
+ * - a save still on its way, or one that failed - the box stays, so the page
+ * never shows an answer other than the one being written. Clicking the
+ * rendered answer opens the box again, as does reaching it with Tab - which
+ * is how the box was reached when it was always there. A click on a link in
+ * it opens the link instead, and a drag that selects some of it, to copy,
+ * leaves it be.
  */
 
 // How long typing has to pause before it is saved.
@@ -45,20 +55,50 @@ document.addEventListener('alpine:init', () => {
   });
 });
 
-// On the answer's <textarea>, prefilled with the saved answer:
-// x-data="answerBox(url)" @input="typed()" @blur="save()".
-function answerBox(url) {
+// Around the rendered answer (x-ref="display") and the <textarea> it is
+// written in (x-ref="box"), prefilled with the saved answer:
+// x-data="answerBox({ url, value })".
+function answerBox({ url, value }) {
   return {
-    saved: '',
+    // What is in the box, and what was last saved - which the rendered
+    // answer is of.
+    text: value,
+    saved: value,
+    editing: false,
     sending: false,
     again: false,
     pause: 0,
 
+    get showing() {
+      return !this.editing && this.text.trim() !== '' && this.text === this.saved;
+    },
+
     init() {
-      this.saved = this.$el.value;
       window.addEventListener('pagehide', () => {
-        if (this.$el.value !== this.saved) sendAnswer(url, this.$el.value, { keepalive: true });
+        if (this.text !== this.saved) sendAnswer(url, this.text, { keepalive: true });
       });
+    },
+
+    open(event) {
+      if (event.target.closest('a') || !window.getSelection().isCollapsed) return;
+      this.edit();
+    },
+
+    edit() {
+      this.editing = true;
+      this.$nextTick(() => {
+        const box = this.$refs.box;
+        box.focus();
+        box.setSelectionRange(box.value.length, box.value.length);
+        // Sizes the box to the answer it opens with, in browsers that need
+        // static/js/autogrow.js to do it.
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    },
+
+    leave() {
+      this.editing = false;
+      this.save();
     },
 
     typed() {
@@ -72,20 +112,25 @@ function answerBox(url) {
         this.again = true;
         return;
       }
-      const answer = this.$el.value;
+      const answer = this.text;
       if (answer === this.saved) return;
 
       this.sending = true;
       const store = Alpine.store('answers');
       store.started();
-      let ok = false;
+      let html = null;
       try {
-        ok = (await sendAnswer(url, answer)).ok;
+        const response = await sendAnswer(url, answer);
+        if (response.ok) html = (await response.json()).html;
       } catch {
         // Unreachable server: reported as a failed save.
       }
-      store.finished(ok);
-      if (ok) this.saved = answer;
+      store.finished(html !== null);
+      if (html !== null) {
+        // The server's own rendering, which is all the display ever holds.
+        this.$refs.display.innerHTML = html;
+        this.saved = answer;
+      }
       this.sending = false;
       if (this.again) {
         this.again = false;

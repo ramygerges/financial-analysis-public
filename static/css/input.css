@@ -72,6 +72,68 @@
   @apply rounded-xl bg-white shadow-sm ring-1 ring-slate-200 dark:bg-slate-800 dark:ring-slate-700;
 }
 
+/* An analysis's answer as the page shows it once written: Markdown rendered by
+   app/services/markdown.py (templates/partials/framework_question.html). The
+   elements it makes carry no classes, so they are styled here by what they
+   are - plainly, in the box's own size and colour, so an answer reads as the
+   page's text rather than a document set into it. A table wider than the
+   answer scrolls inside its `.answer-table` box. */
+@layer components {
+  .answer-text {
+    @apply text-sm break-words text-slate-900 dark:text-slate-100;
+
+    & > * + * {
+      @apply mt-2;
+    }
+    & :is(h1, h2, h3, h4, h5, h6) {
+      @apply font-semibold;
+    }
+    & :is(h1, h2) {
+      @apply text-base;
+    }
+    & ul {
+      @apply list-disc pl-5;
+    }
+    & ol {
+      @apply list-decimal pl-5;
+    }
+    & li + li,
+    & li > :is(ul, ol) {
+      @apply mt-0.5;
+    }
+    & a {
+      @apply text-brand-600 underline hover:text-brand-700 dark:text-brand-400 dark:hover:text-brand-300;
+    }
+    & code {
+      @apply rounded bg-slate-100 px-1 py-0.5 font-mono text-[0.8125rem] dark:bg-slate-700/60;
+    }
+    & pre {
+      @apply overflow-x-auto rounded-md bg-slate-100 p-2 dark:bg-slate-900/60;
+    }
+    & pre code {
+      @apply bg-transparent p-0;
+    }
+    & blockquote {
+      @apply border-l-2 border-slate-300 pl-3 text-slate-600 dark:border-slate-600 dark:text-slate-300;
+    }
+    & hr {
+      @apply border-slate-200 dark:border-slate-700;
+    }
+    & .answer-table {
+      @apply overflow-x-auto;
+    }
+    & table {
+      @apply border-collapse tabular-nums;
+    }
+    & :is(th, td) {
+      @apply border border-slate-200 px-2 py-1 text-left align-top dark:border-slate-700;
+    }
+    & th {
+      @apply bg-slate-50 font-semibold dark:bg-slate-900/40;
+    }
+  }
+}
+
 @theme {
   --color-brand-50: #eff6ff;
   --color-brand-100: #dbeafe;
