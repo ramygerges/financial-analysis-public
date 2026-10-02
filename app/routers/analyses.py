@@ -351,7 +351,9 @@ def analysis_question_add(
     if heading is None:
         raise HTTPException(404, "This heading no longer exists.")
     question = framework_repo.insert_question(conn, heading_id, _required(text, "The question", MAX_TEXT))
-    context = {"question": question, "saves_answers": _saves_answers(conn, heading.section_id)}
+    saves_answers = _saves_answers(conn, heading.section_id)
+    # Marked by the rule of the framework it was added to (app/models.py).
+    context = {"question": replace(question, in_analysis=saves_answers), "saves_answers": saves_answers}
     return templates.TemplateResponse(request, "partials/framework_question.html", context)
 
 

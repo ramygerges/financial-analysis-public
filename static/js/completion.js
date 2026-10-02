@@ -1,25 +1,36 @@
 /*
  * The completion marks on a framework section page (completion_mark in
  * templates/_macros.html), kept in step with the page as it is edited: a
- * question's as its prompt is saved or emptied, and its heading's and the
- * section's as questions and headings are added, removed and saved.
+ * question's as its prompt or answer is saved or emptied, and its heading's
+ * and the section's as questions and headings are added, removed and saved.
  *
  * The same rule as the server's (app/models.py), worked out again from the
- * page rather than asked for. A question is complete once it has a prompt -
- * its prompt box carries `data-prompt-filled` while it does. A heading, or the
- * section, is complete once everything under it is, empty while nothing under
- * it has been started - or there is nothing under it at all - and in progress
- * in between.
+ * page rather than asked for. On the template a question is complete once it
+ * has a prompt - its prompt box carries `data-prompt-filled` while it does. On
+ * a business analysis, whose answer boxes are marked `data-answer`, it needs an
+ * answer as well: empty until it is answered - the box carries
+ * `data-answer-filled` once one is saved - and in progress while it has an
+ * answer but no prompt. A heading, or the section, is complete once everything
+ * under it is, empty while nothing under it has been started - or there is
+ * nothing under it at all - and in progress in between.
  *
- * Every mark is worked out afresh whenever a prompt, a question or a heading
- * comes or goes. That is a few dozen elements, so it is not worth finding the
- * ones that changed.
+ * Every mark is worked out afresh whenever a prompt or an answer is saved or
+ * emptied, or a question or a heading comes or goes. That is a few dozen
+ * elements, so it is not worth finding the ones that changed.
  */
 
 function rolledUp(statuses) {
   if (statuses.length && statuses.every((status) => status === 'complete')) return 'complete';
   if (statuses.every((status) => status === 'empty')) return 'empty';
   return 'in-progress';
+}
+
+function questionStatus(question) {
+  const prompted = Boolean(question.querySelector('[data-prompt-filled]'));
+  const answer = question.querySelector('[data-answer]');
+  if (!answer) return prompted ? 'complete' : 'empty';
+  if (!answer.hasAttribute('data-answer-filled')) return 'empty';
+  return prompted ? 'complete' : 'in-progress';
 }
 
 // Shows `status` on the mark, and hands it back for the level above to count.
@@ -31,10 +42,7 @@ function setMark(mark, status) {
 function refreshCompletion() {
   const headings = [...document.querySelectorAll('[data-heading]')].map((heading) => {
     const questions = [...heading.querySelectorAll('[data-question]')].map((question) =>
-      setMark(
-        question.querySelector('[data-completion="question"]'),
-        question.querySelector('[data-prompt-filled]') ? 'complete' : 'empty',
-      ),
+      setMark(question.querySelector('[data-completion="question"]'), questionStatus(question)),
     );
     return setMark(heading.querySelector('[data-completion="heading"]'), rolledUp(questions));
   });
@@ -55,5 +63,5 @@ new MutationObserver((records) => {
   subtree: true,
   childList: true,
   attributes: true,
-  attributeFilter: ['data-prompt-filled'],
+  attributeFilter: ['data-prompt-filled', 'data-answer-filled'],
 });

@@ -82,9 +82,12 @@ def fetch_framework(conn: Connection, analysis_id: int | None = None) -> list[Fr
         else []
     )
 
+    # A business analysis's questions need an answer to be complete, the
+    # template's only a prompt (app/models.py).
+    in_analysis = analysis_id is not None
     questions = defaultdict(list)
     for row in question_rows:
-        question = row_to_model(row, FrameworkQuestion)
+        question = replace(row_to_model(row, FrameworkQuestion), in_analysis=in_analysis)
         questions[question.heading_id].append(question)
 
     headings = defaultdict(list)

@@ -40,7 +40,7 @@
     {{ m.icon("info-circle", "h-4 w-4 shrink-0") }}
     Click a section&rsquo;s name or description to edit it, or anywhere else on its tile to open it.
   </p>
-  {{ m.completion_legend() }}
+  {{ m.completion_legend(analysis is not none) }}
   {% endif %}
 </div>
 

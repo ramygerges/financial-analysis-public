@@ -948,9 +948,10 @@ def marks(body: str, level: str) -> list[str]:
 class TestCompletion:
     """
     Every question, heading and section is marked complete, in progress or
-    empty. A question is complete once it has a prompt; a heading once all its
-    questions are, and a section once all its headings are - empty while none
-    of them has been started, and in progress in between.
+    empty. A question is complete once it has a prompt - and on a business
+    analysis, an answer too; a heading once all its questions are, and a
+    section once all its headings are - empty while none of them has been
+    started, and in progress in between.
     """
 
     def completion(self, conn, section_id):
@@ -1022,19 +1023,91 @@ class TestCompletion:
         assert body.count("data-prompt-filled>") == 2
         assert "/static/js/completion.js" in body
 
-    async def test_a_business_analysis_is_marked_by_its_own_prompts(self, client, conn, framework):
+    @pytest.mark.parametrize(
+        ("prompt", "answer", "status"),
+        [
+            (None, None, "empty"),
+            ("What was revenue last year?", None, "empty"),
+            (None, "$2M", "in-progress"),
+            ("What was revenue last year?", "$2M", "complete"),
+        ],
+    )
+    def test_a_business_analysiss_question_needs_an_answer_as_well(self, prompt, answer, status):
+        """
+        Answering is the work done on a business analysis, so a question there
+        is empty until it is answered - whatever its prompt - and complete once
+        it has both. Answered without a prompt, it is in progress.
+        """
+        question = FrameworkQuestion(heading_id=1, text="Revenue", position=1, prompt=prompt, answer=answer,
+                                     in_analysis=True)
+        assert question.completion == status
+
+    def test_a_new_analysis_starts_out_empty_however_complete_its_prompts(self, conn, framework):
+        for question in (framework.revenue, framework.margin, framework.cyclical):
+            framework_repo.save_prompt(conn, question, "Answer this, please.")
+        apple = analyses_repo.create(conn, "AAPL", "Apple Inc.")
+        assert stored(conn, framework.economics).completion == "complete"
+        assert framework_repo.fetch_framework(conn, apple)[0].completion == "empty"
+
+    async def test_a_business_analysis_is_marked_by_its_answers(self, client, conn, framework):
+        framework_repo.save_prompt(conn, framework.revenue, "What was revenue last year?")
         framework_repo.save_prompt(conn, framework.cyclical, "How cyclical is demand?")
         apple = analyses_repo.create(conn, "AAPL", "Apple Inc.")
         section = framework_repo.fetch_framework(conn, apple)[0]
-        framework_repo.save_prompt(conn, section.headings[0].questions[0].id, "Revenue in RMB, please.")
+        (revenue, margin), (cyclical,) = [heading.questions for heading in section.headings]
         async with client as ac:
+            await ac.post(f"/analyses/questions/{revenue.id}/answer", data={"answer": "$2M"})
+            await ac.post(f"/analyses/questions/{margin.id}/answer", data={"answer": "22%"})
             tiles = (await ac.get(f"/analyses/{apple}")).text
             page = (await ac.get(f"/analyses/{apple}/{section.id}")).text
         assert marks(tiles, "section") == ["in-progress", "empty", "empty"]
-        assert marks(page, "heading") == ["in-progress", "complete"]
-        assert marks(page, "question") == ["complete", "empty", "complete"]
-        # The template has only the prompt it was given.
-        assert stored(conn, framework.economics).headings[0].completion == "empty"
+        assert marks(page, "heading") == ["in-progress", "empty"]
+        # Prompt and answer; an answer with no prompt; a prompt with no answer.
+        assert marks(page, "question") == ["complete", "in-progress", "empty"]
+        assert "A question is complete once it has a prompt and an answer" in tiles
+        assert "A question is complete once it has a prompt and an answer" in page
+        # The template is still marked by its prompts alone.
+        assert stored(conn, framework.economics).completion == "in-progress"
+        assert [h.completion for h in stored(conn, framework.economics).headings] == ["in-progress", "complete"]
+
+    async def test_answering_every_prompted_question_completes_the_section(self, client, conn, framework):
+        for question in (framework.revenue, framework.margin, framework.cyclical):
+            framework_repo.save_prompt(conn, question, "Answer this, please.")
+        apple = analyses_repo.create(conn, "AAPL", "Apple Inc.")
+        section = framework_repo.fetch_framework(conn, apple)[0]
+        questions = [question for heading in section.headings for question in heading.questions]
+        async with client as ac:
+            for question in questions:
+                await ac.post(f"/analyses/questions/{question.id}/answer", data={"answer": "Done."})
+            complete = framework_repo.fetch_framework(conn, apple)[0].completion
+            # An emptied answer stores nothing, and its question is empty again.
+            await ac.post(f"/analyses/questions/{questions[0].id}/answer", data={"answer": "  \n "})
+        assert complete == "complete"
+        again = framework_repo.fetch_framework(conn, apple)[0]
+        assert again.completion == "in-progress"
+        assert again.headings[0].questions[0].completion == "empty"
+
+    async def test_the_answer_boxes_say_which_are_answered(self, client, conn, framework):
+        """What static/js/completion.js keeps the marks current from, as answers are saved."""
+        apple = analyses_repo.create(conn, "AAPL", "Apple Inc.")
+        section = framework_repo.fetch_framework(conn, apple)[0]
+        framework_repo.save_answer(conn, section.headings[0].questions[1].id, "22%")
+        async with client as ac:
+            page = (await ac.get(f"/analyses/{apple}/{section.id}")).text
+            template = (await ac.get(f"/analyses/framework/{framework.economics}")).text
+        assert re.findall(r"\sdata-answer(\sdata-answer-filled)?\s", page) == ["", " data-answer-filled", ""]
+        assert "data-answer" not in template
+        assert "A question is complete once it has a prompt, and a heading" in template
+
+    async def test_a_question_added_to_an_analysis_is_marked_by_its_rule(self, client, conn, framework):
+        framework_repo.save_prompt(conn, framework.revenue, "What was revenue last year?")
+        apple = analyses_repo.create(conn, "AAPL", "Apple Inc.")
+        heading = framework_repo.fetch_framework(conn, apple)[0].headings[0]
+        async with client as ac:
+            row = await ac.post(f"/analyses/headings/{heading.id}/questions", data={"text": "Gross margin"})
+        assert marks(row.text, "question") == ["empty"]
+        assert re.search(r"\sdata-answer\s", row.text)
+        assert framework_repo.fetch_framework(conn, apple)[0].headings[0].questions[-1].in_analysis
 
     async def test_a_new_heading_and_a_new_question_start_out_empty(self, client, framework):
         async with client as ac:

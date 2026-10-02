@@ -324,11 +324,19 @@ class LotSale:
 
 
 # How far along each part of the analysis framework is - a question, a heading,
-# a section - marked beside it on the pages that show it. A question is complete
-# once it has a prompt. Anything with parts under it is complete once all of
-# them are, empty while none has been started - as is anything with no parts at
-# all - and in progress in between. static/js/completion.js works out the same
-# again on a section page, as it is edited.
+# a section - marked beside it on the pages that show it.
+#
+# A question on the TEMPLATE is complete once it has a prompt: writing the
+# prompts is the work done there. A question on a BUSINESS ANALYSIS is complete
+# once it has an answer as well - answering is the work done there, and its
+# prompts mostly arrive ready, copied from the template. So it is empty until it
+# is answered, whether or not it has a prompt, and in progress while it has an
+# answer but no prompt.
+#
+# Anything with parts under it is complete once all of them are, empty while
+# none has been started - as is anything with no parts at all - and in progress
+# in between. static/js/completion.js works out the same again on a section
+# page, as it is edited.
 COMPLETE = "complete"
 IN_PROGRESS = "in-progress"
 EMPTY = "empty"
@@ -358,10 +366,17 @@ class FrameworkQuestion:
     answer: str | None = None
     created: datetime | None = None
     id: int | None = None
+    # Not a column: whether the question is a business analysis's, whose
+    # completion needs an answer too. Filled in when the framework is read.
+    in_analysis: bool = False
 
     @property
     def completion(self) -> str:
-        return COMPLETE if self.prompt else EMPTY
+        if not self.in_analysis:
+            return COMPLETE if self.prompt else EMPTY
+        if not self.answer:
+            return EMPTY
+        return COMPLETE if self.prompt else IN_PROGRESS
 
 
 @dataclass(frozen=True, slots=True)
