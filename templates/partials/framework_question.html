@@ -103,10 +103,14 @@
       On a business analysis (`saves_answers`) the box holds the saved answer
       and saves itself as it is typed in (static/js/answers.js). On the
       template it is only there to show what an analysis will look like.
+
+      `data-answer` marks the box as one that counts towards the question's
+      completion, and `data-answer-filled` is there while an answer is saved -
+      what static/js/completion.js reads, as it does `data-prompt-filled`.
     #}
     {% if saves_answers %}
     <textarea name="answer" x-data='answerBox({{ url_for("analysis_answer_save", question_id=question.id) | string | tojson }})'
-              @input="typed()" @blur="save()"
+              @input="typed()" @blur="save()" data-answer{% if question.answer %} data-answer-filled{% endif %}
               aria-labelledby="question-{{ question.id }}" rows="1" data-autogrow
               class="mt-1.5 field-input field-sizing-content cursor-text resize-none">{{ question.answer or "" }}</textarea>
     {% else %}

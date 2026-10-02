@@ -85,7 +85,12 @@ function answerBox(url) {
         // Unreachable server: reported as a failed save.
       }
       store.finished(ok);
-      if (ok) this.saved = answer;
+      if (ok) {
+        this.saved = answer;
+        // Stored trimmed, and nothing at all when that leaves it empty.
+        // static/js/completion.js marks the question from this.
+        this.$el.toggleAttribute('data-answer-filled', Boolean(answer.trim()));
+      }
       this.sending = false;
       if (this.again) {
         this.again = false;
