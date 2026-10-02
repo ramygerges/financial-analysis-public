@@ -25,10 +25,9 @@
  * request sent with `keepalive`, which outlives the page - rather than lose a
  * prompt because the check was never clicked. Unless it has been emptied: a
  * prompt is only ever cleared on purpose, with the check.
+ *
+ * Copying is static/js/clipboard.js's, which the page loads first.
  */
-
-// How long the copy button shows a tick after copying.
-const COPIED_SHOWN_MS = 1500;
 
 function promptBox({ url, value }) {
   return {
@@ -124,16 +123,9 @@ function promptBox({ url, value }) {
     },
 
     async copy() {
-      try {
-        await navigator.clipboard.writeText(this.value);
-      } catch {
-        // The Clipboard API is missing outside a secure context - the app
-        // opened by address from another machine rather than as localhost -
-        // and can be refused outright. The older way works in both.
-        if (!copyBySelecting(this.value)) {
-          this.error = 'Could not copy - open the prompt and copy it from there.';
-          return;
-        }
+      if (!(await copyText(this.value))) {
+        this.error = 'Could not copy - open the prompt and copy it from there.';
+        return;
       }
       this.error = '';
       this.copied = true;
@@ -147,25 +139,4 @@ function promptBox({ url, value }) {
 
 function sendPrompt(url, prompt, options = {}) {
   return fetch(url, { method: 'POST', body: new URLSearchParams({ prompt }), ...options });
-}
-
-// Copies by selecting the text in an unseen box and asking for a copy, then
-// hands the focus back to wherever it was. Whether it worked.
-function copyBySelecting(text) {
-  const focused = document.activeElement;
-  const scratch = document.createElement('textarea');
-  scratch.value = text;
-  scratch.readOnly = true;
-  Object.assign(scratch.style, { position: 'fixed', top: '0', opacity: '0' });
-  document.body.append(scratch);
-  scratch.select();
-  let copied = false;
-  try {
-    copied = document.execCommand('copy');
-  } catch {
-    // Reported as not copied.
-  }
-  scratch.remove();
-  focused?.focus({ preventScroll: true });
-  return copied;
 }

@@ -197,6 +197,43 @@
 {%- endmacro %}
 
 {#
+  A button that copies a business analysis's prompts - a section's, or one
+  heading's - as one message for an AI model that names the company. `url` is
+  where the message is read from when the button is clicked, as plain text
+  (static/js/copy-prompts.js, which the page has to load). `what` names what it
+  copies, for its tip and for screen readers. With a `label` it is a labelled
+  button; without one, an icon whose tip appears after a hover.
+
+  A note drops down beneath it when the copy fails, saying why - with a link
+  to the message itself when the browser would not take it.
+#}
+{% macro copy_prompts_button(url, what, label=none) -%}
+<span class="relative inline-flex shrink-0" x-data='copyPrompts({{ url | string | tojson }})'
+      @click.outside="dismiss()" @keydown.escape.window="dismiss()">
+  <button type="button" @click="copy()" :disabled="copying" aria-label="Copy {{ what }}"
+          {%- if label %}
+          class="btn-secondary !py-1.5 !text-xs"
+          {%- else %}
+          class="group/tip relative inline-flex shrink-0 cursor-pointer items-center rounded-md p-1 text-slate-400 transition-colors hover:text-slate-600 disabled:opacity-50 dark:text-slate-500 dark:hover:text-slate-300"
+          {%- endif %}>
+    <span :hidden="copied" class="inline-flex">{{ icon("copy", "h-4 w-4" if not label else "h-3.5 w-3.5") }}</span>
+    <span hidden :hidden="!copied" class="inline-flex text-emerald-600 dark:text-emerald-400">{{ icon("check", "h-4 w-4" if not label else "h-3.5 w-3.5") }}</span>
+    {%- if label %}
+    <span x-text='copied ? "Copied" : {{ label | tojson }}'>{{ label }}</span>
+    {%- else %}
+    {{ hover_tip("Copy " ~ what) }}
+    {%- endif %}
+  </button>
+  <span role="status" class="sr-only" x-text="copied ? 'Copied' : ''"></span>
+  <span x-show="error" x-cloak role="alert"
+        class="absolute right-0 top-full z-30 mt-1.5 w-72 rounded-lg bg-rose-600 px-3 py-2 text-left text-xs font-normal text-white shadow-lg">
+    <span x-text="error"></span>
+    <a x-show="refused" :href="url" target="_blank" rel="noopener" class="font-medium underline">Open them as text</a>
+  </span>
+</span>
+{%- endmacro %}
+
+{#
   How far along a question, heading or section of the analysis framework is
   (`completion` on its model, app/models.py): a green check once complete, a
   half-filled yellow circle while in progress, an open red one while empty.

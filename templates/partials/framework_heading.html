@@ -35,6 +35,10 @@
       {{ m.inline_edit(url_for('analysis_heading_edit', heading_id=heading.id), "title", heading.title,
                        display_id="heading-" ~ heading.id) }}
     </h2>
+    {# A business analysis's only: the template has no company for its prompts to name. #}
+    {% if saves_answers %}
+    {{ m.copy_prompts_button(url_for('analysis_heading_prompts', heading_id=heading.id), "this heading's prompts") }}
+    {% endif %}
     {{ m.remove_button(url_for('analysis_heading_delete', heading_id=heading.id), "this heading and its questions", "[data-heading]") }}
   </div>
 

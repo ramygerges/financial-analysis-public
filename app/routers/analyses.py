@@ -23,16 +23,23 @@ own box (static/js/prompts.js); both are answered with JSON: the value as
 stored, which is what the page then shows. Adding and removing are htmx
 requests answered with HTML - the new card or row to insert, or nothing, which
 htmx swaps in for the one removed.
+
+A business analysis's prompts can also be read as plain text, a section's or a
+heading's at once, addressed to its company - the message its copy buttons put
+on the clipboard (static/js/copy-prompts.js).
 """
 
+from dataclasses import replace
+
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from sqlalchemy.exc import IntegrityError
 
 from app.db.engine import get_connection
 from app.db.repositories import analyses as analyses_repo
 from app.db.repositories import companies as companies_repo
 from app.db.repositories import framework as framework_repo
+from app.services.combined_prompt import combined_prompt
 from app.templating import templates
 
 router = APIRouter()
@@ -412,3 +419,49 @@ def analysis_question_delete(question_id: int, conn=Depends(get_connection)):
     """Answers with nothing, which htmx swaps in for the row."""
     framework_repo.delete_question(conn, question_id)
     return HTMLResponse("")
+
+
+# -------------------------------------------------------------- copying prompts
+
+
+def _business_section(conn, section_id: int):
+    """
+    A business analysis's section, whole - its headings and their questions -
+    and the analysis it belongs to. The template's sections name no company,
+    so they have no message to copy.
+    """
+    stored = framework_repo.fetch_section(conn, section_id)
+    if stored is None:
+        raise HTTPException(404, "This section no longer exists.")
+    if stored.analysis_id is None:
+        raise HTTPException(400, "The template names no company - copy its prompts from a business analysis.")
+    analysis = analyses_repo.fetch(conn, stored.analysis_id)
+    section = next(s for s in framework_repo.fetch_framework(conn, stored.analysis_id) if s.id == section_id)
+    return analysis, section
+
+
+def _prompts_text(analysis, section) -> PlainTextResponse:
+    if not section.question_count:
+        raise HTTPException(400, "There are no questions here to copy yet.")
+    return PlainTextResponse(combined_prompt(analysis, section))
+
+
+@router.get("/analyses/sections/{section_id}/prompts", name="analysis_section_prompts")
+def analysis_section_prompts(section_id: int, conn=Depends(get_connection)):
+    """
+    Every prompt in one of a business analysis's sections, as one message for
+    an AI model that names the company (app/services/combined_prompt.py). Read
+    when its copy button is clicked, so a prompt changed a moment ago is in it.
+    """
+    return _prompts_text(*_business_section(conn, section_id))
+
+
+@router.get("/analyses/headings/{heading_id}/prompts", name="analysis_heading_prompts")
+def analysis_heading_prompts(heading_id: int, conn=Depends(get_connection)):
+    """The same message as the section's, with only this heading's prompts in it."""
+    heading = framework_repo.fetch_heading(conn, heading_id)
+    if heading is None:
+        raise HTTPException(404, "This heading no longer exists.")
+    analysis, section = _business_section(conn, heading.section_id)
+    only = replace(section, headings=tuple(h for h in section.headings if h.id == heading_id))
+    return _prompts_text(analysis, only)

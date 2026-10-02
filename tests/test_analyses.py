@@ -10,6 +10,7 @@ migration writes, which a real database only ever gets once.
 """
 
 import re
+from dataclasses import replace
 from types import SimpleNamespace
 
 import httpx
@@ -23,6 +24,8 @@ from app.db.repositories import analyses as analyses_repo
 from app.db.repositories import framework as framework_repo
 from app.db.tables import framework_sections
 from app.main import app as fastapi_app
+from app.models import Analysis, FrameworkHeading, FrameworkQuestion, FrameworkSection
+from app.services.combined_prompt import combined_prompt
 
 MIGRATION = migrations.MIGRATIONS_DIR / "006_add_analysis_framework.sql"
 
@@ -1040,3 +1043,163 @@ class TestCompletion:
         assert marks(card.text, "heading") == ["empty"]
         assert marks(row.text, "question") == ["empty"]
         assert "data-prompt-filled>" not in row.text
+
+
+# -------------------------------------------------------------- copying prompts
+
+
+class TestCombinedPrompt:
+    """
+    A section's prompts - or one heading's - as one message for an AI model,
+    addressed to the company: what its copy buttons put on the clipboard.
+    """
+
+    ROCE = (
+        "Please calculate the average and median ROCE during the last 5 years.\n\n"
+        "When calculating the ROCE, generate both cash and ex-cash figures."
+    )
+
+    @pytest.fixture
+    def pop_mart(self, conn, framework):
+        return analyses_repo.create(conn, "9992.HK", "Pop Mart")
+
+    def section(self, conn, analysis_id):
+        return framework_repo.fetch_framework(conn, analysis_id)[0]
+
+    def test_it_names_the_company_and_asks_every_question_under_its_heading(self, conn, pop_mart):
+        section = self.section(conn, pop_mart)
+        framework_repo.save_prompt(conn, section.headings[0].questions[1].id, self.ROCE)
+        text = combined_prompt(analyses_repo.fetch(conn, pop_mart), self.section(conn, pop_mart))
+        assert text == (
+            "Answer each of the following prompts for Pop Mart (ticker 9992.HK).\n"
+            "Use the latest annual and interim reports, say which fiscal period each figure is from, "
+            "and number your answers to match.\n"
+            "\n"
+            "## Business Economics\n"
+            "What the business earns on its capital.\n"
+            "\n"
+            "### Financial Information\n"
+            "\n"
+            "1. Revenue (latest fiscal year)\n"
+            "\n"
+            # The prompt rather than the question, its second paragraph kept
+            # inside the item.
+            "2. Please calculate the average and median ROCE during the last 5 years.\n"
+            "\n"
+            "   When calculating the ROCE, generate both cash and ex-cash figures.\n"
+            "\n"
+            "### Resilience\n"
+            "\n"
+            # Numbered straight through, not from 1 under each heading.
+            "3. How cyclical is demand?\n"
+        )
+
+    def test_a_company_with_no_ticker_is_named_alone(self, conn, framework):
+        beta = analyses_repo.create(conn, None, "Beta Corp")
+        text = combined_prompt(analyses_repo.fetch(conn, beta), self.section(conn, beta))
+        assert text.startswith("Answer each of the following prompts for Beta Corp.\n")
+
+    def test_one_prompt_is_asked_as_one(self, conn, pop_mart):
+        section = self.section(conn, pop_mart)
+        only = replace(section, headings=section.headings[1:])
+        text = combined_prompt(analyses_repo.fetch(conn, pop_mart), only)
+        assert text.startswith("Answer the following prompt for Pop Mart (ticker 9992.HK).\n")
+        assert "number your answers" not in text
+        assert text.endswith("### Resilience\n\n1. How cyclical is demand?\n")
+
+    def test_a_heading_with_no_questions_is_left_out(self, conn, pop_mart):
+        framework_repo.insert_heading(conn, self.section(conn, pop_mart).id, "Moat")
+        text = combined_prompt(analyses_repo.fetch(conn, pop_mart), self.section(conn, pop_mart))
+        assert "Moat" not in text
+
+    def test_later_numbers_keep_their_lines_in_line(self):
+        """Item 10's marker is a character wider than item 9's, and so is the indent under it."""
+        heading = FrameworkHeading(section_id=1, title="Many", position=1, questions=tuple(
+            FrameworkQuestion(heading_id=1, text=f"Question {n}", prompt="First line\nSecond line", position=n)
+            for n in range(1, 11)
+        ))
+        section = FrameworkSection(title="Lots", position=1, headings=(heading,))
+        text = combined_prompt(Analysis(company_name="Acme"), section)
+        assert "9. First line\n   Second line\n" in text
+        assert "10. First line\n    Second line\n" in text
+
+
+class TestCopyingPrompts:
+    @pytest.fixture
+    def pop_mart(self, conn, framework):
+        return analyses_repo.create(conn, "9992.HK", "Pop Mart")
+
+    def section(self, conn, analysis_id):
+        return framework_repo.fetch_framework(conn, analysis_id)[0]
+
+    async def test_a_section_reads_as_plain_text(self, client, conn, pop_mart):
+        section = self.section(conn, pop_mart)
+        async with client as ac:
+            response = await ac.get(f"/analyses/sections/{section.id}/prompts")
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "text/plain; charset=utf-8"
+        assert response.text == combined_prompt(analyses_repo.fetch(conn, pop_mart), section)
+
+    async def test_a_heading_reads_as_its_own_prompts_alone(self, client, conn, pop_mart):
+        figures, resilience = self.section(conn, pop_mart).headings
+        async with client as ac:
+            response = await ac.get(f"/analyses/headings/{figures.id}/prompts")
+        assert response.status_code == 200
+        assert "## Business Economics\n" in response.text
+        assert "### Financial Information\n\n1. Revenue (latest fiscal year)\n\n2. Operating margin\n" in response.text
+        assert resilience.title not in response.text
+
+    async def test_it_has_a_prompt_saved_after_the_page_was_loaded(self, client, conn, pop_mart):
+        question = self.section(conn, pop_mart).headings[1].questions[0]
+        async with client as ac:
+            await ac.post(f"/analyses/questions/{question.id}/prompt", data={"prompt": "How cyclical, and why?"})
+            response = await ac.get(f"/analyses/headings/{question.heading_id}/prompts")
+        assert response.text.endswith("1. How cyclical, and why?\n")
+
+    async def test_the_template_has_no_company_to_name(self, client, framework):
+        async with client as ac:
+            section = await ac.get(f"/analyses/sections/{framework.economics}/prompts")
+            heading = await ac.get(f"/analyses/headings/{framework.figures}/prompts")
+        assert section.status_code == heading.status_code == 400
+        assert section.json()["detail"] == "The template names no company - copy its prompts from a business analysis."
+
+    async def test_with_no_questions_there_is_nothing_to_copy(self, client, conn, pop_mart):
+        empty = framework_repo.insert_heading(conn, self.section(conn, pop_mart).id, "Moat")
+        runway = framework_repo.fetch_framework(conn, pop_mart)[2]
+        async with client as ac:
+            heading = await ac.get(f"/analyses/headings/{empty.id}/prompts")
+            section = await ac.get(f"/analyses/sections/{runway.id}/prompts")
+        assert heading.status_code == section.status_code == 400
+        assert heading.json()["detail"] == "There are no questions here to copy yet."
+
+    async def test_something_missing_is_a_404(self, client, framework):
+        async with client as ac:
+            section = await ac.get("/analyses/sections/999999/prompts")
+            heading = await ac.get("/analyses/headings/999999/prompts")
+        assert section.status_code == heading.status_code == 404
+
+    async def test_an_analysis_offers_to_copy_the_section_and_each_heading(self, client, conn, pop_mart):
+        section = self.section(conn, pop_mart)
+        async with client as ac:
+            body = (await ac.get(f"/analyses/{pop_mart}/{section.id}")).text
+        assert re.findall(r'copyPrompts\("([^"]+)"\)', body) == [
+            f"http://test/analyses/sections/{section.id}/prompts",
+            *(f"http://test/analyses/headings/{heading.id}/prompts" for heading in section.headings),
+        ]
+        assert "Copy prompts" in body
+        assert "/static/js/clipboard.js" in body and "/static/js/copy-prompts.js" in body
+
+    async def test_the_template_offers_no_copying_of_its_prompts_at_once(self, client, framework):
+        async with client as ac:
+            body = (await ac.get(f"/analyses/framework/{framework.economics}")).text
+        assert "copyPrompts(" not in body
+        assert "/static/js/copy-prompts.js" not in body
+        # Each prompt's own copy button is still there, and needs the clipboard.
+        assert "/static/js/clipboard.js" in body
+
+    async def test_a_heading_added_to_an_analysis_comes_with_its_copy_button(self, client, conn, pop_mart):
+        section = self.section(conn, pop_mart)
+        async with client as ac:
+            card = await ac.post(f"/analyses/sections/{section.id}/headings", data={"title": "Moat"})
+        heading_id = int(re.search(r'data-order-id="(\d+)"', card.text).group(1))
+        assert f"/analyses/headings/{heading_id}/prompts" in card.text

@@ -40,6 +40,12 @@
   <div class="flex items-center gap-2.5">
     {{ m.completion_mark(section.completion, "section", "h-6 w-6") }}
     <h1 class="min-w-0 text-2xl font-semibold tracking-tight">{{ section.title }}</h1>
+    {# Only an analysis has a company for its prompts to name. #}
+    {% if business %}
+    <span class="ml-auto">
+      {{ m.copy_prompts_button(url_for('analysis_section_prompts', section_id=section.id), "this section's prompts", label="Copy prompts") }}
+    </span>
+    {% endif %}
   </div>
   {% if section.description %}
   <p class="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">{{ section.description }}</p>
@@ -47,7 +53,9 @@
   <p class="mt-3 flex items-center gap-1.5 text-xs text-slate-400 dark:text-slate-500">
     {{ m.icon("info-circle", "h-4 w-4 shrink-0") }}
     {% if saves_answers %}
-    Answers save as you type. Click a heading or a question to edit it.
+    Answers save as you type. Click a heading or a question to edit it. Copy prompts copies the section&rsquo;s
+    prompts as one message for {{ analysis.company_name }}, to paste into an AI model &mdash; the copy button on a
+    heading copies just its own.
     {% else %}
     Click a heading or a question to edit it. Prompts saved here are copied into each new analysis; the answer boxes are part of the template, so nothing typed in them is saved.
     {% endif %}
@@ -127,7 +135,9 @@
 <script src="/static/js/autogrow.js"></script>
 <script src="/static/js/inline-edit.js"></script>
 <script src="/static/js/reorder.js"></script>
+<script src="/static/js/clipboard.js"></script>
 <script src="/static/js/prompts.js"></script>
 <script src="/static/js/completion.js"></script>
-{% if saves_answers %}<script src="/static/js/answers.js"></script>{% endif %}
+{% if saves_answers %}<script src="/static/js/answers.js"></script>
+<script src="/static/js/copy-prompts.js"></script>{% endif %}
 {% endblock %}
