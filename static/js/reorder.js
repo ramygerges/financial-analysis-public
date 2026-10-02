@@ -121,8 +121,10 @@ function reorderable(url, field) {
       const onGrip = Boolean(event.target.closest('[data-drag-handle]'));
       if (!onGrip) {
         // Whatever in the row already does something when pressed keeps
-        // doing it: the text (click to edit), its remove button, the answer box.
-        if (event.target.closest('button, textarea, input, select, a')) return;
+        // doing it: the text (click to edit), its remove button, the answer -
+        // its box, or the answer rendered (`tabindex`), whose text can be
+        // selected to copy and which opens the box when clicked.
+        if (event.target.closest('button, textarea, input, select, a, [tabindex]')) return;
         // And off the grip, only a mouse drags. A finger or a pen on the rest
         // of the row is scrolling the page - which the grip's
         // `touch-action: none` alone opts out of.
