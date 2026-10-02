@@ -114,6 +114,11 @@ function answerBox({ url, value }) {
       }
       const answer = this.text;
       if (answer === this.saved) return;
+      // Found now, not after the wait: Alpine resolves $root and $refs from
+      // the element whose event led here - the box, whose own $el is not the
+      // one marked `data-answer`.
+      const root = this.$root;
+      const display = this.$refs.display;
 
       this.sending = true;
       const store = Alpine.store('answers');
@@ -128,8 +133,11 @@ function answerBox({ url, value }) {
       store.finished(html !== null);
       if (html !== null) {
         // The server's own rendering, which is all the display ever holds.
-        this.$refs.display.innerHTML = html;
+        display.innerHTML = html;
         this.saved = answer;
+        // Stored trimmed, and nothing at all when that leaves it empty.
+        // static/js/completion.js marks the question from this.
+        root.toggleAttribute('data-answer-filled', Boolean(answer.trim()));
       }
       this.sending = false;
       if (this.again) {

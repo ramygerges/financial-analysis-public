@@ -106,10 +106,15 @@
       AI model's copy button gives - in its place (`answer-text`, styled in
       static/css/input.css), and clicking it opens the box again. On the
       template it is only there to show what an analysis will look like.
+
+      `data-answer` marks the answer - the box and its rendering, together - as
+      one that counts towards the question's completion, and
+      `data-answer-filled` is there while an answer is saved - what
+      static/js/completion.js reads, as it does `data-prompt-filled`.
     #}
     {% if saves_answers %}
     <div x-data='answerBox({{ {"url": url_for("analysis_answer_save", question_id=question.id) | string, "value": question.answer or ""} | tojson }})'
-         class="mt-1.5">
+         data-answer{% if question.answer %} data-answer-filled{% endif %} class="mt-1.5">
       <div x-ref="display" :hidden="!showing"{% if not question.answer %} hidden{% endif %}
            @click="open($event)" @focus="if ($el.matches(':focus-visible')) edit()"
            tabindex="0" title="Click to edit" aria-labelledby="question-{{ question.id }}"

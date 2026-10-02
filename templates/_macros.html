@@ -258,10 +258,16 @@
 </span>
 {%- endmacro %}
 
-{# What the completion marks mean, for the top of a page that shows them. #}
-{% macro completion_legend() -%}
+{# What the completion marks mean, for the top of a page that shows them -
+   `business` on a business analysis's pages, whose questions need answering
+   too (app/models.py). #}
+{% macro completion_legend(business=false) -%}
 <p class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400 dark:text-slate-500">
+  {% if business %}
+  <span>A question is complete once it has a prompt and an answer, and a heading or section once everything in it is:</span>
+  {% else %}
   <span>A question is complete once it has a prompt, and a heading or section once everything in it is:</span>
+  {% endif %}
   <span class="inline-flex items-center gap-3">
     <span class="inline-flex items-center gap-1">{{ icon("check-circle", "h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400") }} Complete</span>
     <span class="inline-flex items-center gap-1">{{ icon("circle-half", "h-3.5 w-3.5 text-yellow-500 dark:text-yellow-400") }} In progress</span>
