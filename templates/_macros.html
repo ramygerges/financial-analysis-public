@@ -33,6 +33,10 @@
   <path d="m5 12.5 4.5 4.5L19 7" />
   {%- elif name == "check-circle" %}
   <circle cx="12" cy="12" r="9" /><path d="m8.5 12.5 2.5 2.5 4.5-5" />
+  {%- elif name == "circle" %}
+  <circle cx="12" cy="12" r="9" />
+  {%- elif name == "circle-half" %}
+  <circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" />
   {%- elif name == "x-circle" %}
   <circle cx="12" cy="12" r="9" /><path d="m9.5 9.5 5 5" /><path d="m14.5 9.5-5 5" />
   {%- elif name == "x-mark" %}
@@ -190,6 +194,43 @@
 {% macro hover_tip(text, side="left") -%}
 <span aria-hidden="true"
       class="pointer-events-none absolute {{ 'left-full ml-2' if side == 'right' else 'right-full mr-2' }} top-1/2 z-20 -translate-y-1/2 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-xs font-medium text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover/tip:opacity-100 group-hover/tip:delay-2000 group-focus-visible/tip:opacity-100 group-focus-visible/tip:delay-2000 in-data-dragging:hidden dark:bg-slate-600">{{ text }}</span>
+{%- endmacro %}
+
+{#
+  How far along a question, heading or section of the analysis framework is
+  (`completion` on its model, app/models.py): a green check once complete, a
+  half-filled yellow circle while in progress, an open red one while empty.
+
+  All three are drawn, and `data-status` picks the one that shows, so
+  static/js/completion.js keeps a section page's marks current by changing that
+  attribute alone. `level` - question, heading or section - is how it finds
+  them. `tip` is false where a stretched link lies over the mark, which would
+  never let the pointer reach it.
+#}
+{% macro completion_mark(status, level, cls="h-4 w-4", tip=true) -%}
+<span data-completion="{{ level }}" data-status="{{ status }}" class="group/mark group/tip relative inline-flex shrink-0">
+  <span class="hidden text-emerald-500 group-data-[status=complete]/mark:inline-flex dark:text-emerald-400">
+    {{ icon("check-circle", cls) }}<span class="sr-only">Complete</span>{% if tip %}{{ hover_tip("Complete", side="right") }}{% endif %}
+  </span>
+  <span class="hidden text-yellow-500 group-data-[status=in-progress]/mark:inline-flex dark:text-yellow-400">
+    {{ icon("circle-half", cls) }}<span class="sr-only">In progress</span>{% if tip %}{{ hover_tip("In progress", side="right") }}{% endif %}
+  </span>
+  <span class="hidden text-rose-500 group-data-[status=empty]/mark:inline-flex dark:text-rose-400">
+    {{ icon("circle", cls) }}<span class="sr-only">Empty</span>{% if tip %}{{ hover_tip("Empty", side="right") }}{% endif %}
+  </span>
+</span>
+{%- endmacro %}
+
+{# What the completion marks mean, for the top of a page that shows them. #}
+{% macro completion_legend() -%}
+<p class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400 dark:text-slate-500">
+  <span>A question is complete once it has a prompt, and a heading or section once everything in it is:</span>
+  <span class="inline-flex items-center gap-3">
+    <span class="inline-flex items-center gap-1">{{ icon("check-circle", "h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400") }} Complete</span>
+    <span class="inline-flex items-center gap-1">{{ icon("circle-half", "h-3.5 w-3.5 text-yellow-500 dark:text-yellow-400") }} In progress</span>
+    <span class="inline-flex items-center gap-1">{{ icon("circle", "h-3.5 w-3.5 text-rose-500 dark:text-rose-400") }} Empty</span>
+  </span>
+</p>
 {%- endmacro %}
 
 {#

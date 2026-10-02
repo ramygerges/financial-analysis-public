@@ -80,6 +80,10 @@
         <p class="mt-1 text-xs text-slate-400" x-show="source === 'fmp' && availableSources().length > 1" x-cloak>
           Default. Covers most markets, but only part of KOSDAQ.
         </p>
+        <p class="mt-1 text-xs text-amber-600 dark:text-amber-500" x-show="source === 'filings'" x-cloak>
+          Statements typed in from the company's own filings, kept in
+          data/filings. Financial metrics are computed from them.
+        </p>
         <p class="mt-1 text-xs text-amber-600 dark:text-amber-500" x-show="source === 'dart'" x-cloak>
           For Korean tickers FMP doesn't carry, e.g. 054950.KQ. Filings only, so
           financial metrics are computed from the statements and depreciation is

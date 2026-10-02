@@ -40,6 +40,7 @@
     {{ m.icon("info-circle", "h-4 w-4 shrink-0") }}
     Click a section&rsquo;s name or description to edit it, or anywhere else on its tile to open it.
   </p>
+  {{ m.completion_legend() }}
   {% endif %}
 </div>
 
@@ -75,6 +76,7 @@
   <div class="card relative flex flex-col gap-2 p-5 transition has-[a:hover]:-translate-y-0.5 has-[a:hover]:shadow-md"
        x-data="{ editors: 0 }" @edit-start="editors++" @edit-end="editors = Math.max(0, editors - 1)">
     <div class="flex items-start justify-between gap-3">
+      <span class="mt-0.5">{{ m.completion_mark(section.completion, "section", "h-5 w-5", tip=false) }}</span>
       <h2 class="min-w-0 flex-1 font-medium text-slate-900 dark:text-slate-100">
         {{ m.inline_edit(edit_url, "title", section.title, display_id="section-" ~ section.id ~ "-title", raise=true) }}
       </h2>

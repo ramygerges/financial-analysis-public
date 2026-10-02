@@ -21,6 +21,9 @@
     {{ m.icon("grip", "h-4 w-4") }}
     {{ m.hover_tip("Drag to move", side="right") }}
   </button>
+  {# Beside the whole of the question rather than its first line, so its text,
+     prompt and answer box all start in line. #}
+  <span class="mt-0.5 mr-1">{{ m.completion_mark(question.completion, "question") }}</span>
 
   <div class="min-w-0 flex-1">
     <div class="flex items-start gap-2">
@@ -42,8 +45,12 @@
       changes its words, so the server can show the right one before Alpine
       has started. `Boolean(value)`, because Alpine sets a boolean attribute
       for anything but null, undefined and false - an empty prompt included.
+
+      `data-prompt-filled` is there while a prompt is saved, which is what
+      static/js/completion.js watches to keep the completion marks current.
     #}
-    <div x-data='promptBox({{ {"url": url_for("analysis_prompt_save", question_id=question.id) | string, "value": question.prompt or ""} | tojson }})'>
+    <div x-data='promptBox({{ {"url": url_for("analysis_prompt_save", question_id=question.id) | string, "value": question.prompt or ""} | tojson }})'
+         :data-prompt-filled="Boolean(value)"{% if question.prompt %} data-prompt-filled{% endif %}>
       <button type="button" x-ref="enter" @click="edit()" :hidden="editing || Boolean(value)"{% if question.prompt %} hidden{% endif %}
               class="-mx-1 mt-1 inline-flex cursor-pointer items-center gap-1 rounded px-1 text-xs font-medium text-slate-400 transition-colors hover:text-brand-600 dark:text-slate-500 dark:hover:text-brand-400">
         {{ m.icon("plus", "h-3.5 w-3.5") }} Enter prompt

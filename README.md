@@ -45,6 +45,32 @@ each. Two things about it are deliberate:
 Hovering a Term gives the date the next lot turns long-term. Sorting by the
 column ranks positions by how much of each is long-term.
 
+### Transcribed filings
+
+Some companies no source here can read. SHEIN (0625.HK) listed in Hong Kong on
+1 September 2026, so its history is in a prospectus: FMP has its profile and no
+statements, Yahoo has part of it, and the HKEXnews reader only reads annual and
+interim reports. Its statements are typed in from the filings instead, into
+`data/filings/0625.HK.json`, and ingested like any other source:
+
+```bash
+python -m app.cli populate-ticker 0625.HK --period annual --source filings
+```
+
+The file holds the lines the filings print, in their own units, with the pages
+each period came from; the subtotals FMP itemises and the financial metrics are
+worked out from them. `tests/test_filings_client.py` reconciles every statement
+in every file - each against its own totals, and each period's opening cash
+against the last one's close - so a mistyped figure fails a test rather than
+reaching the database. The source is offered only for a ticker that has a file.
+
+What SHEIN has published: audited years 2023 to 2025, and Q1 and Q2 of 2025 and
+2026. Q2 is printed as a quarter for the income statement only; its cash flow is
+the half year less Q1. There is no balance sheet at 31 March or 30 June 2025,
+and no quarter of 2023 or 2024, nor Q3 or Q4 2025. Its convertible preferred
+shares are a liability in those statements until they converted at listing,
+which is why equity is a deficit and current liabilities jump in 2025.
+
 ### Comparing against the S&P 500
 
 The **vs S&P 500** page answers "have I beaten the market since I started", and
@@ -491,11 +517,13 @@ app/
     price_gap.py         how far a price is below a value, across currencies (pure)
     market_prices.py     today's price and exchange rates, for price_gap
     portfolio_refresh.py daily closes, FX and dividends for the portfolio
+    filings_client.py    statements transcribed into data/filings/, as a provider
     jobs.py              in-process job/progress tracking
   routers/               one module per page
   cli.py                 Typer commands
   static_files.py        the /static mount, revalidated on every load
 templates/               base, one per page, partials/ for htmx fragments
+data/filings/            statements typed in from filings, one JSON file per ticker
 tests/
   reference/             verbatim copies of the previous implementation, used
                          only to prove the rewrite produces identical output

@@ -15,7 +15,8 @@
  * `sources` is optional. When given, the component also owns the data-source
  * select: FMP is offered for every ticker as the primary source, and an exchange
  * suffix listed in `sources.fallbacks` adds its one alternative. So 054950.KQ
- * offers DART and 1346.HK offers FMP alone. Picking a stored company also
+ * offers DART and 1346.HK offers FMP alone. A ticker in `sources.filed` also
+ * offers the statements transcribed for it. Picking a stored company also
  * selects the provider it came from, so re-ingesting a DART ticker doesn't
  * quietly go to FMP and fail on a profile that doesn't exist there.
  *
@@ -38,11 +39,13 @@ function tickerSearch(endpoint, sources) {
     },
 
     /* FMP always, plus whatever fallbacks the exchange has, best first. An
-       exchange may name several - Hong Kong has two with different trade-offs. */
+       exchange may name several - Hong Kong has two with different trade-offs.
+       Transcribed filings last, for the tickers that have them. */
     availableSources() {
       if (!sources) return [];
       const fallbacks = sources.fallbacks[this.suffix()] || [];
-      return ['fmp', ...fallbacks];
+      const filed = (sources.filed || []).includes((this.ticker || '').trim().toUpperCase());
+      return ['fmp', ...fallbacks, ...(filed ? ['filings'] : [])];
     },
 
     sourceLabel(name) {

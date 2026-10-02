@@ -24,7 +24,10 @@ FMP = "fmp"
 DART = "dart"
 YAHOO = "yahoo"
 HKEX = "hkex"
-DATA_SOURCES = (FMP, DART, YAHOO, HKEX)
+# Statements typed in from a company's own filings (see `filings_client`). Not
+# an exchange fallback: it serves exactly the tickers it has a file for.
+FILINGS = "filings"
+DATA_SOURCES = (FMP, DART, YAHOO, HKEX, FILINGS)
 
 # FMP is the primary source for every ticker. Each exchange suffix may name ONE
 # fallback for the cases FMP doesn't carry - DART covers the Korean exchanges,
@@ -89,8 +92,11 @@ def available_sources(ticker: str) -> list[str]:
     FMP is always offered - it is the primary source and covers most markets,
     including part of every exchange that has a fallback. The fallback is added
     only where the exchange has one, so a Hong Kong ticker gets FMP alone.
+    Transcribed filings come last, and only for a ticker that has a file.
     """
-    return [FMP, *fallbacks_for(ticker)]
+    from app.services.filings_client import has_filings
+
+    return [FMP, *fallbacks_for(ticker), *([FILINGS] if has_filings(ticker) else [])]
 
 
 def is_source_available(ticker: str, source: str) -> bool:
@@ -123,6 +129,13 @@ async def open_provider(source: str = FMP):
     """Yield a configured `StatementProvider` for `source`, closing it on exit."""
     source = normalize_source(source)
     settings = get_settings()
+
+    if source == FILINGS:
+        from app.services.filings_client import FilingsClient
+
+        async with FilingsClient() as client:
+            yield client
+        return
 
     if source == HKEX:
         from app.services.hkex_client import HKEXClient
@@ -172,11 +185,13 @@ def describe(source: str) -> str:
         DART: "DART (금융감독원 전자공시시스템)",
         YAHOO: "Yahoo Finance",
         HKEX: "HKEXnews filings",
+        FILINGS: "Transcribed filings (data/filings)",
     }.get(source, source)
 
 
 __all__ = [
     "DART",
+    "FILINGS",
     "HKEX",
     "YAHOO",
     "DATA_SOURCES",
