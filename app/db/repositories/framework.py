@@ -261,6 +261,21 @@ def save_answer(conn: Connection, question_id: int, answer: str | None) -> int:
     return result.rowcount
 
 
+def set_monitored(conn: Connection, question_id: int, monitored: bool) -> int:
+    """
+    Marks the question to monitor, or stops monitoring it. Marking one that is
+    already marked keeps when it was first marked.
+    """
+    column = questions_table.c.monitored_at
+    result = conn.execute(
+        sa.update(questions_table)
+        .where(questions_table.c.id == question_id)
+        .values(monitored_at=sa.func.coalesce(column, sa.func.now()) if monitored else None)
+    )
+    conn.commit()
+    return result.rowcount
+
+
 def delete_question(conn: Connection, question_id: int) -> int:
     result = conn.execute(sa.delete(questions_table).where(questions_table.c.id == question_id))
     conn.commit()

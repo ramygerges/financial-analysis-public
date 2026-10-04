@@ -103,6 +103,9 @@
           </p>
           <p class="text-xs text-slate-400 dark:text-slate-500">
             {% if analysis.created %}Started {{ analysis.created.day }} {{ analysis.created.strftime("%b %Y") }}{% endif %}
+            {% if analysis.monitored_count %}
+            {% if analysis.created %}&middot; {% endif %}<span class="text-amber-600 dark:text-amber-400">{{ analysis.monitored_count }} to monitor</span>
+            {% endif %}
             {# The progress bar has no room on a phone; its words go here instead. #}
             <span class="sm:hidden">{% if analysis.created %}&middot; {% endif %}{{ analysis.answered_count }} of {{ analysis.question_count }} answered</span>
           </p>

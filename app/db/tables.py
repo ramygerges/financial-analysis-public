@@ -461,6 +461,9 @@ framework_questions = sa.Table(
     # What was written in answer - only ever on an analysis's questions, since
     # the template's answer boxes are not saved. NULL when there is none yet.
     sa.Column("answer", MEDIUMTEXT),
+    # When the question was marked to monitor (see migrations/010) - only ever
+    # on an analysis's questions. NULL while it is not monitored.
+    sa.Column("monitored_at", sa.DateTime),
     sa.Column("position", sa.Integer, nullable=False),
     sa.Column("created", sa.TIMESTAMP, server_default=sa.text("CURRENT_TIMESTAMP")),
 )

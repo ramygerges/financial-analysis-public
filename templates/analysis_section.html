@@ -56,7 +56,8 @@
     Answers save as you type. Click a heading or a question to edit it. Copy prompts copies the section&rsquo;s
     prompts as one message for {{ analysis.company_name }}, to paste into an AI model &mdash; the copy button on a
     heading copies just its own. Paste its answers from the model&rsquo;s own copy button and their tables and
-    formatting show once you click away.
+    formatting show once you click away. The flag beside a question lists it under To Monitor on
+    {{ analysis.company_name }}&rsquo;s page.
     {% else %}
     Click a heading or a question to edit it. Prompts saved here are copied into each new analysis; the answer boxes are part of the template, so nothing typed in them is saved.
     {% endif %}
@@ -140,5 +141,6 @@
 <script src="/static/js/prompts.js"></script>
 <script src="/static/js/completion.js"></script>
 {% if saves_answers %}<script src="/static/js/answers.js"></script>
-<script src="/static/js/copy-prompts.js"></script>{% endif %}
+<script src="/static/js/copy-prompts.js"></script>
+<script src="/static/js/monitor.js"></script>{% endif %}
 {% endblock %}

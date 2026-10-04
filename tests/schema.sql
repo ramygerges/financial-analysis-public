@@ -334,6 +334,7 @@ CREATE TABLE framework_questions (
     text TEXT NOT NULL,
     prompt TEXT,
     answer MEDIUMTEXT,
+    monitored_at DATETIME,
     position INT NOT NULL,
     created TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (heading_id) REFERENCES framework_headings(id) ON DELETE CASCADE,

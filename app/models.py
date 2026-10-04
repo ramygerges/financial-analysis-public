@@ -364,6 +364,9 @@ class FrameworkQuestion:
     # Only ever on a business analysis's questions: the template's answer boxes
     # are not saved.
     answer: str | None = None
+    # When it was marked to monitor, and None while it is not - also only ever
+    # on a business analysis's questions.
+    monitored_at: datetime | None = None
     created: datetime | None = None
     id: int | None = None
     # Not a column: whether the question is a business analysis's, whose
@@ -443,3 +446,4 @@ class Analysis:
     # Not columns: counted when the analyses are listed.
     question_count: int = 0
     answered_count: int = 0
+    monitored_count: int = 0

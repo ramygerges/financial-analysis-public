@@ -22,9 +22,10 @@ click-to-edit text (static/js/inline-edit.js), and a question's prompt by its
 own box (static/js/prompts.js); both are answered with JSON: the value as
 stored, which is what the page then shows. An answer, saved as it is typed
 (static/js/answers.js), is answered with JSON too: the answer rendered from
-Markdown, which its box shows once it is left. Adding and removing are htmx
-requests answered with HTML - the new card or row to insert, or nothing, which
-htmx swaps in for the one removed.
+Markdown, which its box shows once it is left. So is the flag that marks a
+question to monitor (static/js/monitor.js): with whether it now is. Adding and
+removing are htmx requests answered with HTML - the new card or row to insert,
+or nothing, which htmx swaps in for the one removed.
 
 A business analysis's prompts can also be read as plain text, a section's or a
 heading's at once, addressed to its company - the message its copy buttons put
@@ -242,14 +243,30 @@ def analysis_section_page(request: Request, section_id: int, conn=Depends(get_co
     return _section_page(request, framework_repo.fetch_framework(conn), section_id)
 
 
+def _monitored(sections) -> list[tuple]:
+    """
+    Every question marked to monitor, as (section, heading, question), in the
+    order the analysis has them - so the list reads like the analysis does.
+    """
+    return [
+        (section, heading, question)
+        for section in sections
+        for heading in section.headings
+        for question in heading.questions
+        if question.monitored_at
+    ]
+
+
 @router.get("/analyses/{analysis_id:int}", name="business_analysis_page")
 def business_analysis_page(request: Request, analysis_id: int, conn=Depends(get_connection)):
     analysis = analyses_repo.fetch(conn, analysis_id)
+    sections = framework_repo.fetch_framework(conn, analysis_id) if analysis else []
     context = {
         "active_page": "analyses",
         "analysis": analysis,
         "missing": analysis is None,
-        "sections": framework_repo.fetch_framework(conn, analysis_id) if analysis else [],
+        "sections": sections,
+        "monitored": _monitored(sections),
     }
     return templates.TemplateResponse(
         request, "analysis_framework.html", context, status_code=200 if analysis else 404
@@ -418,6 +435,23 @@ def analysis_answer_save(question_id: int, answer: str = Form(default=""), conn=
         raise HTTPException(400, f"The answer is too long - keep it under {MAX_ANSWER:,} characters.")
     framework_repo.save_answer(conn, question_id, answer or None)
     return {"html": markdown.to_html(answer)}
+
+
+@router.post("/analyses/questions/{question_id}/monitor", name="analysis_question_monitor")
+def analysis_question_monitor(question_id: int, monitored: bool = Form(...), conn=Depends(get_connection)):
+    """
+    Marks one of a business analysis's questions to monitor, or stops
+    monitoring it - sent by its flag (static/js/monitor.js), beside the
+    question on its section page and in the analysis's To Monitor list.
+    Answers with whether it now is, which the flag then shows.
+    """
+    exists, analysis_id = framework_repo.question_scope(conn, question_id)
+    if not exists:
+        raise HTTPException(404, "This question no longer exists.")
+    if analysis_id is None:
+        raise HTTPException(400, "The template's questions are not monitored - only an analysis's are.")
+    framework_repo.set_monitored(conn, question_id, monitored)
+    return {"monitored": monitored}
 
 
 @router.post("/analyses/questions/{question_id}/delete", name="analysis_question_delete")

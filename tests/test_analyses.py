@@ -12,6 +12,7 @@ migration writes, which a real database only ever gets once.
 import json
 import re
 from dataclasses import replace
+from datetime import datetime
 from types import SimpleNamespace
 
 import httpx
@@ -23,7 +24,7 @@ import app.db.engine as engine_module
 from app.db import migrations
 from app.db.repositories import analyses as analyses_repo
 from app.db.repositories import framework as framework_repo
-from app.db.tables import framework_sections
+from app.db.tables import framework_questions, framework_sections
 from app.main import app as fastapi_app
 from app.models import Analysis, FrameworkHeading, FrameworkQuestion, FrameworkSection
 from app.services.combined_prompt import combined_prompt
@@ -1311,3 +1312,165 @@ class TestCopyingPrompts:
             card = await ac.post(f"/analyses/sections/{section.id}/headings", data={"title": "Moat"})
         heading_id = int(re.search(r'data-order-id="(\d+)"', card.text).group(1))
         assert f"/analyses/headings/{heading_id}/prompts" in card.text
+
+
+# ------------------------------------------------------------------- monitoring
+
+
+def monitored_list(body: str) -> str:
+    """The To Monitor list on an analysis's page, or nothing when it has none."""
+    found = re.search(r'<section[^>]*aria-labelledby="to-monitor".*?</section>', body, re.S)
+    return found.group(0) if found else ""
+
+
+class TestMonitoring:
+    """
+    A business analysis's questions can be marked to monitor, by the flag
+    beside each one on its section page, and are listed together on the
+    analysis's own page - each a link straight to the question.
+    """
+
+    @pytest.fixture
+    def apple(self, conn, framework):
+        return analyses_repo.create(conn, "AAPL", "Apple Inc.")
+
+    def questions(self, conn, analysis_id):
+        """Every question of the analysis, in order, with the section it is in."""
+        return [
+            (section, question)
+            for section in framework_repo.fetch_framework(conn, analysis_id)
+            for heading in section.headings
+            for question in heading.questions
+        ]
+
+    def monitored_since(self, conn, question_id: int, when: datetime) -> None:
+        conn.execute(
+            sa.update(framework_questions).where(framework_questions.c.id == question_id).values(monitored_at=when)
+        )
+        conn.commit()
+
+    async def flag(self, ac, question_id: int, monitored: bool = True, **kwargs):
+        return await ac.post(
+            f"/analyses/questions/{question_id}/monitor", data={"monitored": str(monitored).lower()}, **kwargs
+        )
+
+    async def test_every_question_on_an_analysis_has_a_flag_and_the_templates_do_not(
+        self, client, conn, framework, apple
+    ):
+        section = framework_repo.fetch_framework(conn, apple)[0]
+        async with client as ac:
+            business = (await ac.get(f"/analyses/{apple}/{section.id}")).text
+            template = (await ac.get(f"/analyses/framework/{framework.economics}")).text
+        assert business.count("monitorFlag(") == section.question_count
+        assert "/static/js/monitor.js" in business
+        assert "monitorFlag(" not in template and "/static/js/monitor.js" not in template
+
+    async def test_marking_a_question_and_unmarking_it(self, client, conn, apple):
+        _, question = self.questions(conn, apple)[0]
+        async with client as ac:
+            marked = await self.flag(ac, question.id)
+            assert marked.status_code == 200
+            assert marked.json() == {"monitored": True}
+            assert framework_repo.fetch_question(conn, question.id).monitored_at is not None
+            unmarked = await self.flag(ac, question.id, monitored=False)
+        assert unmarked.json() == {"monitored": False}
+        assert framework_repo.fetch_question(conn, question.id).monitored_at is None
+
+    async def test_marking_it_again_keeps_when_it_was_first_marked(self, client, conn, apple):
+        _, question = self.questions(conn, apple)[0]
+        self.monitored_since(conn, question.id, datetime(2026, 1, 2, 9, 30))
+        async with client as ac:
+            await self.flag(ac, question.id)
+        assert framework_repo.fetch_question(conn, question.id).monitored_at == datetime(2026, 1, 2, 9, 30)
+
+    async def test_each_flag_shows_whether_its_question_is_monitored(self, client, conn, apple):
+        (section, first), *_ = self.questions(conn, apple)
+        framework_repo.set_monitored(conn, first.id, True)
+        async with client as ac:
+            page = (await ac.get(f"/analyses/{apple}/{section.id}")).text
+        flags = [json.loads(found) for found in re.findall(r"monitorFlag\((\{.*?\})\)'", page)]
+        assert [flag["on"] for flag in flags] == [True, False, False]
+        # Drawn by the server as well, so the right one shows before Alpine starts.
+        assert re.findall(r'aria-label="Monitor this question"\s+aria-pressed="(\w+)"', page) == [
+            "true", "false", "false",
+        ]
+
+    async def test_the_templates_questions_are_not_monitored(self, client, conn, framework):
+        async with client as ac:
+            response = await self.flag(ac, framework.revenue)
+        assert response.status_code == 400
+        assert framework_repo.fetch_question(conn, framework.revenue).monitored_at is None
+
+    async def test_monitoring_a_missing_question_is_a_404(self, client, framework):
+        async with client as ac:
+            response = await self.flag(ac, 999999)
+        assert response.status_code == 404
+
+    async def test_monitoring_from_another_site_is_refused(self, client, conn, apple):
+        _, question = self.questions(conn, apple)[0]
+        async with client as ac:
+            response = await self.flag(ac, question.id, headers={"Origin": "http://elsewhere.example"})
+        assert response.status_code == 403
+        assert framework_repo.fetch_question(conn, question.id).monitored_at is None
+
+    async def test_the_analysis_lists_them_in_its_own_order_each_a_link_to_the_question(self, client, conn, apple):
+        questions = self.questions(conn, apple)
+        # Marked last first; listed in the order the analysis has them.
+        for _, question in (questions[2], questions[0]):
+            framework_repo.set_monitored(conn, question.id, True)
+        async with client as ac:
+            page = (await ac.get(f"/analyses/{apple}")).text
+            listed = monitored_list(page)
+            links = re.findall(rf'href="http://test/analyses/{apple}/(\d+)#question-(\d+)"', listed)
+            arrivals = [(await ac.get(f"/analyses/{apple}/{section_id}")).text for section_id, _ in links]
+
+        assert [(int(s), int(q)) for s, q in links] == [(questions[i][0].id, questions[i][1].id) for i in (0, 2)]
+        # Each lands on its question: the text that has the id, in a row that
+        # is outlined when arrived at.
+        for (_, question_id), arrival in zip(links, arrivals):
+            assert re.search(rf'class="monitor-arrival [^"]*">.*?id="question-{question_id}"', arrival, re.S)
+        assert re.search(r'x-text="count"[^>]*>2</span>', listed)
+        assert listed.count("monitorFlag(") == 2
+        assert "/static/js/monitor.js" in page
+
+    async def test_each_entry_says_where_it_is_since_when_and_how_it_was_answered(self, client, conn, apple):
+        (_, revenue), (_, margin), _ = self.questions(conn, apple)
+        framework_repo.save_answer(conn, revenue.id, "| Year | Revenue |\n|---|---:|\n| 2024 | **$391B** |")
+        for question in (revenue, margin):
+            self.monitored_since(conn, question.id, datetime(2026, 3, 5, 9, 30))
+        async with client as ac:
+            listed = monitored_list((await ac.get(f"/analyses/{apple}")).text)
+        answered, unanswered = re.findall(r"<li .*?</li>", listed, re.S)
+
+        assert "Business Economics" in answered and "Financial Information" in answered
+        assert "Revenue (latest fiscal year)" in answered
+        assert "since 5 Mar 2026" in answered
+        # The start of the answer, as text: a table's cells, not the table.
+        assert re.search(r"Year\s+Revenue\s+2024\s+\$391B", answered)
+        assert "<table" not in answered
+        assert "Operating margin" in unanswered and "Not answered yet" in unanswered
+
+    async def test_with_nothing_monitored_the_page_says_how_to_add_some(self, client, conn, apple):
+        async with client as ac:
+            page = (await ac.get(f"/analyses/{apple}")).text
+        assert monitored_list(page) == ""
+        assert "Flag a question on its section page" in page
+        assert "/static/js/monitor.js" not in page
+
+    async def test_the_template_has_no_list(self, client, framework):
+        async with client as ac:
+            page = (await ac.get("/analyses/framework")).text
+        assert monitored_list(page) == ""
+        assert "Flag a question" not in page
+
+    async def test_the_tab_counts_what_each_analysis_monitors(self, client, conn, apple):
+        analyses_repo.create(conn, None, "Beta Corp")
+        for _, question in self.questions(conn, apple)[:2]:
+            framework_repo.set_monitored(conn, question.id, True)
+        async with client as ac:
+            body = (await ac.get("/analyses")).text
+        rows = re.findall(r'<a href="http://test/analyses/\d+"(.*?)</a>', body, re.S)
+        assert [a.monitored_count for a in analyses_repo.fetch_all(conn)] == [2, 0]
+        # Apple's row says so; Beta Corp's, with none, says nothing about it.
+        assert ["to monitor" in row for row in rows] == [True, False]
+        assert "2 to monitor" in rows[0]
