@@ -236,6 +236,7 @@ PROBES = {
     ),
     "008_add_question_prompts.sql": lambda i: _has_column(i, "framework_questions", "prompt"),
     "009_add_consolidated_row_order.sql": lambda i: _has_tables(i, "consolidated_row_order"),
+    "010_add_question_monitoring.sql": lambda i: _has_column(i, "framework_questions", "monitored_at"),
 }
 
 

@@ -77,6 +77,10 @@
   <path d="M3.5 3.5v17h17" /><path d="m7 13.5 3.5-4 3 2.5 5.5-6" /><path d="m7 17 3.5-2 3 1 5.5-3.5" />
   {%- elif name == "briefcase" %}
   <rect x="3" y="7.5" width="18" height="12.5" rx="2" /><path d="M8.5 7.5V5.5a1.5 1.5 0 0 1 1.5-1.5h4a1.5 1.5 0 0 1 1.5 1.5v2" /><path d="M3 12h18" />
+  {%- elif name == "flag" %}
+  <path d="M5 21V3.5" /><path d="M5 4.5h12.5l-2.5 4.25 2.5 4.25H5" />
+  {%- elif name == "flag-solid" %}
+  <path d="M5 21V3.5" /><path d="M5 4.5h12.5l-2.5 4.25 2.5 4.25H5Z" fill="currentColor" />
   {%- elif name == "pencil" %}
   <path d="M4 20h4l10.5-10.5a2.12 2.12 0 0 0-3-3L5 17v3Z" /><path d="m14.5 6.5 3 3" />
   {%- elif name == "receipt" %}
@@ -230,6 +234,30 @@
     <span x-text="error"></span>
     <a x-show="refused" :href="url" target="_blank" rel="noopener" class="font-medium underline">Open them as text</a>
   </span>
+</span>
+{%- endmacro %}
+
+{#
+  The flag that marks one of a business analysis's questions to monitor, or
+  stops monitoring it (static/js/monitor.js, which the page has to load) -
+  beside the question on its section page, and beside each question in the
+  analysis's To Monitor list. An outline while the question is not monitored,
+  filled amber while it is: `data-monitored` picks which, so the server draws
+  the right one before Alpine starts. A click saves it at once, and a note
+  drops down beneath it if that fails.
+#}
+{% macro monitor_flag(url, monitored) -%}
+<span class="relative inline-flex shrink-0" x-data='monitorFlag({{ {"url": url | string, "on": monitored} | tojson }})'
+      @click.outside="error = ''" @keydown.escape.window="error = ''">
+  <button type="button" @click="toggle()" aria-label="Monitor this question"
+          aria-pressed="{{ 'true' if monitored else 'false' }}" :aria-pressed="on"
+          {%- if monitored %} data-monitored{% endif %} :data-monitored="on"
+          class="group/flag group/tip relative inline-flex cursor-pointer items-center rounded-md p-1 text-slate-300 transition-colors hover:text-slate-500 data-monitored:text-amber-500 data-monitored:hover:text-amber-600 dark:text-slate-600 dark:hover:text-slate-400">
+    <span class="inline-flex group-data-monitored/flag:hidden">{{ icon("flag", "h-4 w-4") }}{{ hover_tip("Mark to monitor") }}</span>
+    <span class="hidden group-data-monitored/flag:inline-flex">{{ icon("flag-solid", "h-4 w-4") }}{{ hover_tip("Stop monitoring") }}</span>
+  </button>
+  <span x-show="error" x-cloak x-text="error" role="alert"
+        class="absolute right-0 top-full z-30 mt-1.5 w-60 rounded-lg bg-rose-600 px-3 py-2 text-left text-xs font-normal text-white shadow-lg"></span>
 </span>
 {%- endmacro %}
 

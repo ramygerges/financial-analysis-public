@@ -18,7 +18,10 @@ from app.models import Analysis
 
 
 def fetch_all(conn: Connection) -> list[Analysis]:
-    """Every analysis, alphabetically by company, with how far through it is."""
+    """
+    Every analysis, alphabetically by company, with how far through it is and
+    how many of its questions are monitored.
+    """
     stmt = (
         sa.select(
             analyses_table,
@@ -26,6 +29,8 @@ def fetch_all(conn: Connection) -> list[Analysis]:
             # COUNT of a column counts its non-NULLs, and an answer left empty
             # is stored as NULL.
             sa.func.count(questions_table.c.answer).label("answered_count"),
+            # And a question not monitored has no monitored_at.
+            sa.func.count(questions_table.c.monitored_at).label("monitored_count"),
         )
         .select_from(
             analyses_table.outerjoin(sections_table, sections_table.c.analysis_id == analyses_table.c.id)

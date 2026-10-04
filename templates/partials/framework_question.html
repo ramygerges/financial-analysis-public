@@ -12,9 +12,15 @@
   and their cursors say so over the row's grab cursor. On a touch screen only
   the grip drags, so a finger on the rest of the row still scrolls the page.
   With the grip focused, the up and down arrow keys move the question too.
+
+  On a business analysis (`saves_answers`) a flag beside the question marks it
+  to monitor, which lists it on the analysis's own page. That list links here
+  by the question's text, `#question-<id>`, and the row is outlined for a
+  moment when it is arrived at that way (`monitor-arrival`, in
+  static/css/input.css).
 #}
 <div data-question data-order-id="{{ question.id }}" @pointerdown="grab($el, $event)"
-     class="group/row relative flex cursor-grab items-start gap-1.5">
+     class="monitor-arrival group/row relative flex cursor-grab items-start gap-1.5">
   <button type="button" data-drag-handle aria-label="Drag to move" aria-keyshortcuts="ArrowUp ArrowDown"
           @keydown.arrow-up.prevent="move($el, -1)" @keydown.arrow-down.prevent="move($el, 1)"
           class="group/tip relative -ml-2 flex h-6 w-5 shrink-0 cursor-grab touch-none items-center justify-center rounded text-slate-300 transition-colors group-hover/row:text-slate-400 hover:bg-slate-100 hover:text-slate-500 dark:text-slate-600 dark:group-hover/row:text-slate-500 dark:hover:bg-slate-700/60 dark:hover:text-slate-400">
@@ -31,6 +37,9 @@
         {{ m.inline_edit(url_for('analysis_question_edit', question_id=question.id), "text", question.text,
                          multiline=true, max_length=2000, display_id="question-" ~ question.id) }}
       </div>
+      {% if saves_answers %}
+      {{ m.monitor_flag(url_for('analysis_question_monitor', question_id=question.id), question.monitored_at is not none) }}
+      {% endif %}
       {{ m.remove_button(url_for('analysis_question_delete', question_id=question.id), "this question", "[data-question]") }}
     </div>
     {#

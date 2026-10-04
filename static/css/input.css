@@ -134,6 +134,35 @@
   }
 }
 
+/* A question arrived at from its analysis's To Monitor list
+   (templates/analysis_framework.html), whose links go to the question's text
+   on its section page - #question-<id>. The text stops clear of the phone's
+   top bar, and its row (`monitor-arrival`,
+   templates/partials/framework_question.html) is outlined for a moment, so
+   the eye finds it among the rest. */
+@layer components {
+  .monitor-arrival {
+    & :target {
+      scroll-margin-top: 6rem;
+    }
+    &:has(:target) {
+      @apply rounded-lg;
+      animation: monitor-arrival 2.5s ease-out;
+    }
+  }
+}
+@keyframes monitor-arrival {
+  0%,
+  50% {
+    outline: 2px solid var(--color-amber-400);
+    outline-offset: 6px;
+  }
+  100% {
+    outline: 2px solid transparent;
+    outline-offset: 6px;
+  }
+}
+
 @theme {
   --color-brand-50: #eff6ff;
   --color-brand-100: #dbeafe;
