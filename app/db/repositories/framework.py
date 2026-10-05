@@ -9,7 +9,8 @@ assembled here, rather than a count query for the tiles and a nested one for a
 section page that could disagree with each other.
 
 Everything that changes a heading or question goes by its id, and so works the
-same on the template and on an analysis. Only reading needs to be told which.
+same on the template and on an analysis. Only reading, and the order of the
+sections - which belongs to a framework as a whole - need to be told which.
 """
 
 from collections import defaultdict
@@ -30,11 +31,13 @@ def _in_order(table: sa.Table) -> sa.Select:
     return sa.select(table).order_by(table.c.position, table.c.id)
 
 
-def _renumber(conn: Connection, parent: sa.Column, parent_id: int, ids: list[int]) -> None:
+def _renumber(conn: Connection, parent: sa.Column, parent_id: int | None, ids: list[int]) -> None:
     """
     Numbers rows 1, 2, 3... in the order given, among one parent's children.
     The caller checks the ids are exactly that parent's; `parent` is in the
-    WHERE so that a row from anywhere else could never be moved regardless.
+    WHERE so that a row from anywhere else could never be moved regardless. A
+    `parent_id` of None - the template, as the sections' parent - compares as
+    IS NULL.
     """
     table = parent.table
     for position, row_id in enumerate(ids, start=1):
@@ -54,21 +57,27 @@ def _next_position(conn: Connection, column: sa.Column, parent_id: int) -> int:
 # ---------------------------------------------------------------------- reading
 
 
-def fetch_framework(conn: Connection, analysis_id: int | None = None) -> list[FrameworkSection]:
+def fetch_sections(conn: Connection, analysis_id: int | None = None) -> list[FrameworkSection]:
     """
-    One framework's sections in order, each carrying its headings and their
-    questions: the template's by default, or the business analysis's whose id
-    is given.
+    One framework's sections in order, without their headings: the template's
+    by default, or the business analysis's whose id is given.
     """
     in_scope = (
         sections_table.c.analysis_id.is_(None)
         if analysis_id is None
         else sections_table.c.analysis_id == analysis_id
     )
-    sections = [
-        row_to_model(row, FrameworkSection)
-        for row in conn.execute(_in_order(sections_table).where(in_scope)).mappings().all()
-    ]
+    stmt = _in_order(sections_table).where(in_scope)
+    return [row_to_model(row, FrameworkSection) for row in conn.execute(stmt).mappings().all()]
+
+
+def fetch_framework(conn: Connection, analysis_id: int | None = None) -> list[FrameworkSection]:
+    """
+    One framework's sections in order, each carrying its headings and their
+    questions: the template's by default, or the business analysis's whose id
+    is given.
+    """
+    sections = fetch_sections(conn, analysis_id)
     section_ids = [section.id for section in sections]
     heading_rows = (
         conn.execute(_in_order(headings_table).where(headings_table.c.section_id.in_(section_ids))).mappings().all()
@@ -188,6 +197,11 @@ def update_section(conn: Connection, section_id: int, **values) -> int:
     result = conn.execute(sa.update(sections_table).where(sections_table.c.id == section_id).values(**values))
     conn.commit()
     return result.rowcount
+
+
+def reorder_sections(conn: Connection, analysis_id: int | None, section_ids: list[int]) -> None:
+    """The template's sections when `analysis_id` is None, otherwise that analysis's."""
+    _renumber(conn, sections_table.c.analysis_id, analysis_id, section_ids)
 
 
 # ---------------------------------------------------------------------- headings

@@ -47,3 +47,18 @@ function monitorFlag({ url, on }) {
     },
   };
 }
+
+/*
+ * The To Monitor list reads in the analysis's order, so when a section's tile
+ * is moved on the same page (static/js/reorder.js, which says so with an
+ * `order-saved` event from the tiles) the entries follow: a section's entries,
+ * each marked with its `data-section`, go where the section now is, in the
+ * order they already had among themselves.
+ */
+function followSectionOrder(list, tiles) {
+  const order = [...tiles.children].map((tile) => tile.dataset.orderId);
+  const entries = [...list.children];
+  if (!entries.every((entry) => order.includes(entry.dataset.section))) return;
+  entries.sort((a, b) => order.indexOf(a.dataset.section) - order.indexOf(b.dataset.section));
+  list.append(...entries);
+}

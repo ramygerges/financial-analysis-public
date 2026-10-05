@@ -515,6 +515,158 @@ class TestReorderingQuestions:
         assert framework_repo.fetch_question(conn, framework.cyclical).position == stranger.position
 
 
+class TestReorderingSections:
+    """
+    A framework's tiles are dragged into a new order, saved the same way as the
+    headings and questions - the whole order, refused when it does not match -
+    but posted to the framework: the template's address, or the analysis's.
+    """
+
+    @pytest.fixture
+    def apple(self, conn, framework):
+        return analyses_repo.create(conn, "AAPL", "Apple Inc.")
+
+    def order_of(self, conn, analysis_id=None):
+        return [s.id for s in framework_repo.fetch_sections(conn, analysis_id)]
+
+    async def post_order(self, ac, order, analysis_id=None, **kwargs):
+        url = f"/analyses/{analysis_id}/order" if analysis_id else "/analyses/framework/order"
+        return await ac.post(url, data={"section": [str(i) for i in order]}, **kwargs)
+
+    def tiles(self, body: str) -> list[int]:
+        return [int(i) for i in re.findall(r'<div data-order-id="(\d+)" @pointerdown="grab\(\$el, \$event\)"', body)]
+
+    async def test_every_tile_has_a_grip_and_the_grid_saves_the_templates_order(self, client, framework):
+        async with client as ac:
+            body = (await ac.get("/analyses/framework")).text
+        assert self.tiles(body) == [framework.economics, framework.management, framework.runway]
+        assert body.count("data-drag-handle") == 3
+        assert body.count('aria-label="Drag to move"') == 3
+        # Each grip names its section, by the tile's own title - which stays
+        # right when the title is edited in place.
+        for section_id in (framework.economics, framework.management, framework.runway):
+            assert f'aria-describedby="section-{section_id}-title"' in body
+        assert 'reorderable("http://test/analyses/framework/order", "section")' in body
+        assert "/static/js/reorder.js" in body
+
+    async def test_saving_a_new_order(self, client, conn, framework):
+        order = [framework.runway, framework.economics, framework.management]
+        async with client as ac:
+            response = await self.post_order(ac, order)
+            page = (await ac.get("/analyses/framework")).text
+            economics = (await ac.get(f"/analyses/framework/{framework.economics}")).text
+        assert response.status_code == 200
+        assert response.json() == {"order": order}
+        assert self.order_of(conn) == order
+        assert self.tiles(page) == section_links(page) == order
+        # Its section pages lead on to each other in the new order.
+        assert section_links(economics) == [framework.runway, framework.management]
+
+    async def test_saving_the_same_order_twice_changes_nothing(self, client, conn, framework):
+        order = [framework.management, framework.runway, framework.economics]
+        async with client as ac:
+            for _ in range(2):
+                assert (await self.post_order(ac, order)).status_code == 200
+        assert self.order_of(conn) == order
+
+    @pytest.mark.parametrize("shape", ["missing one", "repeating one", "with an analysis's"])
+    async def test_an_order_that_does_not_match_the_sections_is_refused(self, client, conn, framework, apple, shape):
+        """A page out of step with the database - the 409 is what makes it reload."""
+        theirs = self.order_of(conn, apple)
+        order = {
+            "missing one": [framework.runway, framework.economics],
+            "repeating one": [framework.runway, framework.runway, framework.economics, framework.management],
+            "with an analysis's": [framework.runway, framework.economics, framework.management, theirs[0]],
+        }[shape]
+        before = self.order_of(conn)
+        async with client as ac:
+            response = await self.post_order(ac, order)
+        assert response.status_code == 409
+        assert response.json()["detail"] == "The sections have changed since this page was loaded."
+        assert self.order_of(conn) == before
+        assert self.order_of(conn, apple) == theirs
+
+    async def test_an_analysis_saves_its_own_order_and_no_one_elses(self, client, conn, framework, apple):
+        beta = analyses_repo.create(conn, None, "Beta Corp")
+        template_before = shape(framework_repo.fetch_framework(conn))
+        beta_before = shape(framework_repo.fetch_framework(conn, beta))
+        economics, management, runway = self.order_of(conn, apple)
+        order = [management, runway, economics]
+        async with client as ac:
+            before = (await ac.get(f"/analyses/{apple}")).text
+            response = await self.post_order(ac, order, apple)
+            after = (await ac.get(f"/analyses/{apple}")).text
+        assert f'reorderable("http://test/analyses/{apple}/order", "section")' in before
+        assert self.tiles(before) == [economics, management, runway]
+        assert response.status_code == 200
+        assert response.json() == {"order": order}
+        assert self.order_of(conn, apple) == order
+        assert self.tiles(after) == order
+        assert [int(i) for i in re.findall(rf'href="[^"]*/analyses/{apple}/(\d+)"', after)] == order
+        assert shape(framework_repo.fetch_framework(conn)) == template_before
+        assert shape(framework_repo.fetch_framework(conn, beta)) == beta_before
+
+    async def test_an_analysis_is_not_given_the_templates_sections(self, client, conn, framework, apple):
+        theirs = self.order_of(conn, apple)
+        async with client as ac:
+            response = await self.post_order(ac, [framework.runway, framework.economics, framework.management], apple)
+        assert response.status_code == 409
+        assert self.order_of(conn, apple) == theirs
+        assert self.order_of(conn) == [framework.economics, framework.management, framework.runway]
+
+    async def test_moving_the_templates_sections_leaves_an_analysis_alone(self, client, conn, framework, apple):
+        analysis_before = shape(framework_repo.fetch_framework(conn, apple))
+        async with client as ac:
+            await self.post_order(ac, [framework.runway, framework.management, framework.economics])
+        assert shape(framework_repo.fetch_framework(conn, apple)) == analysis_before
+
+    async def test_an_analysis_started_afterwards_has_the_new_order(self, client, conn, framework):
+        async with client as ac:
+            await self.post_order(ac, [framework.runway, framework.economics, framework.management])
+        later = analyses_repo.create(conn, None, "Beta Corp")
+        titles = [s.title for s in framework_repo.fetch_sections(conn, later)]
+        assert titles == ["Growth Runway", "Business Economics", "Management"]
+
+    async def test_ordering_a_missing_analysis_is_a_404(self, client, framework):
+        async with client as ac:
+            response = await self.post_order(ac, [framework.economics], 999999)
+        assert response.status_code == 404
+
+    async def test_an_order_from_another_site_is_refused(self, client, conn, framework):
+        async with client as ac:
+            response = await self.post_order(
+                ac, [framework.runway, framework.economics, framework.management],
+                headers={"Origin": "http://elsewhere.example"},
+            )
+        assert response.status_code == 403
+        assert self.order_of(conn) == [framework.economics, framework.management, framework.runway]
+
+    async def test_the_to_monitor_list_follows_the_sections(self, client, conn, framework, apple):
+        economics, management, runway = framework_repo.fetch_framework(conn, apple)
+        leadership = framework_repo.insert_heading(conn, management.id, "Leadership")
+        tenure = framework_repo.insert_question(conn, leadership.id, "How long has the CEO been in charge?")
+        revenue = economics.headings[0].questions[0]
+        for question_id in (revenue.id, tenure.id):
+            framework_repo.set_monitored(conn, question_id, True)
+        async with client as ac:
+            await self.post_order(ac, [management.id, economics.id, runway.id], apple)
+            listed = monitored_list((await ac.get(f"/analyses/{apple}")).text)
+        assert re.findall(r"#question-(\d+)", listed) == [str(tenure.id), str(revenue.id)]
+        # Each entry says which section it is in, for the list to follow a
+        # section moved on the page without a reload (static/js/monitor.js).
+        assert re.findall(r'<li data-section="(\d+)"', listed) == [str(management.id), str(economics.id)]
+        assert '@order-saved.window="followSectionOrder($el, $event.target)"' in listed
+
+    def test_reordering_never_moves_another_frameworks_section(self, conn, framework, apple):
+        theirs = framework_repo.fetch_sections(conn, apple)[0]
+        framework_repo.reorder_sections(conn, None, [framework.economics, theirs.id])
+        assert framework_repo.fetch_section(conn, theirs.id).position == theirs.position
+        # Nor an analysis's order one of the template's.
+        runway = framework_repo.fetch_section(conn, framework.runway)
+        framework_repo.reorder_sections(conn, apple, [framework.runway])
+        assert framework_repo.fetch_section(conn, framework.runway).position == runway.position
+
+
 # ------------------------------------------------------------ business analyses
 
 
