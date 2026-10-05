@@ -39,7 +39,7 @@
   <p class="mt-3 flex items-center gap-1.5 text-xs text-slate-400 dark:text-slate-500">
     {{ m.icon("info-circle", "h-4 w-4 shrink-0") }}
     Click a section&rsquo;s name or description to edit it, or anywhere else on its tile to open it. Drag the grip in
-    its corner to move it.
+    its corner to move it; the button in the opposite corner removes it.
   </p>
   {% if analysis and not monitored %}
   <p class="mt-1 flex items-center gap-1.5 text-xs text-slate-400 dark:text-slate-500">
@@ -103,89 +103,53 @@
 <h2 class="mb-3 text-lg font-semibold tracking-tight">Sections</h2>
 {% endif %}
 
-{% if not sections %}
-<div class="card flex items-center gap-3 p-6 text-sm text-slate-500 dark:text-slate-400">
-  {{ m.icon("info-circle", "h-5 w-5 shrink-0") }}
-  {% if analysis %}
-  <span>This analysis has no sections: the framework it was copied from had none.</span>
-  {% else %}
-  <span>
-    The framework has no sections yet. They are created, with their headings and questions, by
-    <span class="font-mono">financial-analysis migrate</span>.
-  </span>
-  {% endif %}
-</div>
-{% else %}
 {#
-  Each tile opens its section through a STRETCHED LINK: the arrow's ::after
-  covers the whole card, so a click anywhere on it opens the section. The name
-  and description sit above that layer (`raise`) and edit instead of opening.
+  The tiles are a `reorderable` list laid out as a grid (static/js/reorder.js),
+  one tile per section (partials/framework_section.html). Their order is saved
+  whole as soon as it changes, the template's or the analysis's own.
 
-  While either is being edited the link stops taking clicks, so clicking the
-  tile to finish an edit saves it rather than leaving the page. The tile lifts
-  only while the link itself is under the pointer - over the words it stays
-  put, because clicking there edits.
+  The grid ends with the form that adds a section. It is no item of the list -
+  it has no `data-order-id` - so it is never dragged, and a new tile is
+  inserted just before it: after the last.
 
-  The tiles are a `reorderable` list laid out as a grid (static/js/reorder.js):
-  the grip in a tile's corner, also above the link, drags it to any place in
-  the grid, and with the grip focused the arrow keys move it - left and right
-  one place, up and down a row. The order is saved whole as soon as it changes,
-  the template's or the analysis's own.
-
-  What moves is a FRAME around the card, so that the drag's movement never
-  meets the card's own hover lift and the transition that plays it. The frame
-  is `isolate`, so that the words raised above one tile's link stay beneath a
-  tile dragged over them.
+  The note on an empty framework goes once a tile is there, added or not
+  (`group-has-…`), so the page never says there are none beside one.
 #}
 {% set order_url = url_for('business_sections_order', analysis_id=analysis.id) if analysis
                    else url_for('analysis_sections_order') %}
-<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
-     x-data='reorderable({{ order_url | string | tojson }}, "section")'>
-  {% for section in sections %}
-  {% set heading_count = section.headings | length %}
-  {% set edit_url = url_for('analysis_section_edit', section_id=section.id) %}
-  {% set open_url = url_for('business_section_page', analysis_id=analysis.id, section_id=section.id) if analysis
-                    else url_for('analysis_section_page', section_id=section.id) %}
-  <div data-order-id="{{ section.id }}" @pointerdown="grab($el, $event)" class="group/tile isolate flex">
-    <div class="card relative flex min-w-0 flex-1 flex-col gap-2 p-5 transition has-[a:hover]:-translate-y-0.5 has-[a:hover]:shadow-md"
-         x-data="{ editors: 0 }" @edit-start="editors++" @edit-end="editors = Math.max(0, editors - 1)">
-      <div class="flex items-start justify-between gap-3">
-        {# Level with the name's first line, as the completion mark alone was. #}
-        <span class="-ml-2 flex shrink-0 items-center gap-0.5">
-          <button type="button" data-drag-handle aria-label="Drag to move" aria-describedby="section-{{ section.id }}-title"
-                  aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"
-                  @keydown.arrow-left.prevent="move($el, -1)" @keydown.arrow-right.prevent="move($el, 1)"
-                  @keydown.arrow-up.prevent="moveRow($el, -1)" @keydown.arrow-down.prevent="moveRow($el, 1)"
-                  class="group/tip relative z-10 flex h-6 w-5 cursor-grab touch-none items-center justify-center rounded text-slate-300 transition-colors group-hover/tile:text-slate-400 hover:bg-slate-100 hover:text-slate-500 dark:text-slate-600 dark:group-hover/tile:text-slate-500 dark:hover:bg-slate-700/60 dark:hover:text-slate-400">
-            {{ m.icon("grip", "h-4 w-4") }}
-            {{ m.hover_tip("Drag to move", side="right") }}
-          </button>
-          {{ m.completion_mark(section.completion, "section", "h-5 w-5", tip=false) }}
-        </span>
-        <h2 class="min-w-0 flex-1 font-medium text-slate-900 dark:text-slate-100">
-          {{ m.inline_edit(edit_url, "title", section.title, display_id="section-" ~ section.id ~ "-title", raise=true) }}
-        </h2>
-        <a href="{{ open_url }}"
-           aria-labelledby="section-{{ section.id }}-title"
-           class="group/open mt-1 shrink-0 text-slate-300 after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-brand-500 dark:text-slate-600"
-           :class="editors ? 'pointer-events-none' : ''">
-          {{ m.icon("arrow-right", "h-4 w-4 transition group-hover/open:translate-x-0.5 group-hover/open:text-slate-400") }}
-        </a>
-      </div>
-      <div class="flex-1 text-sm text-slate-500 dark:text-slate-400">
-        {{ m.inline_edit(edit_url, "description", section.description, multiline=true, required=false,
-                         placeholder="Add a description", max_length=2000, raise=true) }}
-      </div>
-      <p class="text-xs text-slate-400 dark:text-slate-500">
-        {{ heading_count }} heading{{ "" if heading_count == 1 else "s" }}
-        &middot; {{ section.question_count }} question{{ "" if section.question_count == 1 else "s" }}
-        {% if analysis %}&middot; {{ section.answered_count }} answered{% endif %}
-      </p>
-    </div>
+{% set add_url = url_for('business_section_add', analysis_id=analysis.id) if analysis
+                 else url_for('analysis_section_add') %}
+<div class="group/sections">
+  {% if not sections %}
+  <div class="card mb-4 flex items-center gap-3 p-6 text-sm text-slate-500 group-has-[[data-order-id]]/sections:hidden dark:text-slate-400">
+    {{ m.icon("info-circle", "h-5 w-5 shrink-0") }}
+    <span>{{ "This analysis" if analysis else "The framework" }} has no sections yet. Add one to start.</span>
   </div>
-  {% endfor %}
+  {% endif %}
+  <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+       x-data='reorderable({{ order_url | string | tojson }}, "section")'>
+    {% for section in sections %}{% include "partials/framework_section.html" %}{% endfor %}
+
+    {# The new tile's link takes the focus as the form closes, so Enter opens it. #}
+    <form x-data="{ open: false }" class="flex"
+          hx-post="{{ add_url }}" hx-target="this" hx-swap="beforebegin"
+          @htmx:after-request="if ($event.detail.successful) { $el.reset(); open = false }"
+          @keydown.escape="open = false">
+      <button type="button" :hidden="open" @click="open = true; $nextTick(() => $refs.title.focus())"
+              class="flex min-h-32 w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 p-5 text-sm font-medium text-slate-500 transition-colors hover:border-brand-400 hover:text-brand-600 dark:border-slate-600 dark:text-slate-400 dark:hover:border-brand-500 dark:hover:text-brand-400">
+        {{ m.icon("plus", "h-4 w-4") }} Add section
+      </button>
+      <div hidden :hidden="!open" class="card flex min-h-32 w-full flex-col justify-center gap-3 p-5">
+        <input type="text" name="title" x-ref="title" required pattern=".*\S.*" maxlength="255" autocomplete="off"
+               placeholder="Name the new section, then press Enter" aria-label="New section" class="field-input">
+        <div class="flex gap-2">
+          <button type="submit" class="btn-primary">Add section</button>
+          <button type="button" @click="open = false" class="btn-secondary">Cancel</button>
+        </div>
+      </div>
+    </form>
+  </div>
 </div>
-{% endif %}
 {% endif %}
 {% endblock %}
 

@@ -16,9 +16,10 @@ Both are edited where they are read - a section's name, description and place
 among the others on its tile, its headings and questions on its own page - and
 by the same endpoints. Those go by row id, so they neither know nor care which
 framework a row belongs to, which is what keeps the two behaving identically.
-The one exception is the order of the sections, which has no row of its own to
-go by: it belongs to the framework as a whole, so it is posted to the
-template's address or to the analysis's.
+The exception is the sections themselves - adding one, removing one, and their
+order. A new section has no row yet to go by and the order belongs to the
+framework as a whole, so these are posted to the template's address or to the
+analysis's - and so is removing one, which lands back on that framework's page.
 
 Edits arrive in two shapes and are answered in kind. Renaming is posted by the
 click-to-edit text (static/js/inline-edit.js), and a question's prompt by its
@@ -27,8 +28,11 @@ stored, which is what the page then shows. An answer, saved as it is typed
 (static/js/answers.js), is answered with JSON too: the answer rendered from
 Markdown, which its box shows once it is left. So is the flag that marks a
 question to monitor (static/js/monitor.js): with whether it now is. Adding and
-removing are htmx requests answered with HTML - the new card or row to insert,
-or nothing, which htmx swaps in for the one removed.
+removing are htmx requests answered with HTML - the new tile, card or row to
+insert, or nothing, which htmx swaps in for the one removed. Removing a section
+is the exception: a plain form, answered with a redirect back to the page it
+was on, since what it takes is counted elsewhere on that page too - the
+answers, and the questions flagged to monitor.
 
 A business analysis's prompts can also be read as plain text, a section's or a
 heading's at once, addressed to its company - the message its copy buttons put
@@ -336,6 +340,74 @@ def business_sections_order(
     if analyses_repo.fetch(conn, analysis_id) is None:
         raise HTTPException(404, "This analysis no longer exists.")
     return _save_section_order(conn, analysis_id, section)
+
+
+def _add_section(request: Request, conn, analysis, title: str | None):
+    """
+    Adds a section after the last of one framework's - the template's when
+    `analysis` is None - and answers with its tile for htmx to insert.
+    """
+    title = _required(title, "The name", MAX_TITLE)
+    section = framework_repo.insert_section(conn, analysis.id if analysis else None, title)
+    # `just_added` focuses the new tile's link, so Enter opens it - its
+    # headings are what a new section is for.
+    context = {"analysis": analysis, "section": section, "just_added": True}
+    return templates.TemplateResponse(request, "partials/framework_section.html", context)
+
+
+@router.post("/analyses/framework/sections", name="analysis_section_add")
+def analysis_section_add(request: Request, title: str = Form(default=""), conn=Depends(get_connection)):
+    """
+    Adds a section to the template. Analyses already started do not get it;
+    those started afterwards do.
+    """
+    return _add_section(request, conn, None, title)
+
+
+@router.post("/analyses/{analysis_id:int}/sections", name="business_section_add")
+def business_section_add(
+    request: Request, analysis_id: int, title: str = Form(default=""), conn=Depends(get_connection)
+):
+    """Adds a section to a business analysis alone. The template and the other analyses are untouched."""
+    analysis = analyses_repo.fetch(conn, analysis_id)
+    if analysis is None:
+        raise HTTPException(404, "This analysis no longer exists.")
+    return _add_section(request, conn, analysis, title)
+
+
+def _delete_section(conn, analysis_id: int | None, section_id: int) -> None:
+    """
+    Removes the section, if it is still there, from the framework whose address
+    it was posted to - never from another one. Already gone is not an error:
+    the page it was removed from is about to be shown again without it.
+    """
+    section = framework_repo.fetch_section(conn, section_id)
+    if section is None:
+        return
+    if section.analysis_id != analysis_id:
+        raise HTTPException(404, "This section belongs to another framework.")
+    framework_repo.delete_section(conn, section_id)
+
+
+@router.post("/analyses/framework/sections/{section_id:int}/delete", name="analysis_section_delete")
+def analysis_section_delete(request: Request, section_id: int, conn=Depends(get_connection)):
+    """
+    Removes one of the template's sections, with its headings and questions.
+    Analyses already started keep their copies of it.
+    """
+    _delete_section(conn, None, section_id)
+    return RedirectResponse(request.url_for("analysis_framework_page"), status_code=303)
+
+
+@router.post("/analyses/{analysis_id:int}/sections/{section_id:int}/delete", name="business_section_delete")
+def business_section_delete(request: Request, analysis_id: int, section_id: int, conn=Depends(get_connection)):
+    """
+    Removes one of a business analysis's sections, with its headings, its
+    questions and their answers. The template's is untouched, as are the other
+    analyses'.
+    """
+    _delete_section(conn, analysis_id, section_id)
+    return RedirectResponse(request.url_for("business_analysis_page", analysis_id=analysis_id), status_code=303)
 
 
 # --------------------------------------------------------------------- headings

@@ -9,8 +9,9 @@ assembled here, rather than a count query for the tiles and a nested one for a
 section page that could disagree with each other.
 
 Everything that changes a heading or question goes by its id, and so works the
-same on the template and on an analysis. Only reading, and the order of the
-sections - which belongs to a framework as a whole - need to be told which.
+same on the template and on an analysis. Only reading, adding a section and
+the order of the sections - which belong to a framework as a whole - need to
+be told which.
 """
 
 from collections import defaultdict
@@ -47,8 +48,12 @@ def _renumber(conn: Connection, parent: sa.Column, parent_id: int | None, ids: l
     conn.commit()
 
 
-def _next_position(conn: Connection, column: sa.Column, parent_id: int) -> int:
-    """One after the last sibling's, so a new row always lands at the end."""
+def _next_position(conn: Connection, column: sa.Column, parent_id: int | None) -> int:
+    """
+    One after the last sibling's, so a new row always lands at the end. A
+    `parent_id` of None - the template, as the sections' parent - compares as
+    IS NULL, as in `_renumber`.
+    """
     table = column.table
     stmt = sa.select(sa.func.coalesce(sa.func.max(table.c.position), 0) + 1).where(column == parent_id)
     return conn.execute(stmt).scalar_one()
@@ -199,9 +204,33 @@ def update_section(conn: Connection, section_id: int, **values) -> int:
     return result.rowcount
 
 
+def insert_section(conn: Connection, analysis_id: int | None, title: str) -> FrameworkSection:
+    """
+    A new section after the last of one framework's: the template's when
+    `analysis_id` is None, otherwise that analysis's. It starts with no
+    description and no headings.
+    """
+    position = _next_position(conn, sections_table.c.analysis_id, analysis_id)
+    result = conn.execute(
+        sa.insert(sections_table).values(analysis_id=analysis_id, title=title, position=position)
+    )
+    conn.commit()
+    return fetch_section(conn, result.inserted_primary_key[0])
+
+
 def reorder_sections(conn: Connection, analysis_id: int | None, section_ids: list[int]) -> None:
     """The template's sections when `analysis_id` is None, otherwise that analysis's."""
     _renumber(conn, sections_table.c.analysis_id, analysis_id, section_ids)
+
+
+def delete_section(conn: Connection, section_id: int) -> int:
+    """
+    Its headings go with it, and their questions - answers and all, on a
+    business analysis: the foreign keys cascade.
+    """
+    result = conn.execute(sa.delete(sections_table).where(sections_table.c.id == section_id))
+    conn.commit()
+    return result.rowcount
 
 
 # ---------------------------------------------------------------------- headings
