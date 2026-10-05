@@ -14,9 +14,9 @@
     anything realised on shares sold.
   </p>
   </div>
-  {# Where a recorded trade gets corrected. Removing a lot here is for an entry
-     that should never have existed; editing one is a different intent, and it
-     lives with the ledger of everything else that has happened. #}
+  {# The ledger of every trade. A lot can be corrected here too - click its
+     date, shares or price in the expanded lots table - but a recorded SALE is
+     corrected there. #}
   <div class="flex shrink-0 gap-2">
     {# The figures here are what the position is worth NOW. What it has done
        against the market since you bought it is a different question and a
@@ -125,4 +125,10 @@
      )'>
   {% include "partials/portfolio_table.html" with context %}
 </div>
+{% endblock %}
+
+{# The lots table's date, shares and price are click-to-edit, with the same
+   component as the questions on Analyses. #}
+{% block scripts %}
+<script src="/static/js/inline-edit.js"></script>
 {% endblock %}

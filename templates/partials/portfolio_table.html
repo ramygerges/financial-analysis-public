@@ -75,6 +75,48 @@
 {%- endif %}
 {%- endmacro %}
 
+{# A stored DECIMAL(20,6) as you would type it: 40, not 40.0 or 40.000000. #}
+{% macro as_typed(number) -%}
+{{ ("%.6f" | format(number)).rstrip("0").rstrip(".") }}
+{%- endmacro %}
+
+{#
+  One of the three things about a lot that were typed in rather than worked out
+  - its purchase date, the shares bought, the price paid - as text that becomes
+  a box when clicked. The same component and the same look as a question on
+  Analyses (m.inline_edit and static/js/inline-edit.js): Enter or clicking away
+  saves, Escape puts it back.
+
+  Two differences. A save answers with the whole TABLE rather than the value
+  (`swap`), because the rest of the lot's row, its position's row and the
+  totals are all worked out from these three. And the cell shows the value
+  formatted - what the caller renders - while the box opens on `value`, as you
+  would type it.
+
+  A refusal floats ABOVE the box instead of sitting under it: a sentence in a
+  table cell would widen its whole column while it showed, and under the last
+  lot it would be cut off by the table's scroll box.
+#}
+{% macro lot_field(lot, field, type, value, label, align="left", max=none, title="Click to edit") -%}
+{%- set right = align == "right" -%}
+<span class="relative inline-block"
+      x-data='inlineEdit({{ {"url": url_for("portfolio_edit_lot", holding_id=lot.holding.id) | string, "field": field, "value": value | string, "swap": "#portfolio-table"} | tojson }})'>
+  <button type="button" x-ref="display" :hidden="editing" @click="edit()"
+          id="lot-{{ lot.holding.id }}-{{ field }}" title="{{ title }}" aria-label="{{ label }}: {{ value }}. Click to edit"
+          class="-mx-1.5 -my-0.5 cursor-text rounded-md px-1.5 py-0.5 tabular-nums transition-colors hover:bg-slate-200/70 dark:hover:bg-slate-700/60 {{ 'text-right' if right else 'text-left' }}">
+    {{- caller() -}}
+  </button>
+  <input type="{{ type }}" x-ref="box" hidden :hidden="!editing" x-model="draft"
+         {%- if type == "number" %} step="any" min="0"{% endif %}
+         {%- if max %} max="{{ max }}"{% endif %}
+         @keydown="keydown($event)" @blur="save()" aria-label="{{ label }}"
+         class="-mx-1.5 -my-0.5 {{ 'w-32' if type == 'date' else 'w-24' }} cursor-text rounded-md border-0 bg-white px-1.5 py-0.5 tabular-nums ring-2 ring-brand-500 focus:outline-none dark:bg-slate-900
+                {{ 'text-right' if right }} [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none">
+  <span x-show="error" x-cloak x-text="error" role="alert"
+        class="absolute bottom-full {{ 'right-0' if right else 'left-0' }} z-30 mb-1.5 w-64 whitespace-normal rounded-md bg-white px-2.5 py-1.5 text-left text-[11px] font-normal text-rose-600 shadow-lg ring-1 ring-rose-200 dark:bg-slate-800 dark:text-rose-400 dark:ring-rose-900/60"></span>
+</span>
+{%- endmacro %}
+
 <div id="portfolio-table"
      {% if stale_tickers and not refreshed %}
      hx-post="{{ url_for('portfolio_refresh_fragment') }}"
@@ -547,7 +589,15 @@
                   {% for lot in v.lots %}
                   <tr class="border-t border-slate-200/70 dark:border-slate-700/50">
                     <td class="py-1 pr-4 text-slate-400">#{{ loop.index }}</td>
-                    <td class="py-1 pr-4 tabular-nums text-slate-500 dark:text-slate-400">{{ lot.holding.purchase_date }}</td>
+                    {# No later than today, nor than the lot's first sale -
+                       shares cannot leave a lot before it was bought. #}
+                    <td class="whitespace-nowrap py-1 pr-4 text-slate-500 dark:text-slate-400">
+                      {% call lot_field(lot, "purchase_date", "date", lot.holding.purchase_date,
+                                        "Purchase date of " ~ v.ticker ~ " lot #" ~ loop.index,
+                                        max=([today] + (lot.sales | map(attribute="sold_on") | map("string") | list)) | min) -%}
+                        {{ lot.holding.purchase_date }}
+                      {%- endcall %}
+                    </td>
                     {# Short or Long only - one lot has one purchase date, so it
                        cannot be partly either. #}
                     <td class="whitespace-nowrap py-1 pr-4">
@@ -564,15 +614,27 @@
                        differ - a lot that has been sold down is not the lot you
                        entered, and showing only one of the two numbers hides
                        which. #}
-                    <td class="py-1 pr-4 text-right tabular-nums {{ 'text-slate-400 line-through' if lot.is_closed }}">
-                      {{ lot.shares_remaining | format_ratio }}
-                      {% if lot.shares_sold %}<span class="text-slate-400"> / {{ lot.holding.shares | format_ratio }}</span>{% endif %}
+                    {# The box edits what was BOUGHT, which is what the lot
+                       records; what is left is that less the sales. Once they
+                       differ the cell shows both, and the box opens on the
+                       second. #}
+                    <td class="whitespace-nowrap py-1 pr-4 text-right">
+                      {% call lot_field(lot, "shares", "number", as_typed(lot.holding.shares),
+                                        "Shares bought in " ~ v.ticker ~ " lot #" ~ loop.index, align="right",
+                                        title=((lot.holding.shares | format_ratio) ~ " bought, " ~ (lot.shares_sold | format_ratio) ~ " of them since sold - click to edit the number bought") if lot.shares_sold else "Click to edit") -%}
+                        <span class="{{ 'text-slate-400 line-through' if lot.is_closed }}">{{ lot.shares_remaining | format_ratio }}</span>
+                        {%- if lot.shares_sold %}<span class="text-slate-400"> / {{ lot.holding.shares | format_ratio }}</span>{% endif %}
+                      {%- endcall %}
                     </td>
                     <td class="py-1 pr-4 text-right tabular-nums text-slate-500 dark:text-slate-400">
                       {% if lot.shares_sold %}{{ lot.shares_sold | format_ratio }}{% else %}<span class="text-slate-300 dark:text-slate-600">&mdash;</span>{% endif %}
                     </td>
-                    <td class="py-1 pr-4 text-right tabular-nums">
-                      {{ lot.holding.average_purchase_price | format_ratio }}
+                    <td class="whitespace-nowrap py-1 pr-4 text-right">
+                      {% call lot_field(lot, "average_purchase_price", "number", as_typed(lot.holding.average_purchase_price),
+                                        "Price per share paid for " ~ v.ticker ~ " lot #" ~ loop.index ~ ", in " ~ (v.currency or "its own currency"),
+                                        align="right") -%}
+                        {{ lot.holding.average_purchase_price | format_ratio }}
+                      {%- endcall %}
                       <span class="text-slate-400">{{ v.currency or "" }}</span>
                     </td>
                     <td class="py-1 pr-4 text-right tabular-nums">
