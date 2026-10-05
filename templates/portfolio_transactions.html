@@ -9,10 +9,11 @@
   row. This page does the opposite - nothing is netted, nothing is grouped, and
   a position you have sold out of still shows every trade that got you there.
 
-  It is also the only place a recorded transaction can be CORRECTED. On the
-  portfolio page a lot can be removed and a sale undone, but a mistyped price
-  could only be fixed by deleting the row and entering it again, which throws
-  away its purchase-date FX rate and, for a lot, every sale hanging off it.
+  It is also where a recorded transaction is CORRECTED rather than deleted and
+  entered again, which would throw away its purchase-date FX rate and, for a
+  lot, every sale hanging off it. A lot can be corrected on the portfolio page
+  as well, by clicking its date, shares or price in the lots table; a sale only
+  here.
 #}
 
 {% macro signed_money(value) -%}

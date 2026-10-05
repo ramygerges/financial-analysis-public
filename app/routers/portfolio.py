@@ -12,7 +12,7 @@ why the 24 hours is a staleness check rather than a scheduler).
 import logging
 from datetime import date, datetime
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
 from app.config import get_settings
@@ -350,41 +350,77 @@ def _ledger_error(request: Request, conn, error: str):
     return templates.TemplateResponse(request, "portfolio_transactions.html", context, status_code=400)
 
 
+def _table_fragment(request: Request, conn):
+    """
+    The holdings table on its own, for htmx to swap into the page.
+
+    `refreshed` is always set: whatever asked for this fragment, it is not a
+    fresh visit, and the table's on-load refresh has already had its turn.
+    """
+    return templates.TemplateResponse(
+        request, "partials/portfolio_table.html", {"refreshed": True, **_table_context(conn)}
+    )
+
+
 @router.post("/portfolio/lots/{holding_id}/edit", name="portfolio_edit_lot")
 async def portfolio_edit_lot(
     request: Request,
     holding_id: int,
-    purchase_date: str = Form(default=""),
-    average_purchase_price: str = Form(default=""),
-    shares: str = Form(default=""),
+    purchase_date: str | None = Form(default=None),
+    average_purchase_price: str | None = Form(default=None),
+    shares: str | None = Form(default=None),
     conn=Depends(get_connection),
 ):
     """
-    Corrects a purchase already recorded.
+    Corrects a purchase already recorded - whichever of its three fields were
+    posted. One left out, or sent empty (FastAPI reads the two the same), keeps
+    what is stored.
 
     Three fields and not four: the ticker stays put. Changing it would mean a
     different currency, a different quote and a different dividend history, and
     the honest way to record that is to remove this lot and add the right one.
+
+    Posted from two places. The ledger's edit popover is a plain form with all
+    three, and comes back to the ledger. My Portfolio's lots table edits one
+    cell at a time, click-to-edit (static/js/inline-edit.js), and sends just
+    that field as an htmx-style request: a refusal is a 400 whose detail the
+    box shows, and a save answers with the table fragment rather than a
+    redirect - every figure that depends on the lot (cost, gain, term,
+    dividends, the totals) has to be redrawn, and a whole page would close the
+    lots you were editing.
     """
+    in_place = request.headers.get("hx-request") == "true"
+
     holding = portfolio_repo.fetch_holding(conn, holding_id)
     if holding is None:
+        if in_place:
+            raise HTTPException(404, "This lot no longer exists - reload the page.")
         return RedirectResponse(request.url_for("portfolio_transactions_page"), status_code=303)
 
-    parsed_date = _parse_date(purchase_date)
-    price = _parse_positive(average_purchase_price)
-    quantity = _parse_positive(shares)
+    def rejected(error: str):
+        if in_place:
+            raise HTTPException(400, error)
+        return _ledger_error(request, conn, error)
+
+    parsed_date = holding.purchase_date if purchase_date is None else _parse_date(purchase_date)
+    price = (
+        holding.average_purchase_price
+        if average_purchase_price is None
+        else _parse_positive(average_purchase_price)
+    )
+    quantity = holding.shares if shares is None else _parse_positive(shares)
 
     if parsed_date is None:
-        return _ledger_error(request, conn, "Enter the purchase date as YYYY-MM-DD.")
+        return rejected("Enter the purchase date as YYYY-MM-DD.")
     if price is None:
-        return _ledger_error(request, conn, "Enter the purchase price as a positive number.")
+        return rejected("Enter the purchase price as a positive number.")
     if quantity is None:
-        return _ledger_error(request, conn, "Enter the number of shares as a positive number.")
+        return rejected("Enter the number of shares as a positive number.")
 
     sales = portfolio_repo.sales_for_holding(conn, holding_id)
     error = ledger_service.buy_edit_error(holding, sales, parsed_date, quantity)
     if error:
-        return _ledger_error(request, conn, error)
+        return rejected(error)
 
     # Only when the date actually moves. A rate for a day that has not changed
     # is already stored and is not worth a network round trip - and re-fetching
@@ -394,6 +430,8 @@ async def portfolio_edit_lot(
         rate = await _rate_on(conn, holding.ticker, parsed_date)
 
     portfolio_repo.update_holding(conn, holding_id, parsed_date, price, quantity, rate)
+    if in_place:
+        return _table_fragment(request, conn)
     return RedirectResponse(request.url_for("portfolio_transactions_page"), status_code=303)
 
 
@@ -494,6 +532,4 @@ async def portfolio_refresh_fragment(
                 for holding_id, rate in rates.items():
                     portfolio_repo.set_purchase_usd_rate(conn, holding_id, rate)
 
-    return templates.TemplateResponse(
-        request, "partials/portfolio_table.html", {"refreshed": True, **_table_context(conn)}
-    )
+    return _table_fragment(request, conn)

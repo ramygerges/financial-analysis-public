@@ -469,3 +469,116 @@ class TestEditRoutes:
                 f"/portfolio/holdings/{holding.id}/delete", data={"back": "https://example.com/"}
             )
         assert response.headers["location"].endswith("/portfolio")
+
+
+
+HTMX = {"HX-Request": "true"}
+
+
+class TestEditingALotOnThePortfolio:
+    """
+    The same correction, made one cell at a time in My Portfolio's lots table -
+    click-to-edit, like a question on Analyses. Each save posts just the one
+    field, as an htmx-style request, and answers with the table rather than a
+    redirect, so the lots being edited stay open and every figure that depends
+    on the lot is redrawn. A refusal is a 400 whose detail the box shows.
+    """
+
+    async def test_each_lot_has_its_three_fields_and_their_bounds(self, client, conn):
+        holding = repo.insert_holding(conn, make_holding(id=None, shares=10.0, average_purchase_price=120.5))
+        repo.upsert_quote(conn, make_quote())
+        repo.insert_sale(
+            conn,
+            LotSale(holding_id=holding.id, sold_on=date(2025, 6, 1), shares=4.0, price=150.0, usd_rate=1.0),
+        )
+
+        async with client as ac:
+            body = (await ac.get("/portfolio")).text
+
+        for field in ("purchase_date", "shares", "average_purchase_price"):
+            assert f'id="lot-{holding.id}-{field}"' in body
+        # The box opens on the value as it would be typed.
+        assert '"field": "shares", "swap": "#portfolio-table", "url": ' in body
+        assert '"value": "10"' in body and '"value": "120.5"' in body
+        assert 'max="2025-06-01"' in body  # not after shares had already left
+        assert "/static/js/inline-edit.js" in body
+
+    async def test_one_field_saved_returns_the_redrawn_table(self, client, conn):
+        holding = repo.insert_holding(conn, make_holding(id=None, average_purchase_price=100.0))
+        repo.upsert_quote(conn, make_quote())
+
+        async with client as ac:
+            response = await ac.post(
+                f"/portfolio/lots/{holding.id}/edit", data={"average_purchase_price": "80"}, headers=HTMX
+            )
+
+        assert response.status_code == 200
+        assert 'id="portfolio-table"' in response.text
+        assert "<html" not in response.text  # the fragment, not the page
+        assert "+400.00" in response.text    # 10 x (120 - 80), redrawn from the new price
+        assert repo.fetch_holding(conn, holding.id).average_purchase_price == pytest.approx(80.0)
+
+    async def test_the_fields_not_posted_keep_what_is_stored(self, client, conn):
+        holding = repo.insert_holding(
+            conn, make_holding(id=None, purchase_date=date(2024, 1, 2), average_purchase_price=100.0, shares=10.0)
+        )
+        repo.upsert_quote(conn, make_quote())
+
+        async with client as ac:
+            await ac.post(f"/portfolio/lots/{holding.id}/edit", data={"shares": "12.5"}, headers=HTMX)
+
+        updated = repo.fetch_holding(conn, holding.id)
+        assert updated.shares == pytest.approx(12.5)
+        assert updated.purchase_date == date(2024, 1, 2)
+        assert updated.average_purchase_price == pytest.approx(100.0)
+        assert updated.purchase_usd_rate == pytest.approx(1.0)  # the date did not move
+
+    async def test_a_refusal_is_a_message_for_the_box(self, client, conn):
+        holding = repo.insert_holding(conn, make_holding(id=None, shares=10.0))
+        repo.upsert_quote(conn, make_quote())
+        repo.insert_sale(
+            conn,
+            LotSale(holding_id=holding.id, sold_on=date(2025, 6, 1), shares=6.0, price=150.0, usd_rate=1.0),
+        )
+
+        async with client as ac:
+            response = await ac.post(f"/portfolio/lots/{holding.id}/edit", data={"shares": "5"}, headers=HTMX)
+
+        assert response.status_code == 400
+        assert "have been sold out of this lot" in response.json()["detail"]
+        assert repo.fetch_holding(conn, holding.id).shares == pytest.approx(10.0)  # unchanged
+
+    async def test_a_field_sent_empty_keeps_what_is_stored(self, client, conn):
+        """
+        FastAPI reads an empty form value as one never sent, so a blank changes
+        nothing rather than erroring - the box puts an emptied value back by
+        itself anyway, and the ledger's inputs are required.
+        """
+        holding = repo.insert_holding(conn, make_holding(id=None, purchase_date=date(2024, 1, 2)))
+        repo.upsert_quote(conn, make_quote())
+
+        async with client as ac:
+            response = await ac.post(f"/portfolio/lots/{holding.id}/edit", data={"purchase_date": ""}, headers=HTMX)
+
+        assert response.status_code == 200
+        assert repo.fetch_holding(conn, holding.id).purchase_date == date(2024, 1, 2)
+
+    async def test_a_lot_removed_meanwhile_says_so(self, client, conn):
+        async with client as ac:
+            response = await ac.post("/portfolio/lots/999999/edit", data={"shares": "10"}, headers=HTMX)
+
+        assert response.status_code == 404
+        assert "no longer exists" in response.json()["detail"]
+
+    async def test_the_ledger_still_gets_the_ledger_back(self, client, conn):
+        holding = repo.insert_holding(conn, make_holding(id=None))
+        repo.upsert_quote(conn, make_quote())
+
+        async with client as ac:
+            response = await ac.post(
+                f"/portfolio/lots/{holding.id}/edit",
+                data={"purchase_date": "2024-01-02", "average_purchase_price": "90", "shares": "10"},
+            )
+
+        assert response.status_code == 303
+        assert response.headers["location"].endswith("/portfolio/transactions")
