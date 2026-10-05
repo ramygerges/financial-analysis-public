@@ -1,0 +1,84 @@
+{% import "_macros.html" as m %}
+{#
+  One section's tile on a framework's page: the template's, or - with
+  `analysis` - one business analysis's. Rendered in the page's loop, and on its
+  own as the answer to adding a section - with `just_added`, which puts the
+  focus on its link, so Enter opens it.
+
+  Each tile opens its section through a STRETCHED LINK: the arrow's ::after
+  covers the whole card, so a click anywhere on it opens the section. The name,
+  the description and the remove button sit above that layer (`raise`, or
+  `relative z-10`) and do their own thing instead.
+
+  While the name or description is being edited the link stops taking clicks,
+  so clicking the tile to finish an edit saves it rather than leaving the page.
+  The tile lifts only while the link itself is under the pointer - over the
+  words it stays put, because clicking there edits.
+
+  The tile is an item of the page's `reorderable` grid (static/js/reorder.js):
+  the grip in its corner, also above the link, drags it to any place in the
+  grid, and with the grip focused the arrow keys move it - left and right one
+  place, up and down a row.
+
+  What moves is a FRAME around the card, so that the drag's movement never
+  meets the card's own hover lift and the transition that plays it. The frame
+  is `isolate`, so that the words raised above one tile's link stay beneath a
+  tile dragged over them.
+
+  Removing the section is a form rather than htmx (`remove_form`), and lands
+  back on this page: on an analysis, what goes with it is counted elsewhere on
+  the page as well - the answers, and any questions flagged to monitor.
+#}
+{% set heading_count = section.headings | length %}
+{% set edit_url = url_for('analysis_section_edit', section_id=section.id) %}
+{% if analysis %}
+{% set open_url = url_for('business_section_page', analysis_id=analysis.id, section_id=section.id) %}
+{% set delete_url = url_for('business_section_delete', analysis_id=analysis.id, section_id=section.id) %}
+{% else %}
+{% set open_url = url_for('analysis_section_page', section_id=section.id) %}
+{% set delete_url = url_for('analysis_section_delete', section_id=section.id) %}
+{% endif %}
+<div data-order-id="{{ section.id }}" @pointerdown="grab($el, $event)" class="group/tile isolate flex">
+  <div class="card relative flex min-w-0 flex-1 flex-col gap-2 p-5 transition has-[a:hover]:-translate-y-0.5 has-[a:hover]:shadow-md"
+       x-data="{ editors: 0 }" @edit-start="editors++" @edit-end="editors = Math.max(0, editors - 1)">
+    <div class="flex items-start justify-between gap-3">
+      {# Level with the name's first line, as the completion mark alone was. #}
+      <span class="-ml-2 flex shrink-0 items-center gap-0.5">
+        <button type="button" data-drag-handle aria-label="Drag to move" aria-describedby="section-{{ section.id }}-title"
+                aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"
+                @keydown.arrow-left.prevent="move($el, -1)" @keydown.arrow-right.prevent="move($el, 1)"
+                @keydown.arrow-up.prevent="moveRow($el, -1)" @keydown.arrow-down.prevent="moveRow($el, 1)"
+                class="group/tip relative z-10 flex h-6 w-5 cursor-grab touch-none items-center justify-center rounded text-slate-300 transition-colors group-hover/tile:text-slate-400 hover:bg-slate-100 hover:text-slate-500 dark:text-slate-600 dark:group-hover/tile:text-slate-500 dark:hover:bg-slate-700/60 dark:hover:text-slate-400">
+          {{ m.icon("grip", "h-4 w-4") }}
+          {{ m.hover_tip("Drag to move", side="right") }}
+        </button>
+        {{ m.completion_mark(section.completion, "section", "h-5 w-5", tip=false) }}
+      </span>
+      <h2 class="min-w-0 flex-1 font-medium text-slate-900 dark:text-slate-100">
+        {{ m.inline_edit(edit_url, "title", section.title, display_id="section-" ~ section.id ~ "-title", raise=true) }}
+      </h2>
+      <a href="{{ open_url }}"
+         aria-labelledby="section-{{ section.id }}-title"
+         class="group/open mt-1 shrink-0 text-slate-300 after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-brand-500 dark:text-slate-600"
+         :class="editors ? 'pointer-events-none' : ''"{% if just_added %} autofocus{% endif %}>
+        {{ m.icon("arrow-right", "h-4 w-4 transition group-hover/open:translate-x-0.5 group-hover/open:text-slate-400") }}
+      </a>
+    </div>
+    <div class="flex-1 text-sm text-slate-500 dark:text-slate-400">
+      {{ m.inline_edit(edit_url, "description", section.description, multiline=true, required=false,
+                       placeholder="Add a description", max_length=2000, raise=true) }}
+    </div>
+    <div class="flex items-center justify-between gap-3">
+      <p class="text-xs text-slate-400 dark:text-slate-500">
+        {{ heading_count }} heading{{ "" if heading_count == 1 else "s" }}
+        &middot; {{ section.question_count }} question{{ "" if section.question_count == 1 else "s" }}
+        {% if analysis %}&middot; {{ section.answered_count }} answered{% endif %}
+      </p>
+      {# In the tile's corner, as the grip is in the other. #}
+      <span class="relative z-10 -my-1.5 -mr-2">
+        {{ m.remove_form(delete_url, "this section and its headings, questions and answers" if analysis
+                                     else "this section and its headings and questions") }}
+      </span>
+    </div>
+  </div>
+</div>

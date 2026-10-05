@@ -40,7 +40,10 @@ def client(conn):
 
 
 def add_section(conn, title: str, position: int, description: str | None = None) -> int:
-    """Sections are never added from the pages, so there is no repository call for it."""
+    """
+    Straight into the table, with a description and a position of the test's
+    choosing: the pages add a section by name alone, after the last.
+    """
     result = conn.execute(
         sa.insert(framework_sections).values(title=title, description=description, position=position)
     )
@@ -198,11 +201,12 @@ class TestPages:
         assert "Section not found" in response.text
         assert re.search(r'href="[^"]*/analyses/framework"', response.text)
 
-    async def test_an_empty_framework_says_what_fills_it(self, client):
+    async def test_an_empty_framework_offers_to_add_a_section(self, client):
         async with client as ac:
             response = await ac.get("/analyses/framework")
         assert response.status_code == 200
-        assert "financial-analysis migrate" in response.text
+        assert "The framework has no sections yet." in response.text
+        assert 'hx-post="http://test/analyses/framework/sections"' in response.text
 
 
 class TestEditingSections:
@@ -665,6 +669,209 @@ class TestReorderingSections:
         runway = framework_repo.fetch_section(conn, framework.runway)
         framework_repo.reorder_sections(conn, apple, [framework.runway])
         assert framework_repo.fetch_section(conn, framework.runway).position == runway.position
+
+
+class TestAddingAndRemovingSections:
+    """
+    A framework's sections are added and removed on its own page - the
+    template's, or an analysis's - and like their order, posted to that
+    framework's address rather than by row id alone: a new section has no row
+    yet, and a removed one lands back on the page it was removed from.
+    """
+
+    @pytest.fixture
+    def apple(self, conn, framework):
+        return analyses_repo.create(conn, "AAPL", "Apple Inc.")
+
+    def titles(self, conn, analysis_id=None):
+        return [s.title for s in framework_repo.fetch_sections(conn, analysis_id)]
+
+    def tiles(self, body: str) -> list[int]:
+        return [int(i) for i in re.findall(r'<div data-order-id="(\d+)" @pointerdown="grab\(\$el, \$event\)"', body)]
+
+    async def test_the_grid_ends_with_a_way_to_add_one_and_every_tile_can_be_removed(self, client, framework):
+        async with client as ac:
+            body = (await ac.get("/analyses/framework")).text
+        assert 'hx-post="http://test/analyses/framework/sections"' in body
+        assert "Add section" in body
+        for section_id in (framework.economics, framework.management, framework.runway):
+            assert f'action="http://test/analyses/framework/sections/{section_id}/delete"' in body
+        assert body.count('aria-label="Remove this section and its headings and questions"') == 3
+        # The add form is not one of the tiles, so it is never dragged.
+        assert self.tiles(body) == [framework.economics, framework.management, framework.runway]
+
+    async def test_adding_a_section_to_the_template_answers_with_its_tile(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post("/analyses/framework/sections", data={"title": "  Capital \n Allocation "})
+            page = (await ac.get("/analyses/framework")).text
+        assert response.status_code == 200
+        added = framework_repo.fetch_sections(conn)[-1]
+        assert (added.title, added.description, added.analysis_id) == ("Capital Allocation", None, None)
+        assert stored(conn, added.id).headings == ()
+        tile = response.text
+        assert self.tiles(tile) == [added.id]
+        assert f"/analyses/sections/{added.id}/edit" in tile
+        assert f'action="http://test/analyses/framework/sections/{added.id}/delete"' in tile
+        # Its link, which opens it, takes the focus.
+        assert re.search(rf'<a href="http://test/analyses/framework/{added.id}"[^>]*\sautofocus>', tile)
+        assert "answered" not in tile
+        assert self.tiles(page) == [framework.economics, framework.management, framework.runway, added.id]
+
+    async def test_a_new_section_goes_last_even_after_reordering(self, client, conn, framework):
+        async with client as ac:
+            await ac.post(
+                "/analyses/framework/order",
+                data={"section": [str(i) for i in (framework.runway, framework.economics, framework.management)]},
+            )
+            await ac.post("/analyses/framework/sections", data={"title": "Risks"})
+        assert self.titles(conn) == ["Growth Runway", "Business Economics", "Management", "Risks"]
+
+    async def test_the_order_saved_afterwards_includes_it(self, client, conn, framework):
+        async with client as ac:
+            await ac.post("/analyses/framework/sections", data={"title": "Risks"})
+            risks = framework_repo.fetch_sections(conn)[-1].id
+            stale = await ac.post(
+                "/analyses/framework/order",
+                data={"section": [str(i) for i in (framework.runway, framework.economics, framework.management)]},
+            )
+            fresh = await ac.post(
+                "/analyses/framework/order",
+                data={"section": [str(i) for i in (risks, framework.runway, framework.economics, framework.management)]},
+            )
+        # A page loaded before it was added is out of step, and reloads.
+        assert stale.status_code == 409
+        assert fresh.status_code == 200
+        assert self.titles(conn) == ["Risks", "Growth Runway", "Business Economics", "Management"]
+
+    @pytest.mark.parametrize("title", ["   ", "x" * 256])
+    async def test_a_section_with_no_name_or_too_long_a_one_is_not_added(self, client, conn, framework, title):
+        async with client as ac:
+            response = await ac.post("/analyses/framework/sections", data={"title": title})
+        assert response.status_code == 400
+        assert self.titles(conn) == ["Business Economics", "Management", "Growth Runway"]
+
+    async def test_an_analysis_adds_a_section_of_its_own(self, client, conn, framework, apple):
+        beta = analyses_repo.create(conn, None, "Beta Corp")
+        template_before = shape(framework_repo.fetch_framework(conn))
+        beta_before = shape(framework_repo.fetch_framework(conn, beta))
+        async with client as ac:
+            page = (await ac.get(f"/analyses/{apple}")).text
+            response = await ac.post(f"/analyses/{apple}/sections", data={"title": "Apple-only Risks"})
+        assert f'hx-post="http://test/analyses/{apple}/sections"' in page
+        assert response.status_code == 200
+        added = framework_repo.fetch_sections(conn, apple)[-1]
+        assert (added.title, added.analysis_id) == ("Apple-only Risks", apple)
+        assert re.search(rf'<a href="http://test/analyses/{apple}/{added.id}"', response.text)
+        assert f'action="http://test/analyses/{apple}/sections/{added.id}/delete"' in response.text
+        assert "0 answered" in response.text
+        assert shape(framework_repo.fetch_framework(conn)) == template_before
+        assert shape(framework_repo.fetch_framework(conn, beta)) == beta_before
+
+    async def test_adding_to_a_missing_analysis_is_a_404(self, client, conn, framework):
+        async with client as ac:
+            response = await ac.post("/analyses/999999/sections", data={"title": "Risks"})
+        assert response.status_code == 404
+        assert self.titles(conn) == ["Business Economics", "Management", "Growth Runway"]
+
+    async def test_a_section_added_to_the_template_reaches_only_analyses_started_afterwards(
+        self, client, conn, framework, apple
+    ):
+        async with client as ac:
+            await ac.post("/analyses/framework/sections", data={"title": "Risks"})
+        later = analyses_repo.create(conn, None, "Beta Corp")
+        assert self.titles(conn, apple) == ["Business Economics", "Management", "Growth Runway"]
+        assert self.titles(conn, later) == ["Business Economics", "Management", "Growth Runway", "Risks"]
+
+    async def test_removing_one_of_the_templates_sections_takes_its_headings_and_questions(
+        self, client, conn, framework
+    ):
+        async with client as ac:
+            response = await ac.post(f"/analyses/framework/sections/{framework.economics}/delete")
+            page = (await ac.get("/analyses/framework")).text
+            management = (await ac.get(f"/analyses/framework/{framework.management}")).text
+        assert response.status_code == 303
+        assert response.headers["location"] == "http://test/analyses/framework"
+        assert framework_repo.fetch_section(conn, framework.economics) is None
+        assert framework_repo.fetch_heading(conn, framework.figures) is None
+        assert framework_repo.fetch_question(conn, framework.revenue) is None
+        assert self.tiles(page) == [framework.management, framework.runway]
+        # Its neighbours lead on to each other now.
+        assert section_links(management) == [framework.runway]
+
+    async def test_removing_one_of_the_templates_sections_leaves_analyses_alone(self, client, conn, framework, apple):
+        analysis_before = shape(framework_repo.fetch_framework(conn, apple))
+        async with client as ac:
+            await ac.post(f"/analyses/framework/sections/{framework.economics}/delete")
+        assert shape(framework_repo.fetch_framework(conn, apple)) == analysis_before
+
+    async def test_removing_an_analysiss_section_takes_its_answers_and_flags_with_it(
+        self, client, conn, framework, apple
+    ):
+        template_before = shape(framework_repo.fetch_framework(conn))
+        economics = framework_repo.fetch_framework(conn, apple)[0]
+        question = economics.headings[0].questions[0]
+        async with client as ac:
+            await ac.post(f"/analyses/questions/{question.id}/answer", data={"answer": "$2M"})
+            await ac.post(f"/analyses/questions/{question.id}/monitor", data={"monitored": "true"})
+            before = (await ac.get(f"/analyses/{apple}")).text
+            response = await ac.post(f"/analyses/{apple}/sections/{economics.id}/delete")
+            after = (await ac.get(f"/analyses/{apple}")).text
+        assert "Remove this section and its headings, questions and answers" in before
+        assert "1 of 3 questions answered." in before and monitored_list(before)
+        assert response.status_code == 303
+        assert response.headers["location"] == f"http://test/analyses/{apple}"
+        assert framework_repo.fetch_question(conn, question.id) is None
+        assert self.titles(conn, apple) == ["Management", "Growth Runway"]
+        assert "0 of 0 questions answered." in after
+        assert monitored_list(after) == ""
+        assert shape(framework_repo.fetch_framework(conn)) == template_before
+
+    async def test_a_section_is_only_removed_through_its_own_framework(self, client, conn, framework, apple):
+        theirs = framework_repo.fetch_sections(conn, apple)[0].id
+        beta = analyses_repo.create(conn, None, "Beta Corp")
+        async with client as ac:
+            template_as_analysis = await ac.post(f"/analyses/{apple}/sections/{framework.economics}/delete")
+            analysis_as_template = await ac.post(f"/analyses/framework/sections/{theirs}/delete")
+            under_another = await ac.post(f"/analyses/{beta}/sections/{theirs}/delete")
+        assert template_as_analysis.status_code == analysis_as_template.status_code == under_another.status_code == 404
+        assert framework_repo.fetch_section(conn, framework.economics) is not None
+        assert framework_repo.fetch_section(conn, theirs) is not None
+
+    async def test_removing_one_that_is_already_gone_is_not_an_error(self, client, framework, apple):
+        async with client as ac:
+            template = await ac.post("/analyses/framework/sections/999999/delete")
+            analysis = await ac.post(f"/analyses/{apple}/sections/999999/delete")
+        assert template.status_code == analysis.status_code == 303
+        assert analysis.headers["location"] == f"http://test/analyses/{apple}"
+
+    async def test_with_every_section_removed_one_can_still_be_added(self, client, conn, framework, apple):
+        async with client as ac:
+            for section_id in framework_repo.fetch_sections(conn, apple):
+                await ac.post(f"/analyses/{apple}/sections/{section_id.id}/delete")
+            body = (await ac.get(f"/analyses/{apple}")).text
+        assert framework_repo.fetch_sections(conn, apple) == []
+        assert "This analysis has no sections yet." in body
+        assert f'hx-post="http://test/analyses/{apple}/sections"' in body
+        # The note gives way to the first tile added, without a reload.
+        assert "group-has-[[data-order-id]]/sections:hidden" in body
+
+    @pytest.mark.parametrize("url", ["/analyses/framework/sections", "/analyses/framework/sections/{id}/delete"])
+    async def test_a_change_from_another_site_is_refused(self, client, conn, framework, url):
+        async with client as ac:
+            response = await ac.post(
+                url.format(id=framework.economics), data={"title": "Hijacked"},
+                headers={"Origin": "http://elsewhere.example"},
+            )
+        assert response.status_code == 403
+        assert self.titles(conn) == ["Business Economics", "Management", "Growth Runway"]
+
+    def test_the_repository_numbers_each_framework_on_its_own(self, conn, framework, apple):
+        """A section added to an analysis goes after ITS last, not the template's."""
+        framework_repo.reorder_sections(conn, None, [framework.economics, framework.management, framework.runway])
+        framework_repo.insert_section(conn, None, "Risks")
+        added = framework_repo.insert_section(conn, apple, "Apple-only Risks")
+        assert added.position == 4
+        assert [s.position for s in framework_repo.fetch_sections(conn)] == [1, 2, 3, 4]
 
 
 # ------------------------------------------------------------ business analyses
