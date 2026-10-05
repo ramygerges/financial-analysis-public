@@ -234,7 +234,12 @@ The framework is stored in the database, in three tables - `framework_sections`,
 read:
 
 - **On the Analysis Framework page**, click a section's name or description to
-  edit it. Clicking anywhere else on its tile opens the section.
+  edit it. Clicking anywhere else on its tile opens the section. The grip in a
+  tile's corner moves the section: drag the tile to any place in the grid -
+  the others step aside to show where it will land - or, with the grip
+  focused, move it with the arrow keys, left and right one place and up and
+  down a row. The new order is saved as soon as it changes, and the sections'
+  pages lead on to each other in it.
 - **On a section's page**, click a heading or a question to edit it; add
   questions under a heading, or a new heading at the bottom; remove either with
   the remove button beside it, which asks for a second click first. Removing a
@@ -279,12 +284,13 @@ company that already has an analysis opens it instead.
 
 A new analysis is a **copy** of the template as it stands at that moment,
 prompts included, and from then on the two are independent: reshape an
-analysis - rename, add, remove or reorder anything, or tailor a prompt to the
-company, exactly as on the template - and the template and every other analysis
-are untouched; change the template, and analyses already started keep what they
-had. So a prompt written on the template reaches the analyses started after it,
-not those already under way. Answers save as you type, a moment after you stop,
-and a corner indicator says when they have (or have not).
+analysis - rename, add, remove or reorder anything, its sections included, or
+tailor a prompt to the company, exactly as on the template - and the template
+and every other analysis are untouched; change the template, and analyses
+already started keep what they had. So a prompt written on the template reaches
+the analyses started after it, not those already under way. Answers save as you
+type, a moment after you stop, and a corner indicator says when they have (or
+have not).
 
 Removing an analysis, with the button at the end of its row in the list, takes
 its copy of the framework and every answer in it - the button asks for a second

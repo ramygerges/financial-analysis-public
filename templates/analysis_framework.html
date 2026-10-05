@@ -38,7 +38,8 @@
   {% if sections %}
   <p class="mt-3 flex items-center gap-1.5 text-xs text-slate-400 dark:text-slate-500">
     {{ m.icon("info-circle", "h-4 w-4 shrink-0") }}
-    Click a section&rsquo;s name or description to edit it, or anywhere else on its tile to open it.
+    Click a section&rsquo;s name or description to edit it, or anywhere else on its tile to open it. Drag the grip in
+    its corner to move it.
   </p>
   {% if analysis and not monitored %}
   <p class="mt-1 flex items-center gap-1.5 text-xs text-slate-400 dark:text-slate-500">
@@ -59,7 +60,8 @@
 
   Its own flag stops monitoring it from here. The entry dims rather than goes
   until the page is next loaded, so a flag clicked by mistake can be clicked
-  again, and the count keeps up with both (static/js/monitor.js).
+  again, and the count keeps up with both (static/js/monitor.js). Moving a
+  section's tile, below, moves its entries with it (`data-section`).
 #}
 <section class="mb-8" aria-labelledby="to-monitor"
          x-data="{ count: {{ monitored | length }} }" @monitor-change="count += $event.detail.on ? 1 : -1">
@@ -68,11 +70,12 @@
     <span x-text="count"
           class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700 dark:bg-amber-900/50 dark:text-amber-300">{{ monitored | length }}</span>
   </h2>
-  <ul class="card mt-3 divide-y divide-slate-100 overflow-hidden dark:divide-slate-700/60">
+  <ul class="card mt-3 divide-y divide-slate-100 overflow-hidden dark:divide-slate-700/60"
+      @order-saved.window="followSectionOrder($el, $event.target)">
     {% for section, heading, question in monitored %}
     {# The flag sits BESIDE the link, not inside it, as the remove control
        does on the Analyses tab. #}
-    <li x-data="{ on: true }" @monitor-change="on = $event.detail.on"
+    <li data-section="{{ section.id }}" x-data="{ on: true }" @monitor-change="on = $event.detail.on"
         class="flex items-start gap-2 pr-4 transition hover:bg-slate-50 dark:hover:bg-slate-700/40"
         :class="on ? '' : 'opacity-50'">
       <a href="{{ url_for('business_section_page', analysis_id=analysis.id, section_id=section.id) }}#question-{{ question.id }}"
@@ -122,36 +125,63 @@
   tile to finish an edit saves it rather than leaving the page. The tile lifts
   only while the link itself is under the pointer - over the words it stays
   put, because clicking there edits.
+
+  The tiles are a `reorderable` list laid out as a grid (static/js/reorder.js):
+  the grip in a tile's corner, also above the link, drags it to any place in
+  the grid, and with the grip focused the arrow keys move it - left and right
+  one place, up and down a row. The order is saved whole as soon as it changes,
+  the template's or the analysis's own.
+
+  What moves is a FRAME around the card, so that the drag's movement never
+  meets the card's own hover lift and the transition that plays it. The frame
+  is `isolate`, so that the words raised above one tile's link stay beneath a
+  tile dragged over them.
 #}
-<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+{% set order_url = url_for('business_sections_order', analysis_id=analysis.id) if analysis
+                   else url_for('analysis_sections_order') %}
+<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+     x-data='reorderable({{ order_url | string | tojson }}, "section")'>
   {% for section in sections %}
   {% set heading_count = section.headings | length %}
   {% set edit_url = url_for('analysis_section_edit', section_id=section.id) %}
   {% set open_url = url_for('business_section_page', analysis_id=analysis.id, section_id=section.id) if analysis
                     else url_for('analysis_section_page', section_id=section.id) %}
-  <div class="card relative flex flex-col gap-2 p-5 transition has-[a:hover]:-translate-y-0.5 has-[a:hover]:shadow-md"
-       x-data="{ editors: 0 }" @edit-start="editors++" @edit-end="editors = Math.max(0, editors - 1)">
-    <div class="flex items-start justify-between gap-3">
-      <span class="mt-0.5">{{ m.completion_mark(section.completion, "section", "h-5 w-5", tip=false) }}</span>
-      <h2 class="min-w-0 flex-1 font-medium text-slate-900 dark:text-slate-100">
-        {{ m.inline_edit(edit_url, "title", section.title, display_id="section-" ~ section.id ~ "-title", raise=true) }}
-      </h2>
-      <a href="{{ open_url }}"
-         aria-labelledby="section-{{ section.id }}-title"
-         class="group/open mt-1 shrink-0 text-slate-300 after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-brand-500 dark:text-slate-600"
-         :class="editors ? 'pointer-events-none' : ''">
-        {{ m.icon("arrow-right", "h-4 w-4 transition group-hover/open:translate-x-0.5 group-hover/open:text-slate-400") }}
-      </a>
+  <div data-order-id="{{ section.id }}" @pointerdown="grab($el, $event)" class="group/tile isolate flex">
+    <div class="card relative flex min-w-0 flex-1 flex-col gap-2 p-5 transition has-[a:hover]:-translate-y-0.5 has-[a:hover]:shadow-md"
+         x-data="{ editors: 0 }" @edit-start="editors++" @edit-end="editors = Math.max(0, editors - 1)">
+      <div class="flex items-start justify-between gap-3">
+        {# Level with the name's first line, as the completion mark alone was. #}
+        <span class="-ml-2 flex shrink-0 items-center gap-0.5">
+          <button type="button" data-drag-handle aria-label="Drag to move" aria-describedby="section-{{ section.id }}-title"
+                  aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"
+                  @keydown.arrow-left.prevent="move($el, -1)" @keydown.arrow-right.prevent="move($el, 1)"
+                  @keydown.arrow-up.prevent="moveRow($el, -1)" @keydown.arrow-down.prevent="moveRow($el, 1)"
+                  class="group/tip relative z-10 flex h-6 w-5 cursor-grab touch-none items-center justify-center rounded text-slate-300 transition-colors group-hover/tile:text-slate-400 hover:bg-slate-100 hover:text-slate-500 dark:text-slate-600 dark:group-hover/tile:text-slate-500 dark:hover:bg-slate-700/60 dark:hover:text-slate-400">
+            {{ m.icon("grip", "h-4 w-4") }}
+            {{ m.hover_tip("Drag to move", side="right") }}
+          </button>
+          {{ m.completion_mark(section.completion, "section", "h-5 w-5", tip=false) }}
+        </span>
+        <h2 class="min-w-0 flex-1 font-medium text-slate-900 dark:text-slate-100">
+          {{ m.inline_edit(edit_url, "title", section.title, display_id="section-" ~ section.id ~ "-title", raise=true) }}
+        </h2>
+        <a href="{{ open_url }}"
+           aria-labelledby="section-{{ section.id }}-title"
+           class="group/open mt-1 shrink-0 text-slate-300 after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-brand-500 dark:text-slate-600"
+           :class="editors ? 'pointer-events-none' : ''">
+          {{ m.icon("arrow-right", "h-4 w-4 transition group-hover/open:translate-x-0.5 group-hover/open:text-slate-400") }}
+        </a>
+      </div>
+      <div class="flex-1 text-sm text-slate-500 dark:text-slate-400">
+        {{ m.inline_edit(edit_url, "description", section.description, multiline=true, required=false,
+                         placeholder="Add a description", max_length=2000, raise=true) }}
+      </div>
+      <p class="text-xs text-slate-400 dark:text-slate-500">
+        {{ heading_count }} heading{{ "" if heading_count == 1 else "s" }}
+        &middot; {{ section.question_count }} question{{ "" if section.question_count == 1 else "s" }}
+        {% if analysis %}&middot; {{ section.answered_count }} answered{% endif %}
+      </p>
     </div>
-    <div class="flex-1 text-sm text-slate-500 dark:text-slate-400">
-      {{ m.inline_edit(edit_url, "description", section.description, multiline=true, required=false,
-                       placeholder="Add a description", max_length=2000, raise=true) }}
-    </div>
-    <p class="text-xs text-slate-400 dark:text-slate-500">
-      {{ heading_count }} heading{{ "" if heading_count == 1 else "s" }}
-      &middot; {{ section.question_count }} question{{ "" if section.question_count == 1 else "s" }}
-      {% if analysis %}&middot; {{ section.answered_count }} answered{% endif %}
-    </p>
   </div>
   {% endfor %}
 </div>
@@ -162,5 +192,6 @@
 {% block scripts %}
 <script src="/static/js/autogrow.js"></script>
 <script src="/static/js/inline-edit.js"></script>
+<script src="/static/js/reorder.js"></script>
 {% if monitored %}<script src="/static/js/monitor.js"></script>{% endif %}
 {% endblock %}

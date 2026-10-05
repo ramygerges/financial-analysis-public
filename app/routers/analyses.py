@@ -12,10 +12,13 @@ tables (see migrations/006 and 007):
   template, taken when the analysis was started and independent of it from
   then on. Its answers are saved.
 
-Both are edited where they are read - a section's name and description on its
-tile, its headings and questions on its own page - and by the same endpoints.
-Those go by row id, so they neither know nor care which framework a row belongs
-to, which is what keeps the two behaving identically.
+Both are edited where they are read - a section's name, description and place
+among the others on its tile, its headings and questions on its own page - and
+by the same endpoints. Those go by row id, so they neither know nor care which
+framework a row belongs to, which is what keeps the two behaving identically.
+The one exception is the order of the sections, which has no row of its own to
+go by: it belongs to the framework as a whole, so it is posted to the
+template's address or to the analysis's.
 
 Edits arrive in two shapes and are answered in kind. Renaming is posted by the
 click-to-edit text (static/js/inline-edit.js), and a question's prompt by its
@@ -304,6 +307,35 @@ def analysis_section_edit(
 
     framework_repo.update_section(conn, section_id, **changes)
     return {field: value or "" for field, value in changes.items()}
+
+
+def _save_section_order(conn, analysis_id: int | None, section_ids: list[int]) -> dict:
+    """
+    Saves the order of one framework's sections: every id, first to last, as
+    its tiles now show them (static/js/reorder.js) - the same shape as a
+    section's headings, and refused in the same way when it has fallen out of
+    step.
+    """
+    stored = [s.id for s in framework_repo.fetch_sections(conn, analysis_id)]
+    _same_items(section_ids, stored, "sections")
+    framework_repo.reorder_sections(conn, analysis_id, section_ids)
+    return {"order": section_ids}
+
+
+@router.post("/analyses/framework/order", name="analysis_sections_order")
+def analysis_sections_order(section: list[int] = Form(default=[]), conn=Depends(get_connection)):
+    """The template's sections, moved on the Analysis Framework page."""
+    return _save_section_order(conn, None, section)
+
+
+@router.post("/analyses/{analysis_id:int}/order", name="business_sections_order")
+def business_sections_order(
+    analysis_id: int, section: list[int] = Form(default=[]), conn=Depends(get_connection)
+):
+    """A business analysis's own sections, moved on its page. The template's stay where they are."""
+    if analyses_repo.fetch(conn, analysis_id) is None:
+        raise HTTPException(404, "This analysis no longer exists.")
+    return _save_section_order(conn, analysis_id, section)
 
 
 # --------------------------------------------------------------------- headings

@@ -1,22 +1,29 @@
 /*
- * Lists whose order is saved: the heading cards on a framework section page,
- * the questions within each heading, and Consolidated Analysis' table rows.
- * The list element carries this component; each item carries `data-order-id`.
+ * Lists whose order is saved: a framework's section tiles, the heading cards
+ * on a framework section page, the questions within each heading, and
+ * Consolidated Analysis' table rows. The list element carries this component;
+ * each item carries `data-order-id`.
  *
  * Two ways to move an item:
  *
  * - ARROWS, `move($el, -1)` / `move($el, 1)` - the headings. The item swaps
  *   with its neighbour and the two are played TRADING PLACES (`tradePlaces`),
  *   slowly enough to watch which card moved and which it swapped with.
- * - DRAGGING, `grab($el, $event)` on the row - the questions, picked up by
- *   their grip or any part of the row that does nothing else when pressed.
- *   The item lifts and follows the pointer, the others step aside to show
- *   where it will land, and it settles there when let go. Escape puts it back.
- *   The grip also takes the up and down arrow keys, as `move`, which then looks
- *   like a small drag.
+ * - DRAGGING, `grab($el, $event)` on the item - the questions, the rows and the
+ *   tiles, picked up by their grip or any part of them that does nothing else
+ *   when pressed. The item lifts and follows the pointer, the others step aside
+ *   to show where it will land, and it settles there when let go. Escape puts
+ *   it back. The grip also takes the arrow keys, as `move` - and on tiles, up
+ *   and down as `moveRow` - which then looks like a small drag.
  *
- * Either way the order the page then shows is posted WHOLE - every id, top to
- * bottom - to `url`, as repeated `field` values. Not "this one moved up":
+ * A list laid out as a GRID - the section tiles, three to a row on a wide
+ * screen - is dragged across its rows as well as down them. The item goes to
+ * the place nearest where it is held, and the others step along into the
+ * places that leaves them, from the end of one row to the start of the next
+ * if need be. Any other list is dragged up and down only.
+ *
+ * Either way the order the page then shows is posted WHOLE - every id, first
+ * to last - to `url`, as repeated `field` values. Not "this one moved up":
  * saving the same order twice changes nothing, and the server can refuse (409)
  * a list that has fallen out of step, such as one missing an item added in
  * another tab.
@@ -63,29 +70,37 @@ function reorderable(url, field) {
     saving: false,
     unsaved: false,
 
-    move(button, step) {
-      const item = button.closest('[data-order-id]');
-      const neighbour = step < 0 ? item.previousElementSibling : item.nextElementSibling;
-      if (!neighbour || !neighbour.hasAttribute('data-order-id')) return;
+    // `step` places later, or earlier when it is negative: one from the
+    // arrows, and from a grip's arrow keys one or - `moveRow` - a grid's row.
+    // Whatever the item passes moves one place back the other way.
+    move(control, step) {
+      const item = control.closest('[data-order-id]');
+      const items = itemsOf(item.parentElement);
+      const to = items.indexOf(item) + step;
+      if (!step || to < 0 || to >= items.length) return;
+      const neighbour = items[to];
 
-      // FLIP: note where both are on screen - part-way through an animation,
-      // if the last move is still playing, which getBoundingClientRect
-      // includes - then swap them in the page and play each from there to its
-      // new place. Cancelling first means the new place is measured without
-      // the old animation's offset in it. Centres rather than tops, because a
+      // FLIP: note where each is on screen - part-way through an animation, if
+      // the last move is still playing, which getBoundingClientRect includes -
+      // then move the item in the page and play each from there to its new
+      // place. Cancelling first means the new place is measured without the
+      // old animation's offset in it. Centres rather than corners, because a
       // lift scales the moved item about its centre.
-      const pair = [item, neighbour];
-      const before = pair.map(centre);
-      pair.forEach(stopAnimating);
+      //
+      // From a drag grip (its arrow keys) it looks like a small drag, and as
+      // when one is dropped, every item is played from where it was: in a
+      // grid, a tile that changes rows can make the rows after it taller or
+      // shorter. From the arrows, the two cards trade places.
+      const fromGrip = control.hasAttribute('data-drag-handle');
+      const moving = fromGrip ? items : [item, neighbour];
+      const before = new Map(moving.map((element) => [element, centre(element)]));
+      moving.forEach(stopAnimating);
       if (step < 0) neighbour.before(item);
       else neighbour.after(item);
 
-      // From a drag grip (the arrow keys), it looks like a small drag;
-      // otherwise the two cards trade places.
-      const fromGrip = button.hasAttribute('data-drag-handle');
       if (fromGrip) {
-        stepAside(neighbour, before[1]);
-        land(item, before[0] - centre(item), liftedLook(item));
+        moving.forEach((element) => element !== item && stepAside(element, before.get(element)));
+        land(item, difference(before.get(item), centre(item)), liftedLook(item));
       } else {
         tradePlaces(item, neighbour, before);
       }
@@ -93,7 +108,7 @@ function reorderable(url, field) {
       // Moving the item took focus off the control. Give it back - or to the
       // other arrow, when this one has just been hidden at the end of the list.
       const other = item.querySelector(`[data-move="${step < 0 ? 'down' : 'up'}"]`);
-      const target = getComputedStyle(button).visibility === 'hidden' ? other : button;
+      const target = getComputedStyle(control).visibility === 'hidden' ? other : control;
       target?.focus({ preventScroll: true });
       // Once it has landed, bring the control back into view if the move
       // carried it off the screen, so the next press is where the eye already
@@ -107,7 +122,20 @@ function reorderable(url, field) {
       this.save(item.parentElement);
     },
 
-    // Dragging a row: @pointerdown="grab($el, $event)" on the row itself.
+    // Up a row of a grid, or down one (`direction` -1 or 1): as many places as
+    // there are items to a row, or one in a single column. Down into a last
+    // row too short to have a place below, to the end of it.
+    moveRow(control, direction) {
+      const item = control.closest('[data-order-id]');
+      const items = itemsOf(item.parentElement);
+      const from = items.indexOf(item);
+      const columns = columnsOf(items);
+      const row = Math.floor(from / columns) + direction;
+      if (row < 0 || row > Math.floor((items.length - 1) / columns)) return;
+      this.move(control, Math.min(from + direction * columns, items.length - 1) - from);
+    },
+
+    // Dragging an item: @pointerdown="grab($el, $event)" on the item itself.
     // Everything the drag needs is kept in this closure rather than on the
     // component, whose data Alpine makes reactive - it would wrap the DOM nodes
     // in proxies.
@@ -123,7 +151,8 @@ function reorderable(url, field) {
         // Whatever in the row already does something when pressed keeps
         // doing it: the text (click to edit), its remove button, the answer -
         // its box, or the answer rendered (`tabindex`), whose text can be
-        // selected to copy and which opens the box when clicked.
+        // selected to copy and which opens the box when clicked - and on a
+        // tile, the link that opens its section, which covers the rest of it.
         if (event.target.closest('button, textarea, input, select, a, [tabindex]')) return;
         // And off the grip, only a mouse drags. A finger or a pen on the rest
         // of the row is scrolling the page - which the grip's
@@ -149,44 +178,39 @@ function reorderable(url, field) {
 
       const from = items.indexOf(item);
       const others = items.filter((element) => element !== item);
-      // How far the others step to make room: the item's height, plus the gap
-      // the list keeps between items.
-      const gap = items[1].offsetTop - (items[0].offsetTop + items[0].offsetHeight);
-      const room = item.offsetHeight + gap;
-      const startY = event.clientY;
-      // How far below the item's centre it was picked up, which it keeps.
-      const grabbedAt = event.clientY - centre(item);
-      let pointerY = event.clientY;
+      // In a grid the item follows the pointer sideways as well, and moving
+      // sideways is enough to start a drag. In a list, only up and down count:
+      // a table's cells can be dragged across to select their text.
+      const across = isGrid(list);
+      const start = { x: event.clientX, y: event.clientY };
+      // How far from the item's centre it was picked up, which it keeps.
+      const grabbedAt = difference(start, centre(item));
+      let pointer = start;
       let to = from;
       let dragging = false;
       let look = null;
-      // Each other item's middle, from the top of the list: measured once, as
-      // the drag starts, before anything steps aside.
-      let middles = [];
+      // Where the item can be let go: measured once, as the drag starts.
+      let places = null;
       // The item's offset from its slot, which keeps it under the pointer.
-      let dy = 0;
+      let offset = { x: 0, y: 0 };
       let frame = 0;
       let finished = false;
 
       const follow = () => {
-        const wanted = pointerY - grabbedAt;
-        // Its new slot: after every other item whose middle it has passed.
-        // The middles were measured before anything stepped aside, so the slot
-        // cannot flicker while they move - and from the top of the list, whose
-        // own place on screen moves only when it scrolls, in the window or in
-        // a box of its own. (Not from offsetTop, which a positioned table row
-        // measures from beyond any box it scrolls in.)
-        const top = list.getBoundingClientRect().top;
-        const slot = middles.filter((middle) => top + middle < wanted).length;
+        const wanted = difference(pointer, grabbedAt);
+        const slot = places.slot(wanted);
         if (slot !== to) {
           to = slot;
+          // Each of the others shown in the place it would have if the item
+          // were let go here: its own, or the next one along either way.
           others.forEach((other, index) => {
-            const between = to > from ? index >= from && index < to : index >= to && index < from;
-            other.style.transform = between ? `translateY(${to > from ? -room : room}px)` : '';
+            const shift = places.shift(index < from ? index : index + 1, index < to ? index : index + 1);
+            other.style.transform = shift ? `translate(${shift.x}px, ${shift.y}px)` : '';
           });
         }
-        dy = wanted - (centre(item) - dy);
-        item.style.translate = `0 ${dy}px`;
+        const now = centre(item);
+        offset = { x: across ? wanted.x - (now.x - offset.x) : 0, y: wanted.y - (now.y - offset.y) };
+        item.style.translate = `${offset.x}px ${offset.y}px`;
       };
 
       // The box the list scrolls in, or the window.
@@ -196,24 +220,23 @@ function reorderable(url, field) {
         const reach = Math.min(SCROLL_EDGE, (box.bottom - box.top) / 4);
         const top = box.top + reach;
         const bottom = box.bottom - reach;
-        const speed = pointerY < top ? pointerY - top : pointerY > bottom ? pointerY - bottom : 0;
+        const speed = pointer.y < top ? pointer.y - top : pointer.y > bottom ? pointer.y - bottom : 0;
         if (speed) (scroller || window).scrollBy(0, speed / 4);
         frame = requestAnimationFrame(scrollNearEdges);
       };
 
       const onMove = (moved) => {
         if (moved.pointerId !== event.pointerId) return;
-        pointerY = moved.clientY;
+        pointer = { x: moved.clientX, y: moved.clientY };
         if (!dragging) {
-          if (Math.abs(pointerY - startY) < DRAG_THRESHOLD) return;
+          const distance = across
+            ? Math.hypot(pointer.x - start.x, pointer.y - start.y)
+            : Math.abs(pointer.y - start.y);
+          if (distance < DRAG_THRESHOLD) return;
           dragging = true;
           row.setPointerCapture(event.pointerId);
           items.forEach(stopAnimating);
-          const listTop = list.getBoundingClientRect().top;
-          middles = others.map((other) => {
-            const box = other.getBoundingClientRect();
-            return box.top - listTop + box.height / 2;
-          });
+          places = across ? gridPlaces(list, items) : listPlaces(list, items, item);
           look = liftedLook(item);
           Object.assign(item.style, look.lifted, { scale: '1.02' });
           others.forEach((other) => { other.style.transition = `transform ${SHIFT_MS}ms ease-out`; });
@@ -249,7 +272,7 @@ function reorderable(url, field) {
         // has: the item into slot `to` - or back into `from`, on Escape - and
         // the others out of their stepped-aside transforms into real places.
         if (!keep) to = from;
-        const before = items.map(centre);
+        const before = new Map(items.map((element) => [element, centre(element)]));
         others.forEach((other) => {
           other.style.transition = '';
           other.style.transform = '';
@@ -259,8 +282,8 @@ function reorderable(url, field) {
           if (to < others.length) others[to].before(item);
           else others[others.length - 1].after(item);
         }
-        others.forEach((other) => stepAside(other, before[items.indexOf(other)]));
-        land(item, before[from] - centre(item), look);
+        others.forEach((other) => stepAside(other, before.get(other)));
+        land(item, difference(before.get(item), centre(item)), look);
         if (to !== from) this.save(list);
       };
 
@@ -306,6 +329,74 @@ function reorderable(url, field) {
   };
 }
 
+/*
+ * Where a dragged item can be let go, measured once as the drag starts -
+ * before anything has stepped aside, so the slot cannot flicker while they
+ * move - and from the list's own corner, whose place on screen moves only when
+ * it scrolls, in the window or in a box of its own. (Not from offsetTop, which
+ * a positioned table row measures from beyond any box it scrolls in.)
+ *
+ * `slot(wanted)` is the place the item would land in, held with its centre at
+ * `wanted`. `shift(from, to)` is how far one of the others steps to show it
+ * moving from place `from` to place `to`, or null when it stays put.
+ */
+
+// A list, top to bottom: the item goes after every other item whose middle it
+// has passed, and those it passes step over by its height.
+function listPlaces(list, items, item) {
+  const others = items.filter((element) => element !== item);
+  // How far the others step to make room: the item's height, plus the gap the
+  // list keeps between items.
+  const gap = items[1].offsetTop - (items[0].offsetTop + items[0].offsetHeight);
+  const room = item.offsetHeight + gap;
+  const listTop = list.getBoundingClientRect().top;
+  const middles = others.map((other) => {
+    const box = other.getBoundingClientRect();
+    return box.top - listTop + box.height / 2;
+  });
+  return {
+    slot(wanted) {
+      const top = list.getBoundingClientRect().top;
+      return middles.filter((middle) => top + middle < wanted.y).length;
+    },
+    shift: (from, to) => (from === to ? null : { x: 0, y: (to - from) * room }),
+  };
+}
+
+// A grid, row by row: the item goes to the place nearest it, and those it
+// passes step into the place next to their own - its corner, whatever row
+// that is in.
+function gridPlaces(list, items) {
+  const corner = list.getBoundingClientRect();
+  const places = items.map((element) => {
+    const box = element.getBoundingClientRect();
+    return { x: box.left - corner.left, y: box.top - corner.top, width: box.width, height: box.height };
+  });
+  return {
+    slot(wanted) {
+      const now = list.getBoundingClientRect();
+      const distances = places.map((place) =>
+        Math.hypot(
+          now.left + place.x + place.width / 2 - wanted.x,
+          now.top + place.y + place.height / 2 - wanted.y,
+        ),
+      );
+      return distances.indexOf(Math.min(...distances));
+    },
+    shift: (from, to) =>
+      from === to ? null : { x: places[to].x - places[from].x, y: places[to].y - places[from].y },
+  };
+}
+
+function isGrid(list) {
+  return getComputedStyle(list).display.endsWith('grid');
+}
+
+// How many items there are to a row: those level with the first.
+function columnsOf(items) {
+  return items.filter((element) => element.offsetTop === items[0].offsetTop).length;
+}
+
 // The nearest ancestor that scrolls vertically, or null for the window.
 function scrollParent(element) {
   for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
@@ -323,9 +414,15 @@ function orderOf(list) {
   return itemsOf(list).map((element) => element.dataset.orderId).join();
 }
 
+// Where an element's centre is on screen.
 function centre(element) {
   const box = element.getBoundingClientRect();
-  return box.top + box.height / 2;
+  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+}
+
+// How far `point` is from `origin`, across and down.
+function difference(point, origin) {
+  return { x: point.x - origin.x, y: point.y - origin.y };
 }
 
 function stopAnimating(element) {
@@ -342,13 +439,14 @@ function stopAnimating(element) {
  * moved, grey for the one it traded places with.
  */
 function tradePlaces(moved, displaced, before) {
-  [moved, displaced].forEach((card, index) => {
+  [moved, displaced].forEach((card) => {
     const isMoved = card === moved;
     const layer = isMoved ? 2 : 1;
+    const from = difference(before.get(card), centre(card));
     card.animate(
       [
-        { transform: `translateY(${before[index] - centre(card)}px)`, zIndex: layer },
-        { transform: 'translateY(0)', zIndex: layer },
+        { transform: `translate(${from.x}px, ${from.y}px)`, zIndex: layer },
+        { transform: 'translate(0, 0)', zIndex: layer },
       ],
       { duration: SLIDE_MS, easing: SLIDE_EASING },
     );
@@ -380,46 +478,66 @@ function outline(card, colour) {
 // One of the others, stepping from where it was (`before`, its centre on
 // screen) to its new slot while something is dragged past it.
 function stepAside(element, before) {
-  const shift = before - centre(element);
-  if (!shift) return;
-  element.animate([{ transform: `translateY(${shift}px)` }, { transform: 'translateY(0)' }], {
-    duration: SHIFT_MS,
-    easing: 'ease-out',
-  });
+  const shift = difference(before, centre(element));
+  if (!shift.x && !shift.y) return;
+  element.animate(
+    [{ transform: `translate(${shift.x}px, ${shift.y}px)` }, { transform: 'translate(0, 0)' }],
+    { duration: SHIFT_MS, easing: 'ease-out' },
+  );
 }
 
 /*
- * How a picked-up item looks: on top, and on a tile of its card's own colour -
- * its background plus a spread shadow of the same colour for a margin, since
- * the item has no box of its own and would otherwise show the rows beneath it
- * through its gaps - with a drop shadow and the blue outline. `settled` is the
- * same with every colour faded out, for it to be let go into.
+ * How a picked-up item looks: on top, with a drop shadow and the blue outline.
+ * `settled` is the same with every colour faded out, for it to be let go into.
+ *
+ * A tile is a card in a frame of its own - the frame is what moves - so the
+ * shadow and outline only follow the card's rounded corners. A row has no box
+ * of its own and would show the rows beneath it through its gaps, so it is put
+ * on a tile of its card's colour: its background plus a spread shadow of the
+ * same colour for a margin.
  */
 function liftedLook(item) {
+  const drop = (alpha) => `0 18px 36px -12px rgb(0 0 0 / ${alpha})`;
+  const ring = (alpha) => `rgb(${MOVED_COLOUR} / ${alpha})`;
+  const card = item.querySelector(':scope > .card');
+  if (card) {
+    const shape = {
+      zIndex: 10,
+      borderRadius: getComputedStyle(card).borderRadius,
+      outlineStyle: 'solid',
+      outlineWidth: '2px',
+      outlineOffset: '3px',
+    };
+    return {
+      lifted: { ...shape, boxShadow: drop(0.5), outlineColor: ring(0.8) },
+      settled: { ...shape, boxShadow: drop(0), outlineColor: ring(0) },
+    };
+  }
   const tile = getComputedStyle(item.closest('.card') ?? document.body).backgroundColor;
   const shape = { zIndex: 10, borderRadius: '6px', outlineStyle: 'solid', outlineWidth: '2px', outlineOffset: '10px' };
   return {
     lifted: {
       ...shape,
       backgroundColor: tile,
-      boxShadow: `0 0 0 10px ${tile}, 0 18px 36px -12px rgb(0 0 0 / 0.5)`,
-      outlineColor: `rgb(${MOVED_COLOUR} / 0.8)`,
+      boxShadow: `0 0 0 10px ${tile}, ${drop(0.5)}`,
+      outlineColor: ring(0.8),
     },
     settled: {
       ...shape,
       backgroundColor: 'transparent',
-      boxShadow: '0 0 0 10px transparent, 0 18px 36px -12px rgb(0 0 0 / 0)',
-      outlineColor: `rgb(${MOVED_COLOUR} / 0)`,
+      boxShadow: `0 0 0 10px transparent, ${drop(0)}`,
+      outlineColor: ring(0),
     },
   };
 }
 
-// A lifted item dropping `dy` pixels into its slot, then its lift fading away.
-function land(item, dy, look) {
+// A lifted item, `apart` from its slot across and down, dropping into it, then
+// its lift fading away.
+function land(item, apart, look) {
   const duration = SETTLE_MS + FADE_MS;
   item.animate(
     [
-      { ...look.lifted, translate: `0 ${dy}px`, scale: '1.02', offset: 0, easing: 'ease-out' },
+      { ...look.lifted, translate: `${apart.x}px ${apart.y}px`, scale: '1.02', offset: 0, easing: 'ease-out' },
       { ...look.lifted, translate: '0 0', scale: '1', offset: SETTLE_MS / duration, easing: 'ease-in' },
       { ...look.settled, translate: '0 0', scale: '1', offset: 1 },
     ],
