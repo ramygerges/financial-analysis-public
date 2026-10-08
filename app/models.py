@@ -429,6 +429,23 @@ class FrameworkSection:
         return _completion(heading.completion for heading in self.headings)
 
 
+# ------------------------------------------------------------------- verdicts
+#
+# Where a business ends up once it has been put through the framework (see
+# migrations/011). Two rejections and one acceptance, which is the whole of it:
+# either something stops you investing, or the business is worth owning and
+# gets a thesis written for it.
+#
+# The strings are stored, so they are not renamed lightly. What each one is
+# CALLED on a page is in the `verdict_badge` macro (templates/_macros.html).
+RED_FLAGS = "red_flags"
+FAILS_PARAMETERS = "fails_parameters"
+GOOD_BUSINESS = "good_business"
+
+VERDICTS = (RED_FLAGS, FAILS_PARAMETERS, GOOD_BUSINESS)
+REJECTIONS = (RED_FLAGS, FAILS_PARAMETERS)
+
+
 @dataclass(frozen=True, slots=True)
 class Analysis:
     """
@@ -441,9 +458,33 @@ class Analysis:
 
     company_name: str
     ticker: str | None = None
+    # The verdict, and when it was last set: one of VERDICTS, or None while
+    # the analysis is still being worked through.
+    verdict: str | None = None
+    decided_at: datetime | None = None
+    # Why it was rejected. Kept when the verdict changes, so a business picked
+    # up again still says why it was put down.
+    reason: str | None = None
+    # The case for owning it: one line, and the case in full. Kept the same way.
+    thesis_summary: str | None = None
+    thesis: str | None = None
+    # The price worth paying, in the major unit of the currency the stock
+    # trades in. Whether today's price is under it is not stored: the last
+    # close decides that, and it moves every day.
+    buy_below: float | None = None
     created: datetime | None = None
     id: int | None = None
     # Not columns: counted when the analyses are listed.
     question_count: int = 0
     answered_count: int = 0
     monitored_count: int = 0
+
+    @property
+    def rejected(self) -> bool:
+        """Decided against: the reason is what the page shows, not the thesis."""
+        return self.verdict in REJECTIONS
+
+    @property
+    def good_business(self) -> bool:
+        """Worth owning, and so worth a thesis and a price to pay."""
+        return self.verdict == GOOD_BUSINESS

@@ -1,0 +1,139 @@
+{% import "_macros.html" as m %}
+{#
+  THE VERDICT on one business analysis: where the company ended up once it had
+  been put through the framework (migrations/011). At the top of the analysis's
+  own page, above everything the verdict was reached from.
+
+  Three outcomes, picked one at a time (static/js/verdict.js): the red flags
+  that make a business too risky, the parameters it does not pass, and a
+  business worth owning. A rejection asks why; a good business gets a thesis -
+  one line, and the case in full - and a price worth paying.
+
+  EVERY PART IS ALWAYS RENDERED, and the verdict decides which is shown rather
+  than which exists. So picking one needs no new HTML from the server - it
+  saves, and the card rearranges itself - and nothing half-written is swapped
+  away mid-sentence. The server draws the right state with `hidden`, before
+  Alpine has started, and `:hidden` keeps it right afterwards.
+
+  Both texts are kept whichever verdict is set (app/db/repositories/analyses.py),
+  so the thesis of a business later rejected is still there if it is picked up
+  again - out of sight, not gone.
+#}
+{% set chosen = analysis.verdict %}
+<section id="verdict" aria-labelledby="verdict-heading" class="card mb-8 p-5"
+         x-data='verdictCard({{ {
+           "url": url_for("business_verdict_save", analysis_id=analysis.id) | string,
+           "verdict": chosen or "",
+           "decided": ((analysis.decided_at.day | string) ~ " " ~ analysis.decided_at.strftime("%b %Y")) if analysis.decided_at else "",
+         } | tojson }})'>
+  <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+    <h2 id="verdict-heading" class="text-lg font-semibold tracking-tight">Verdict</h2>
+    {#  Every badge is drawn; the one that belongs to the verdict shows. #}
+    {% for value, name, meaning, tone in m.verdict_choices %}
+    <span :hidden="verdict !== '{{ value }}'"{% if chosen != value %} hidden{% endif %}>{{ m.badge(name, tone) }}</span>
+    {% endfor %}
+    <p class="text-xs text-slate-400 dark:text-slate-500" :hidden="!verdict"{% if not chosen %} hidden{% endif %}>
+      Decided <span x-text="decided">{% if analysis.decided_at %}{{ analysis.decided_at.day }} {{ analysis.decided_at.strftime("%b %Y") }}{% endif %}</span>
+    </p>
+    {# Back to undecided, for a verdict reached too early. What was written stays. #}
+    <button type="button" @click="choose('')" :hidden="!verdict"{% if not chosen %} hidden{% endif %}
+            class="ml-auto cursor-pointer text-xs font-medium text-slate-400 transition-colors hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300">
+      Clear
+    </button>
+  </div>
+  <p class="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400" :hidden="Boolean(verdict)"{% if chosen %} hidden{% endif %}>
+    Not decided yet. Work through the sections below, then say where
+    {{ analysis.company_name }} ended up.
+  </p>
+
+  {# The picker. Buttons rather than radios: each one saves on its own click,
+     and the card rearranges itself around what came back. #}
+  <div role="group" aria-labelledby="verdict-heading" class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+    {% set tones = {
+      "red": "data-chosen:border-rose-500 data-chosen:bg-rose-50 data-chosen:text-rose-700 dark:data-chosen:bg-rose-900/30 dark:data-chosen:text-rose-200",
+      "slate": "data-chosen:border-slate-500 data-chosen:bg-slate-100 data-chosen:text-slate-800 dark:data-chosen:bg-slate-700/60 dark:data-chosen:text-slate-100",
+      "green": "data-chosen:border-emerald-500 data-chosen:bg-emerald-50 data-chosen:text-emerald-700 dark:data-chosen:bg-emerald-900/30 dark:data-chosen:text-emerald-200",
+    } %}
+    {% for value, name, meaning, tone in m.verdict_choices %}
+    <button type="button" @click="choose('{{ value }}')" :disabled="saving"
+            aria-pressed="{{ 'true' if chosen == value else 'false' }}" :aria-pressed="verdict === '{{ value }}'"
+            {% if chosen == value %}data-chosen {% endif %}:data-chosen="verdict === '{{ value }}'"
+            class="flex cursor-pointer items-start gap-2 rounded-xl border border-slate-200 p-3.5 text-left transition-colors hover:border-slate-300 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:hover:border-slate-600 dark:hover:bg-slate-700/40 {{ tones[tone] }}">
+      {# An open circle until it is the verdict, a filled check once it is. #}
+      <span class="mt-px shrink-0">
+        <span :hidden="verdict === '{{ value }}'"{% if chosen == value %} hidden{% endif %}
+              class="inline-flex text-slate-300 dark:text-slate-600">{{ m.icon("circle", "h-4 w-4") }}</span>
+        <span :hidden="verdict !== '{{ value }}'"{% if chosen != value %} hidden{% endif %}
+              class="inline-flex">{{ m.icon("check-circle", "h-4 w-4") }}</span>
+      </span>
+      <span class="min-w-0">
+        <span class="block text-sm font-medium">{{ name }}</span>
+        <span class="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">{{ meaning }}</span>
+      </span>
+    </button>
+    {% endfor %}
+  </div>
+  <p x-show="error" x-cloak x-text="error" role="alert" class="mt-2 text-sm text-rose-600 dark:text-rose-400"></p>
+
+  {#
+    WHY IT WAS REJECTED. The same box an answer is written in
+    (static/js/answers.js): Markdown, saved as it is typed, and shown formatted
+    once it is left - so the flags can be a list, pasted from an AI model like
+    any other answer.
+  #}
+  <div class="mt-5 max-w-3xl" :hidden="!rejected"{% if not analysis.rejected %} hidden{% endif %}>
+    <h3 id="verdict-reason" class="text-sm font-medium text-slate-700 dark:text-slate-300">
+      <span :hidden="verdict !== 'red_flags'"{% if analysis.verdict != "red_flags" %} hidden{% endif %}>The red flags</span>
+      <span :hidden="verdict !== 'fails_parameters'"{% if analysis.verdict != "fails_parameters" %} hidden{% endif %}>What it failed</span>
+    </h3>
+    {{ m.answer_box(url_for('analysis_reason_save', analysis_id=analysis.id), "reason", analysis.reason,
+                    "verdict-reason", "Why you are not investing") }}
+  </div>
+
+  {# THE THESIS: the one line the Analyses list shows, and the case in full. #}
+  <div class="mt-5 max-w-3xl" :hidden="!good"{% if not analysis.good_business %} hidden{% endif %}>
+    <h3 class="text-sm font-medium text-slate-700 dark:text-slate-300" id="verdict-summary">In one line</h3>
+    <div class="mt-1 text-sm text-slate-900 dark:text-slate-100">
+      {{ m.inline_edit(url_for('analysis_summary_save', analysis_id=analysis.id), "thesis_summary",
+                       analysis.thesis_summary, multiline=true, required=false, max_length=500,
+                       placeholder="The case in one line") }}
+    </div>
+
+    <h3 id="verdict-thesis" class="mt-4 text-sm font-medium text-slate-700 dark:text-slate-300">Thesis</h3>
+    {{ m.answer_box(url_for('analysis_thesis_save', analysis_id=analysis.id), "thesis", analysis.thesis,
+                    "verdict-thesis", "Why this business is worth owning") }}
+
+    {#
+      THE PRICE WORTH PAYING, and whether the market is offering it. The price
+      is stored; the comparison is not - the last close decides it, and it
+      moves every day - so the line beneath is fetched when the page loads
+      (partials/analysis_buy_price.html), and again whenever the price is
+      changed. The currency arrives with it, by id, since only Yahoo knows
+      which one the stock trades in.
+    #}
+    <h3 class="mt-4 text-sm font-medium text-slate-700 dark:text-slate-300" id="verdict-buy-below">The price worth paying</h3>
+    <form class="mt-1.5 flex flex-wrap items-center gap-2"
+          hx-post="{{ url_for('analysis_buy_below_save', analysis_id=analysis.id) }}"
+          hx-target="#buy-price" hx-swap="innerHTML" hx-trigger="submit, change">
+      <span class="text-sm text-slate-500 dark:text-slate-400">Buy below</span>
+      {# Filled in by the line below, which is the only thing that knows it. #}
+      <span id="buy-currency" class="font-mono text-sm text-slate-500 dark:text-slate-400"></span>
+      <input type="number" name="buy_below" step="any" min="0" inputmode="decimal"
+             value="{{ analysis.buy_below | plain_number if analysis.buy_below is not none }}"
+             aria-labelledby="verdict-buy-below" placeholder="Any price"
+             class="field-input w-32 tabular-nums">
+      <button type="submit" class="btn-secondary">Set</button>
+    </form>
+    {% if analysis.ticker %}
+    <div id="buy-price" class="mt-1.5 min-h-5 text-sm"
+         hx-get="{{ url_for('analysis_buy_price_fragment', analysis_id=analysis.id) }}"
+         hx-trigger="{% if analysis.good_business %}load, {% endif %}verdict-good from:body"
+         hx-swap="innerHTML"></div>
+    {% else %}
+    {# No ticker, so no price anywhere: this analysis was started from a name alone. #}
+    <p id="buy-price" class="mt-1.5 text-sm text-slate-400 dark:text-slate-500">
+      {{ analysis.company_name }} was analysed by name, with no ticker, so there is no price to compare this with.
+    </p>
+    {% endif %}
+  </div>
+</section>

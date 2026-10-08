@@ -104,35 +104,15 @@
       </div>
     </div>
     {#
-      One kind of box for every answer, however long: it starts a single line
-      tall and grows with what is typed, so "$2M" and a few paragraphs both fit.
-      Natively where `field-sizing: content` is supported, and by
-      static/js/autogrow.js where it is not.
-
-      On a business analysis (`saves_answers`) the box holds the saved answer
-      and saves itself as it is typed in (static/js/answers.js). Once left, an
-      answer is shown rendered from Markdown - the tables, bold and lists an
-      AI model's copy button gives - in its place (`answer-text`, styled in
-      static/css/input.css), and clicking it opens the box again. On the
-      template it is only there to show what an analysis will look like.
-
-      `data-answer` marks the answer - the box and its rendering, together - as
-      one that counts towards the question's completion, and
-      `data-answer-filled` is there while an answer is saved - what
-      static/js/completion.js reads, as it does `data-prompt-filled`.
+      THE ANSWER. On a business analysis (`saves_answers`) it is the shared
+      answer box (`m.answer_box`), which saves itself and shows what was
+      written rendered from Markdown - and `mark`ed, so its completion counts
+      towards the question's. On the template a plain box stands in its place,
+      to show what an analysis will look like; nothing typed there is saved.
     #}
     {% if saves_answers %}
-    <div x-data='answerBox({{ {"url": url_for("analysis_answer_save", question_id=question.id) | string, "value": question.answer or ""} | tojson }})'
-         data-answer{% if question.answer %} data-answer-filled{% endif %} class="mt-1.5">
-      <div x-ref="display" :hidden="!showing"{% if not question.answer %} hidden{% endif %}
-           @click="open($event)" @focus="if ($el.matches(':focus-visible')) edit()"
-           tabindex="0" title="Click to edit" aria-labelledby="question-{{ question.id }}"
-           class="answer-text cursor-text rounded-lg px-3 py-1.5 ring-1 ring-inset ring-slate-300 transition-colors hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 dark:ring-slate-600 dark:hover:bg-slate-700/40">{{ question.answer | markdown }}</div>
-      <textarea name="answer" x-ref="box" x-model="text" :hidden="showing"{% if question.answer %} hidden{% endif %}
-                @input="typed()" @focus="editing = true" @blur="leave()"
-                aria-labelledby="question-{{ question.id }}" rows="1" data-autogrow
-                class="field-input field-sizing-content cursor-text resize-none"></textarea>
-    </div>
+    {{ m.answer_box(url_for('analysis_answer_save', question_id=question.id), "answer", question.answer,
+                    "question-" ~ question.id, mark=true) }}
     {% else %}
     <textarea aria-labelledby="question-{{ question.id }}" rows="1" data-autogrow
               class="mt-1.5 field-input field-sizing-content cursor-text resize-none"></textarea>

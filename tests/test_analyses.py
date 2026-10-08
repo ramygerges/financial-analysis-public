@@ -12,7 +12,7 @@ migration writes, which a real database only ever gets once.
 import json
 import re
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 from types import SimpleNamespace
 
 import httpx
@@ -1833,3 +1833,231 @@ class TestMonitoring:
         # Apple's row says so; Beta Corp's, with none, says nothing about it.
         assert ["to monitor" in row for row in rows] == [True, False]
         assert "2 to monitor" in rows[0]
+
+
+class TestTheVerdict:
+    """
+    Where a business ends up once it has been put through the framework: the
+    card at the top of its own page. Two rejections, each with a reason, and
+    one business worth owning, with a thesis and a price worth paying.
+
+    The card is one piece of HTML holding every outcome, shown or hidden by the
+    verdict - so these ask what is STORED, and what the card says before Alpine
+    has rearranged anything.
+    """
+
+    @pytest.fixture
+    def apple(self, conn, framework):
+        return analyses_repo.create(conn, "AAPL", "Apple Inc.")
+
+    @pytest.fixture
+    def listed(self, conn):
+        """The company behind the analysis, which is where its currency comes from."""
+        from app.db.repositories import companies
+        from tests.fixtures.sample_data import make_company
+
+        return companies.insert(conn, make_company(ticker="AAPL", name="Apple Inc.", currency="USD"))
+
+    def serve_close(self, monkeypatch, price: float, currency: str = "USD"):
+        """Yahoo with one close for AAPL, and no rates: both prices are in one currency."""
+        from app.services import market_prices
+        from app.services.yahoo_client import PriceHistory
+
+        async def price_history(client, symbol):
+            return PriceHistory(symbol=symbol, closes={date(2026, 10, 6): price}, currency=currency)
+
+        monkeypatch.setattr(market_prices, "price_history", price_history)
+
+    # ------------------------------------------------------------- the picker
+
+    async def test_an_analysis_starts_with_no_verdict_and_the_card_offers_three(self, client, conn, apple):
+        async with client as ac:
+            page = (await ac.get(f"/analyses/{apple}")).text
+        assert analyses_repo.fetch(conn, apple).verdict is None
+        assert "Not decided yet" in page
+        for name in ("Red flags", "Doesn't pass", "Good business"):
+            assert f">{escape(name)}</span>" in page
+        assert "/static/js/verdict.js" in page
+
+    async def test_the_template_has_no_verdict(self, client, framework):
+        async with client as ac:
+            page = (await ac.get("/analyses/framework")).text
+        assert "Verdict" not in page and "verdictCard(" not in page
+
+    async def test_each_outcome_is_stored_with_the_day_it_was_decided(self, client, conn, apple):
+        async with client as ac:
+            for verdict in ("red_flags", "fails_parameters", "good_business"):
+                saved = await ac.post(f"/analyses/{apple}/verdict", data={"verdict": verdict})
+                stored = analyses_repo.fetch(conn, apple)
+                assert saved.status_code == 200
+                assert stored.verdict == verdict
+                assert stored.decided_at is not None
+                # The day it was decided, as the card shows it.
+                assert saved.json() == {
+                    "verdict": verdict,
+                    "decided": f"{stored.decided_at.day} {stored.decided_at:%b %Y}",
+                }
+
+    async def test_clearing_it_puts_the_analysis_back_to_undecided(self, client, conn, apple):
+        async with client as ac:
+            await ac.post(f"/analyses/{apple}/verdict", data={"verdict": "red_flags"})
+            cleared = await ac.post(f"/analyses/{apple}/verdict", data={"verdict": ""})
+        stored = analyses_repo.fetch(conn, apple)
+        assert cleared.json() == {"verdict": "", "decided": ""}
+        assert stored.verdict is None and stored.decided_at is None
+
+    async def test_an_outcome_that_is_not_one_of_the_three_is_refused(self, client, conn, apple):
+        async with client as ac:
+            refused = await ac.post(f"/analyses/{apple}/verdict", data={"verdict": "maybe"})
+        assert refused.status_code == 400
+        assert analyses_repo.fetch(conn, apple).verdict is None
+
+    async def test_an_analysis_that_is_gone_has_no_verdict_to_set(self, client, conn, apple):
+        analyses_repo.delete(conn, apple)
+        async with client as ac:
+            assert (await ac.post(f"/analyses/{apple}/verdict", data={"verdict": "red_flags"})).status_code == 404
+            assert (await ac.post(f"/analyses/{apple}/thesis", data={"thesis": "x"})).status_code == 404
+
+    # --------------------------------------------------- the reason and thesis
+
+    async def test_the_reason_and_the_thesis_save_as_written_and_come_back_rendered(self, client, conn, apple):
+        flags = "- Auditor resigned\n- Receivables up twice as fast as revenue"
+        async with client as ac:
+            saved = await ac.post(f"/analyses/{apple}/reason", data={"reason": f"  {flags}  "})
+            thesis = await ac.post(f"/analyses/{apple}/thesis", data={"thesis": "Owns the **channel**."})
+        stored = analyses_repo.fetch(conn, apple)
+        # Trimmed at the ends; the line breaks inside are the writer's.
+        assert stored.reason == flags
+        assert saved.json() == {"html": "<ul>\n<li>Auditor resigned</li>\n<li>Receivables up twice as fast as revenue</li>\n</ul>\n"}
+        assert stored.thesis == "Owns the **channel**."
+        assert thesis.json() == {"html": "<p>Owns the <strong>channel</strong>.</p>\n"}
+
+    async def test_an_emptied_box_stores_nothing(self, client, conn, apple):
+        async with client as ac:
+            await ac.post(f"/analyses/{apple}/thesis", data={"thesis": "Worth owning."})
+            await ac.post(f"/analyses/{apple}/thesis", data={"thesis": "   "})
+        assert analyses_repo.fetch(conn, apple).thesis is None
+
+    async def test_writing_longer_than_the_column_is_refused(self, client, conn, apple):
+        async with client as ac:
+            refused = await ac.post(f"/analyses/{apple}/thesis", data={"thesis": "x" * 20_001})
+        assert refused.status_code == 400
+        assert analyses_repo.fetch(conn, apple).thesis is None
+
+    async def test_changing_the_verdict_keeps_what_was_written_for_the_others(self, client, conn, apple):
+        """A business put down after a thesis was written picks it up again with it."""
+        async with client as ac:
+            await ac.post(f"/analyses/{apple}/verdict", data={"verdict": "good_business"})
+            await ac.post(f"/analyses/{apple}/thesis", data={"thesis": "Worth owning."})
+            await ac.post(f"/analyses/{apple}/summary", data={"thesis_summary": "A compounder."})
+            await ac.post(f"/analyses/{apple}/verdict", data={"verdict": "red_flags"})
+            await ac.post(f"/analyses/{apple}/reason", data={"reason": "The auditor resigned."})
+            page = (await ac.get(f"/analyses/{apple}")).text
+        stored = analyses_repo.fetch(conn, apple)
+        assert (stored.thesis, stored.thesis_summary) == ("Worth owning.", "A compounder.")
+        assert stored.reason == "The auditor resigned."
+        # Both are on the page, and the verdict decides which of them shows.
+        assert "Worth owning." in page and "The auditor resigned." in page
+
+    async def test_the_summary_is_one_line(self, client, conn, apple):
+        async with client as ac:
+            saved = await ac.post(f"/analyses/{apple}/summary", data={"thesis_summary": "  A cheap\n  compounder  "})
+        assert saved.json() == {"thesis_summary": "A cheap compounder"}
+        assert analyses_repo.fetch(conn, apple).thesis_summary == "A cheap compounder"
+
+    # ------------------------------------------------- the price worth paying
+
+    async def test_the_price_is_stored_and_measured_against_the_latest_close(
+        self, client, conn, apple, listed, monkeypatch
+    ):
+        self.serve_close(monkeypatch, 80.0)
+        async with client as ac:
+            line = await ac.post(f"/analyses/{apple}/buy-below", data={"buy_below": "100"})
+        assert analyses_repo.fetch(conn, apple).buy_below == 100.0
+        # 80 is a fifth below the price worth paying, so the market is offering it.
+        assert "At your price" in line.text and "20% below it" in line.text
+        assert "Today USD" in line.text and "80.00" in line.text
+        # The currency comes back for the label beside the box.
+        assert '<span id="buy-currency" hx-swap-oob="true"' in line.text and ">USD</span>" in line.text
+
+    async def test_a_price_still_above_it_is_waiting(self, client, conn, apple, listed, monkeypatch):
+        self.serve_close(monkeypatch, 125.0)
+        async with client as ac:
+            line = await ac.post(f"/analyses/{apple}/buy-below", data={"buy_below": "100"})
+        assert "Waiting" in line.text and "25% above it" in line.text
+        assert "At your price" not in line.text
+
+    async def test_the_price_can_be_cleared(self, client, conn, apple, listed, monkeypatch):
+        self.serve_close(monkeypatch, 125.0)
+        async with client as ac:
+            await ac.post(f"/analyses/{apple}/buy-below", data={"buy_below": "100"})
+            line = await ac.post(f"/analyses/{apple}/buy-below", data={"buy_below": ""})
+        assert analyses_repo.fetch(conn, apple).buy_below is None
+        assert "Set a price to wait for." in line.text
+
+    async def test_a_price_that_is_not_one_is_left_unsaved_and_said_so(self, client, conn, apple, listed):
+        async with client as ac:
+            await ac.post(f"/analyses/{apple}/buy-below", data={"buy_below": "100"})
+            for typed in ("twelve", "-5", "0", "nan"):
+                line = await ac.post(f"/analyses/{apple}/buy-below", data={"buy_below": typed})
+                assert "A price has to be a number more than zero." in line.text, typed
+        # The one that was stored is untouched.
+        assert analyses_repo.fetch(conn, apple).buy_below == 100.0
+
+    async def test_a_price_is_read_in_the_currency_the_stock_trades_in(
+        self, client, conn, apple, listed, monkeypatch
+    ):
+        """Yahoo quotes London in pence; a price worth paying is written in pounds."""
+        self.serve_close(monkeypatch, 4000.0, currency="GBp")
+        async with client as ac:
+            line = await ac.post(f"/analyses/{apple}/buy-below", data={"buy_below": "50"})
+        # GBp 4,000 is GBP 40 - 20% below the GBP 50 worth paying, not 20,000% above it.
+        assert ">GBP</span>" in line.text and "40.00" in line.text
+        assert "At your price" in line.text and "20% below it" in line.text
+
+    async def test_without_a_price_from_yahoo_there_is_nothing_to_compare(self, client, conn, apple, listed):
+        async with client as ac:
+            line = await ac.get(f"/analyses/{apple}/price")
+        assert "Yahoo has no price for this stock" in line.text
+
+    async def test_an_analysis_of_a_name_alone_has_no_price_to_fetch(self, client, conn, framework):
+        by_name = analyses_repo.create(conn, None, "Shein")
+        async with client as ac:
+            assert (await ac.get(f"/analyses/{by_name}/price")).status_code == 400
+            page = (await ac.get(f"/analyses/{by_name}")).text
+        # Its card says so rather than leaving a line that never fills.
+        assert "no ticker, so there is no price to compare this with" in page
+        assert f"/analyses/{by_name}/price" not in page
+
+    async def test_the_line_is_fetched_when_the_page_loads_only_once_there_is_a_thesis(
+        self, client, conn, apple, listed
+    ):
+        async with client as ac:
+            undecided = (await ac.get(f"/analyses/{apple}")).text
+            await ac.post(f"/analyses/{apple}/verdict", data={"verdict": "good_business"})
+            decided = (await ac.get(f"/analyses/{apple}")).text
+        assert 'hx-trigger="verdict-good from:body"' in undecided
+        assert 'hx-trigger="load, verdict-good from:body"' in decided
+
+    # --------------------------------------------------------- the tab's list
+
+    async def test_the_tab_badges_each_verdict_and_shows_the_thesis_in_one_line(self, client, conn, apple):
+        beta = analyses_repo.create(conn, None, "Beta Corp")
+        async with client as ac:
+            await ac.post(f"/analyses/{apple}/verdict", data={"verdict": "good_business"})
+            await ac.post(f"/analyses/{apple}/summary", data={"thesis_summary": "A cheap compounder."})
+            await ac.post(f"/analyses/{beta}/verdict", data={"verdict": "fails_parameters"})
+            body = (await ac.get("/analyses")).text
+        rows = re.findall(r'<a href="http://test/analyses/\d+"(.*?)</a>', body, re.S)
+        assert "Good business" in rows[0] and "A cheap compounder." in rows[0]
+        assert str(escape("Doesn't pass")) in rows[1]
+
+    async def test_a_rejected_analysis_stops_showing_how_far_through_it_got(self, client, conn, apple):
+        async with client as ac:
+            undecided = (await ac.get("/analyses")).text
+            await ac.post(f"/analyses/{apple}/verdict", data={"verdict": "red_flags"})
+            rejected = (await ac.get("/analyses")).text
+        assert "of 3 answered" in undecided
+        # Put down, so the row reads back: no progress, and the words dimmed.
+        assert "answered" not in rejected
+        assert "opacity-60" in rejected

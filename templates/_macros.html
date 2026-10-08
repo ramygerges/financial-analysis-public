@@ -382,6 +382,63 @@
 {%- endmacro %}
 
 {#
+  A box for writing something that can run to paragraphs - a question's answer,
+  the reason a business was rejected, its thesis - which saves itself as it is
+  typed (static/js/answers.js, which the page has to load) and, once it is left,
+  shows what was written rendered from Markdown in its place: the tables, bold
+  and lists an AI model's copy button gives. Clicking the rendering opens the
+  box again.
+
+  `field` is the one field posted to `url`, which answers with the Markdown
+  rendered. `labelledby` is the id of the words above the box - the question,
+  or the heading over it. `mark` adds what static/js/completion.js reads to
+  keep a question's completion mark current; nothing else needs it.
+
+  It starts a single line tall and grows with what is typed, so "$2M" and a few
+  paragraphs both fit - natively where `field-sizing: content` is supported, and
+  by static/js/autogrow.js where it is not.
+
+  The rendering and the box swap with `hidden`, drawn by the server before
+  Alpine has started, so neither flashes up before the other.
+#}
+{% macro answer_box(url, field, value, labelledby, placeholder="", mark=false) -%}
+<div x-data='answerBox({{ {"url": url | string, "field": field, "value": value or ""} | tojson }})'
+     {% if mark %}data-answer{% if value %} data-answer-filled{% endif %} {% endif %}class="mt-1.5">
+  <div x-ref="display" :hidden="!showing"{% if not value %} hidden{% endif %}
+       @click="open($event)" @focus="if ($el.matches(':focus-visible')) edit()"
+       tabindex="0" title="Click to edit" aria-labelledby="{{ labelledby }}"
+       class="answer-text cursor-text rounded-lg px-3 py-1.5 ring-1 ring-inset ring-slate-300 transition-colors hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 dark:ring-slate-600 dark:hover:bg-slate-700/40">{{ value | markdown }}</div>
+  <textarea name="{{ field }}" x-ref="box" x-model="text" :hidden="showing"{% if value %} hidden{% endif %}
+            @input="typed()" @focus="editing = true" @blur="leave()"
+            aria-labelledby="{{ labelledby }}" rows="1" data-autogrow
+            {% if placeholder %}placeholder="{{ placeholder }}" {% endif %}class="field-input field-sizing-content cursor-text resize-none"></textarea>
+</div>
+{%- endmacro %}
+
+{#
+  THE VERDICTS a business analysis can end at (app/models.py), in the order the
+  framework asks them: the two that stop you investing, and the one that is
+  worth a thesis. Each is (value, name, what it means, badge tone), and this is
+  the one place they are named - the card that sets them and the list that
+  shows them both read it.
+#}
+{% set verdict_choices = [
+  ("red_flags", "Red flags", "Too risky to own", "red"),
+  ("fails_parameters", "Doesn't pass", "Fails the other parameters", "slate"),
+  ("good_business", "Good business", "Worth a thesis", "green"),
+] %}
+
+{#
+  One analysis's verdict as a badge, for a list of them. Nothing at all while
+  nothing has been decided: an analysis under way is not a verdict of "none".
+#}
+{% macro verdict_badge(verdict) -%}
+{%- for value, name, meaning, tone in verdict_choices if value == verdict -%}
+{{ badge(name, tone) }}
+{%- endfor -%}
+{%- endmacro %}
+
+{#
   How far a price is below or above a value (services/price_gap.py): "20%
   undervalued" in green, "35% overvalued" in red, and nothing at all when there
   is no comparison to make. The hover text is a sentence: `against` names the

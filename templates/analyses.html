@@ -92,30 +92,43 @@
     {% for analysis in analyses %}
     {% set share = (analysis.answered_count / analysis.question_count * 100) if analysis.question_count else 0 %}
     {# The remove control sits BESIDE the link, not inside it: a button within a
-       link is neither valid nor clickable. The row highlights as one. #}
+       link is neither valid nor clickable. The row highlights as one.
+
+       A REJECTED analysis reads back: its badge says where it ended up, and
+       how far through its questions it got stopped mattering the moment it was
+       put down - so the progress goes with the emphasis. #}
     <li class="flex items-center gap-2 pr-4 transition-colors hover:bg-slate-50 dark:hover:bg-slate-700/40">
       <a href="{{ url_for('business_analysis_page', analysis_id=analysis.id) }}"
-         class="group flex min-w-0 flex-1 items-center gap-4 py-3.5 pl-5">
+         class="group flex min-w-0 flex-1 items-center gap-4 py-3.5 pl-5{{ ' opacity-60' if analysis.rejected }}">
         <div class="min-w-0 flex-1">
-          <p class="truncate font-medium text-slate-900 dark:text-slate-100">
-            {{ analysis.company_name }}
-            {% if analysis.ticker %}<span class="ml-1 font-mono text-xs font-normal text-slate-500 dark:text-slate-400">{{ analysis.ticker }}</span>{% endif %}
+          <p class="flex flex-wrap items-center gap-x-1.5 gap-y-1 font-medium text-slate-900 dark:text-slate-100">
+            <span class="truncate">{{ analysis.company_name }}</span>
+            {% if analysis.ticker %}<span class="font-mono text-xs font-normal text-slate-500 dark:text-slate-400">{{ analysis.ticker }}</span>{% endif %}
+            {{ m.verdict_badge(analysis.verdict) }}
           </p>
+          {# The thesis in one line, for a business that got one. #}
+          {% if analysis.good_business and analysis.thesis_summary %}
+          <p class="mt-0.5 truncate text-sm text-slate-500 dark:text-slate-400">{{ analysis.thesis_summary }}</p>
+          {% endif %}
           <p class="text-xs text-slate-400 dark:text-slate-500">
             {% if analysis.created %}Started {{ analysis.created.day }} {{ analysis.created.strftime("%b %Y") }}{% endif %}
             {% if analysis.monitored_count %}
             {% if analysis.created %}&middot; {% endif %}<span class="text-amber-600 dark:text-amber-400">{{ analysis.monitored_count }} to monitor</span>
             {% endif %}
             {# The progress bar has no room on a phone; its words go here instead. #}
+            {% if not analysis.rejected %}
             <span class="sm:hidden">{% if analysis.created %}&middot; {% endif %}{{ analysis.answered_count }} of {{ analysis.question_count }} answered</span>
+            {% endif %}
           </p>
         </div>
+        {% if not analysis.rejected %}
         <div class="hidden w-40 shrink-0 sm:block">
           <p class="text-right text-xs text-slate-500 dark:text-slate-400">{{ analysis.answered_count }} of {{ analysis.question_count }} answered</p>
           <div class="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
             <div class="h-full rounded-full bg-brand-500" style="width: {{ share | round(1) }}%"></div>
           </div>
         </div>
+        {% endif %}
         {{ m.icon("arrow-right", "h-4 w-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-slate-400") }}
       </a>
       {{ m.remove_form(url_for('business_analysis_delete', analysis_id=analysis.id),

@@ -294,12 +294,19 @@ CREATE TABLE portfolio_sales (
     INDEX (holding_id)
 );
 
--- Business analyses, one per company (see migrations/007). Ahead of the
--- framework tables, whose sections refer to it.
+-- Business analyses, one per company (see migrations/007), each ending at a
+-- verdict (migrations/011). Ahead of the framework tables, whose sections refer
+-- to it.
 CREATE TABLE analyses (
     id INT AUTO_INCREMENT PRIMARY KEY,
     ticker VARCHAR(50),
     company_name VARCHAR(255) NOT NULL,
+    verdict VARCHAR(20),
+    decided_at DATETIME,
+    reason MEDIUMTEXT,
+    thesis_summary VARCHAR(500),
+    thesis MEDIUMTEXT,
+    buy_below DECIMAL(20,6),
     created TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (ticker)
 );

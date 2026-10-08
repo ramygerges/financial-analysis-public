@@ -47,9 +47,17 @@
     Flag a question on its section page to keep it listed here, under To Monitor.
   </p>
   {% endif %}
+  {% if analysis and not analysis.verdict %}
+  <p class="mt-1 flex items-center gap-1.5 text-xs text-slate-400 dark:text-slate-500">
+    {{ m.icon("check-circle", "h-4 w-4 shrink-0") }}
+    Say under Verdict where this business ended up &mdash; and, if it is one worth owning, what the price for it is.
+  </p>
+  {% endif %}
   {{ m.completion_legend(analysis is not none) }}
   {% endif %}
 </div>
+
+{% if analysis %}{% include "partials/analysis_verdict.html" %}{% endif %}
 
 {% if monitored %}
 {#
@@ -100,6 +108,11 @@
   </ul>
 </section>
 
+{% endif %}
+
+{# The tiles are headed once something stands above them - the verdict card,
+   the To Monitor list - and are the whole page otherwise. #}
+{% if analysis or monitored %}
 <h2 class="mb-3 text-lg font-semibold tracking-tight">Sections</h2>
 {% endif %}
 
@@ -150,6 +163,16 @@
     </form>
   </div>
 </div>
+
+{% if analysis %}
+{# What the verdict's boxes are doing (static/js/answers.js): one indicator for
+   the page, as on a section page. #}
+<div x-data x-cloak x-show="$store.answers.pending || $store.answers.saved || $store.answers.failed"
+     x-transition.opacity.duration.300ms role="status" aria-live="polite"
+     class="fixed bottom-4 right-4 z-40 rounded-full px-3 py-1.5 text-xs font-medium text-white shadow-lg"
+     :class="$store.answers.failed ? 'bg-rose-600' : 'bg-slate-900/90 dark:bg-slate-600'"
+     x-text="$store.answers.failed ? 'Not saved - check the connection' : ($store.answers.pending ? 'Saving…' : 'Saved')"></div>
+{% endif %}
 {% endif %}
 {% endblock %}
 
@@ -157,5 +180,7 @@
 <script src="/static/js/autogrow.js"></script>
 <script src="/static/js/inline-edit.js"></script>
 <script src="/static/js/reorder.js"></script>
+{% if analysis %}<script src="/static/js/answers.js"></script>
+<script src="/static/js/verdict.js"></script>{% endif %}
 {% if monitored %}<script src="/static/js/monitor.js"></script>{% endif %}
 {% endblock %}
