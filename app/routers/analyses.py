@@ -39,6 +39,7 @@ heading's at once, addressed to its company - the message its copy buttons put
 on the clipboard (static/js/copy-prompts.js).
 """
 
+import math
 from dataclasses import replace
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -49,7 +50,8 @@ from app.db.engine import get_connection
 from app.db.repositories import analyses as analyses_repo
 from app.db.repositories import companies as companies_repo
 from app.db.repositories import framework as framework_repo
-from app.services import markdown
+from app.models import VERDICTS
+from app.services import market_prices, markdown, price_gap
 from app.services.combined_prompt import combined_prompt
 from app.templating import templates
 
@@ -64,6 +66,8 @@ MAX_TICKER = 50
 MAX_TEXT = 2000
 MAX_PROMPT = 10_000
 MAX_ANSWER = 20_000
+# A thesis in one line, which is the line the Analyses list shows.
+MAX_SUMMARY = 500
 
 
 def _clean(raw: str | None) -> str:
@@ -285,6 +289,164 @@ def business_section_page(request: Request, analysis_id: int, section_id: int, c
     analysis = analyses_repo.fetch(conn, analysis_id)
     sections = framework_repo.fetch_framework(conn, analysis_id) if analysis else []
     return _section_page(request, sections, section_id, analysis, business=True)
+
+
+# ------------------------------------------------------------------- the verdict
+#
+# Where a business ended up once it had been put through the framework: the
+# card at the top of its page (templates/partials/analysis_verdict.html).
+#
+# The verdict itself is answered with JSON - what was stored, and the day it
+# was decided (static/js/verdict.js) - because the card rearranges itself
+# around it rather than being replaced. The reason and the thesis are answered
+# like an answer, with the Markdown rendered, since they are written in the
+# same box; the one line above the thesis like any other click-to-edit text.
+#
+# The price worth paying is the exception: saving it answers with the line
+# beneath it, which has to be fetched from Yahoo.
+
+
+def _analysis(conn, analysis_id: int):
+    analysis = analyses_repo.fetch(conn, analysis_id)
+    if analysis is None:
+        raise HTTPException(404, "This analysis no longer exists.")
+    return analysis
+
+
+@router.post("/analyses/{analysis_id:int}/verdict", name="business_verdict_save")
+def business_verdict_save(analysis_id: int, verdict: str = Form(default=""), conn=Depends(get_connection)):
+    """
+    Sets the verdict, or - with nothing posted - puts the analysis back to
+    undecided. What was written for the other outcomes is kept either way.
+    """
+    _analysis(conn, analysis_id)
+    verdict = _clean(verdict)
+    if verdict and verdict not in VERDICTS:
+        raise HTTPException(400, "That is not one of the three outcomes.")
+    decided = analyses_repo.set_verdict(conn, analysis_id, verdict or None)
+    return {"verdict": verdict, "decided": f"{decided.day} {decided:%b %Y}" if decided else ""}
+
+
+def _written(text: str, what: str) -> str:
+    """
+    One of the verdict's two pieces of writing, kept as written - both run to
+    paragraphs, so their line breaks stay - and only trimmed at the ends. An
+    emptied box stores nothing.
+    """
+    text = text.strip()
+    if len(text) > MAX_ANSWER:
+        raise HTTPException(400, f"{what} is too long - keep it under {MAX_ANSWER:,} characters.")
+    return text
+
+
+@router.post("/analyses/{analysis_id:int}/reason", name="analysis_reason_save")
+def analysis_reason_save(analysis_id: int, reason: str = Form(default=""), conn=Depends(get_connection)):
+    """
+    Why the business was rejected - the flags, or the parameters it failed.
+    Answered with the Markdown rendered, which the box shows once it is left,
+    exactly as an answer is.
+    """
+    _analysis(conn, analysis_id)
+    reason = _written(reason, "The reason")
+    analyses_repo.save_reason(conn, analysis_id, reason or None)
+    return {"html": markdown.to_html(reason)}
+
+
+@router.post("/analyses/{analysis_id:int}/thesis", name="analysis_thesis_save")
+def analysis_thesis_save(analysis_id: int, thesis: str = Form(default=""), conn=Depends(get_connection)):
+    """The case for owning the business, in full - answered the same way."""
+    _analysis(conn, analysis_id)
+    thesis = _written(thesis, "The thesis")
+    analyses_repo.save_thesis(conn, analysis_id, thesis or None)
+    return {"html": markdown.to_html(thesis)}
+
+
+@router.post("/analyses/{analysis_id:int}/summary", name="analysis_summary_save")
+def analysis_summary_save(
+    analysis_id: int, thesis_summary: str = Form(default=""), conn=Depends(get_connection)
+):
+    """
+    The thesis in one line, which is also the line the Analyses list shows.
+    One line: a pasted break would be stored where nothing shows it.
+    """
+    _analysis(conn, analysis_id)
+    summary = _optional(thesis_summary, "The summary", MAX_SUMMARY)
+    analyses_repo.save_thesis_summary(conn, analysis_id, summary)
+    return {"thesis_summary": summary or ""}
+
+
+def _buy_price_context(analysis, basis=None, error: str | None = None) -> dict:
+    """
+    What the buy-price line shows: both prices in the major unit of the
+    currency the stock trades in, and how far the close is below the price
+    worth paying - the discount Consolidated Analysis measures against a limit
+    price (services/price_gap.py).
+    """
+    price = basis.in_currency(basis.major_currency) if basis else None
+    return {
+        "analysis": analysis,
+        "basis": basis,
+        "error": error,
+        "price": price,
+        "currency": basis.major_currency if basis else None,
+        "percent": price_gap.gap(analysis.buy_below, price),
+    }
+
+
+async def _buy_price(request: Request, conn, analysis_id: int):
+    """
+    The line under the price worth paying, fetched rather than rendered with
+    the page: Yahoo's latest close for the company, against that price.
+
+    No rates are asked for - both prices are in the currency the stock trades
+    in - so this is one request to Yahoo and nothing more.
+    """
+    analysis = _analysis(conn, analysis_id)
+    if not analysis.ticker:
+        raise HTTPException(400, "This analysis was started from a name alone, so it has no price.")
+    company = companies_repo.fetch_from_ticker(conn, analysis.ticker)
+    basis = await market_prices.fetch_price_basis(
+        analysis.ticker, typed=None, fallback_currency=company.currency if company else None, value_currencies=[]
+    )
+    context = _buy_price_context(analysis, basis)
+    return templates.TemplateResponse(request, "partials/analysis_buy_price.html", context)
+
+
+@router.get("/analyses/{analysis_id:int}/price", name="analysis_buy_price_fragment")
+async def analysis_buy_price_fragment(request: Request, analysis_id: int, conn=Depends(get_connection)):
+    return await _buy_price(request, conn, analysis_id)
+
+
+@router.post("/analyses/{analysis_id:int}/buy-below", name="analysis_buy_below_save")
+async def analysis_buy_below_save(
+    request: Request, analysis_id: int, buy_below: str = Form(default=""), conn=Depends(get_connection)
+):
+    """
+    Saves the price worth paying - in the major unit of the currency the stock
+    trades in, which is the currency the line beneath names - and answers with
+    that line, worked out against the latest close.
+
+    An emptied box clears it, which leaves the thesis with no price to wait
+    for. A price that is not one is left unsaved and said so in that line -
+    a notice, as the price box on Consolidated Analysis answers one, rather
+    than an error page over a mistyped number.
+    """
+    analysis = _analysis(conn, analysis_id)
+    typed = _clean(buy_below).replace(",", "")
+    price = None
+    if typed:
+        try:
+            price = float(typed)
+        except ValueError:
+            price = None
+        if price is None or not math.isfinite(price) or price <= 0:
+            return templates.TemplateResponse(
+                request,
+                "partials/analysis_buy_price.html",
+                _buy_price_context(analysis, error="A price has to be a number more than zero."),
+            )
+    analyses_repo.save_buy_below(conn, analysis_id, price)
+    return await _buy_price(request, conn, analysis_id)
 
 
 # --------------------------------------------------------------------- sections

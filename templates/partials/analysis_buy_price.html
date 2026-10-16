@@ -1,0 +1,53 @@
+{% import "_macros.html" as m %}
+{#
+  What the market is asking for the business, against the price the thesis says
+  is worth paying - the line under the buy-below box on an analysis's page.
+
+  Fetched when the page loads rather than rendered with it, and again whenever
+  the price is changed: it is the only part of the verdict that needs the
+  network, and a page of writing should not wait on Yahoo to appear.
+
+  BOTH PRICES IN ONE CURRENCY, the major unit of the one the stock trades in
+  (`price`, worked out in the router): Yahoo quotes a London listing in pence
+  and the price worth paying was typed in pounds. The currency label beside the
+  box comes back with this, by id, since only Yahoo knows which one it is.
+
+  `percent` is how far the close is BELOW the price worth paying, the way
+  Consolidated Analysis measures a discount to a limit price (the router works
+  it out with services/price_gap.py). It is never stored: it moves with every
+  close.
+#}
+<span id="buy-currency" hx-swap-oob="true" class="font-mono text-sm text-slate-500 dark:text-slate-400">{{ currency or "" }}</span>
+{%- if error %}
+<span class="text-slate-400 dark:text-slate-500">{{ error }}</span>
+{%- elif price is none %}
+<span class="text-slate-400 dark:text-slate-500">{{ basis.notice or "Yahoo has no price for this stock, so there is nothing to compare this with." }}</span>
+{%- else %}
+<span class="text-slate-500 dark:text-slate-400">
+  Today {{ currency }} <span class="tabular-nums text-slate-900 dark:text-slate-100">{{ price | format_price }}</span>
+  {%- if basis.latest_date %}, {{ basis.latest_date.strftime("%-d %b %Y") }}{% endif %}
+</span>
+{%- if percent is not none %}
+{#
+  At the price when the close is at or below it - a stock 0% away is at it -
+  and waiting while it is above. The percentage is OF THE PRICE WORTH PAYING,
+  the same way Consolidated Analysis measures a discount to a limit price
+  (services/price_gap.py).
+#}
+<span class="mx-1 text-slate-300 dark:text-slate-600">&middot;</span>
+{%- if percent >= 0 %}
+<span class="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
+  {{ m.icon("check-circle", "h-4 w-4 shrink-0") }}
+  At your price{% if percent >= 0.5 %} &mdash; {{ "{:,.0f}".format(percent) }}% below it{% endif %}
+</span>
+{%- else %}
+<span class="inline-flex items-center gap-1 font-medium text-amber-600 dark:text-amber-400">
+  {{ m.icon("info-circle", "h-4 w-4 shrink-0") }}
+  Waiting &mdash; {{ "{:,.0f}".format(percent | abs) }}% above it
+</span>
+{%- endif %}
+{%- elif analysis.buy_below is none %}
+<span class="mx-1 text-slate-300 dark:text-slate-600">&middot;</span>
+<span class="text-slate-400 dark:text-slate-500">Set a price to wait for.</span>
+{%- endif %}
+{%- endif %}

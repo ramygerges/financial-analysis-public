@@ -490,6 +490,22 @@ analyses = sa.Table(
     # application keeps ticker-less analyses one per name.
     sa.Column("ticker", sa.String(50)),
     sa.Column("company_name", sa.String(255), nullable=False),
+    # Where the company ended up once it had been put through the framework
+    # (see migrations/011): one of app.models.VERDICTS, and NULL while nothing
+    # has been decided.
+    sa.Column("verdict", sa.String(20)),
+    # When that verdict was last set. NULL with no verdict.
+    sa.Column("decided_at", sa.DateTime),
+    # Why it was rejected - the flags, or the parameters it failed. Markdown,
+    # like an answer.
+    sa.Column("reason", MEDIUMTEXT),
+    # The case for owning it: one line, and the case in full. Both Markdown's
+    # source; the summary is the line the Analyses list shows.
+    sa.Column("thesis_summary", sa.String(500)),
+    sa.Column("thesis", MEDIUMTEXT),
+    # The price worth paying, in the MAJOR unit of the currency the stock
+    # trades in. Whether today's price is under it is worked out at render.
+    sa.Column("buy_below", sa.Numeric(20, 6)),
     sa.Column("created", sa.TIMESTAMP, server_default=sa.text("CURRENT_TIMESTAMP")),
     sa.UniqueConstraint("ticker"),
 )

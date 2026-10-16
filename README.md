@@ -19,7 +19,7 @@ compile; no JavaScript bundler.
 | **Consolidated Analysis** | ~50 computed metrics per fiscal date for one company, with an optional currency multiplier and CSV export. Each year's three limit prices say how far the price was below or above them - *20% undervalued* - the latest year's against today's price, shown and changeable above the table - in the limit prices' own currency, or switched to the one the stock trades in - and each earlier year's against the stock's close on that year end. Drag the rows into the order you want; it is saved and kept. **Update** fetches whatever that ticker and period are missing, from the source the company was added with (FMP, or DART for a Korean filer), and refreshes the table in place. |
 | **Company Screener** | ~20 filters over each company's latest fiscal period, sortable and paginated, with CSV export. |
 | **View Metrics** | Per-company trend charts, a DCF valuation, and raw statement tables - annual or quarterly, one at a time, switched beside the tabs. Both of the valuation's values per share are compared with today's price, which sits with its other assumptions and can be changed like them - in the values' own currency, or switched to the one the stock trades in. |
-| **Analyses** | One analysis per business you investigate, each worked through the same framework: six sections to start with - Business Economics, Management, Products/Services, Competitive Advantages, Business Model, Growth Runway - each a page of headings with questions beneath them, an answer box for every question and, behind *Show prompt*, the prompt you would give an AI model for it. Pick a company (or type the name of one you have not stored) to start its analysis, a copy of the framework template whose answers save as you type, and show formatted once you click away - an answer pasted with ChatGPT's copy button is Markdown, and its tables, bold and lists read as they did there. Click a formatted answer to change it. The list underneath opens each one, and says how many of its questions are flagged to monitor: flag one whose answer is worth coming back to and it is listed under **To Monitor** on the analysis's own page - a link straight to it, with the start of its answer and since when it has been watched. The template and every analysis are edited in place the same way. |
+| **Analyses** | One analysis per business you investigate, each worked through the same framework: six sections to start with - Business Economics, Management, Products/Services, Competitive Advantages, Business Model, Growth Runway - each a page of headings with questions beneath them, an answer box for every question and, behind *Show prompt*, the prompt you would give an AI model for it. Pick a company (or type the name of one you have not stored) to start its analysis, a copy of the framework template whose answers save as you type, and show formatted once you click away - an answer pasted with ChatGPT's copy button is Markdown, and its tables, bold and lists read as they did there. Click a formatted answer to change it. The list underneath opens each one, and says how many of its questions are flagged to monitor: flag one whose answer is worth coming back to and it is listed under **To Monitor** on the analysis's own page - a link straight to it, with the start of its answer and since when it has been watched. Every analysis ends at a **verdict**, set at the top of that page: red flags, doesn't pass, or a good business - which gets a thesis, in one line and in full, and the price worth paying, against which the latest close says *At your price* or how far above it the market still is. The template and every analysis are edited in place the same way. |
 | **My Portfolio** | Positions you own, built from individual purchase lots and priced from the last daily close. Shows price gain and total return (price plus dividends received), in the local currency and USD, and whether each position and lot is held short- or long-term. |
 | **Transactions** | Every buy and sell in the order it happened, with the position left after each. The one place a recorded trade can be corrected. |
 | **Dividends** | Every dividend your holdings have paid you, per ticker: each payment's ex-date, amount per share, the shares you held and what it came to, in the local currency and USD - plus totals for all time, the last 12 months and each year. |
@@ -306,6 +306,41 @@ belongs to that analysis, one without belongs to the template.
 `migrations/007_add_business_analyses.sql` adds the `analyses` table, that
 column and the questions' `answer`, and `migrations/008_add_question_prompts.sql`
 their `prompt` - run them with `financial-analysis migrate`.
+
+### The verdict
+
+Every analysis ends at one of three outcomes, set in the **Verdict** card at
+the top of its page:
+
+| Outcome | What it means |
+| --- | --- |
+| **Red flags** | Something makes the business too risky to own. |
+| **Doesn't pass** | It fails the other parameters. |
+| **Good business** | It is worth owning, and worth a thesis. |
+
+A rejection asks why - the flags, or what it failed - and a good business gets
+the case for owning it: **one line**, which is what the Analyses list shows
+under the company, and the **thesis** in full. Both are written in the same box
+an answer is, so a case pasted from an AI model keeps its tables, bold and
+lists, and both save as you type.
+
+**The price worth paying** is the last of it, and what tells the two halves of
+a thesis apart: a business already at a price to invest in, or one to wait on.
+Type what you would buy below - in the currency the stock trades in, which the
+box names - and the line under it says where the market is: *At your price*, or
+*Waiting - 23% above it*, against the latest close. It is never stored, because
+it moves with every close; Yahoo is asked for the close when the page opens.
+
+Nothing written is thrown away when the verdict changes. A business rejected
+after a thesis was written keeps the thesis, out of sight; one picked up again
+still has the flags that put it down. An analysis decided too early goes back
+to undecided with **Clear**.
+
+The list on the Analyses tab badges each verdict, shows the thesis's one line
+under the company, and lets a rejected analysis read back: how far through its
+questions it got stopped mattering the moment it was put down, so its progress
+goes with the emphasis. `migrations/011_add_analysis_verdict.sql` adds the
+columns - run it with `financial-analysis migrate`.
 
 ## Setup
 

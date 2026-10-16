@@ -1,6 +1,7 @@
 /*
- * The answer boxes on a business analysis's section pages, which save
- * themselves: a moment after typing stops, when the box is left, and when the
+ * The boxes that writing goes into on the Analyses pages - a question's answer
+ * on a section page, and the reason or thesis on an analysis's verdict card -
+ * which save themselves: a moment after typing stops, when the box is left, and when the
  * page is left with typing still unsaved - a link clicked mid-sentence - by a
  * request sent with `keepalive`, which outlives the page.
  *
@@ -9,7 +10,7 @@
  * arrive after, and overwrite, a newer one.
  *
  * One indicator for the whole page (the `answers` store, shown in the corner
- * by analysis_section.html) rather than a status under every box: "Saving",
+ * by the page) rather than a status under every box: "Saving",
  * then "Saved" for a moment - or, until a later save gets through, that
  * something has not been saved.
  *
@@ -55,10 +56,11 @@ document.addEventListener('alpine:init', () => {
   });
 });
 
-// Around the rendered answer (x-ref="display") and the <textarea> it is
-// written in (x-ref="box"), prefilled with the saved answer:
-// x-data="answerBox({ url, value })".
-function answerBox({ url, value }) {
+// Around the rendered text (x-ref="display") and the <textarea> it is written
+// in (x-ref="box"), prefilled with what is saved:
+// x-data="answerBox({ url, field, value })". `field` is the one field posted -
+// an answer, or the reason or thesis on an analysis's verdict card.
+function answerBox({ url, field = 'answer', value }) {
   return {
     // What is in the box, and what was last saved - which the rendered
     // answer is of.
@@ -75,7 +77,7 @@ function answerBox({ url, value }) {
 
     init() {
       window.addEventListener('pagehide', () => {
-        if (this.text !== this.saved) sendAnswer(url, this.text, { keepalive: true });
+        if (this.text !== this.saved) sendAnswer(url, field, this.text, { keepalive: true });
       });
     },
 
@@ -125,7 +127,7 @@ function answerBox({ url, value }) {
       store.started();
       let html = null;
       try {
-        const response = await sendAnswer(url, answer);
+        const response = await sendAnswer(url, field, answer);
         if (response.ok) html = (await response.json()).html;
       } catch {
         // Unreachable server: reported as a failed save.
@@ -148,6 +150,6 @@ function answerBox({ url, value }) {
   };
 }
 
-function sendAnswer(url, answer, options = {}) {
-  return fetch(url, { method: 'POST', body: new URLSearchParams({ answer }), ...options });
+function sendAnswer(url, field, text, options = {}) {
+  return fetch(url, { method: 'POST', body: new URLSearchParams({ [field]: text }), ...options });
 }

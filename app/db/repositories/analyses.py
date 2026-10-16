@@ -5,6 +5,8 @@ sections, headings, questions and their answers - are in the framework tables,
 read and changed through the framework repository.
 """
 
+from datetime import datetime
+
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection
 
@@ -69,6 +71,53 @@ def delete(conn: Connection, analysis_id: int) -> int:
     result = conn.execute(sa.delete(analyses_table).where(analyses_table.c.id == analysis_id))
     conn.commit()
     return result.rowcount
+
+
+def set_verdict(conn: Connection, analysis_id: int, verdict: str | None) -> datetime | None:
+    """
+    Sets the verdict, or - with None - puts the analysis back to undecided.
+
+    `decided_at` is written with it, so the page can say since when, and
+    cleared with it - and handed back, since that is what the page then shows.
+    Nothing else is touched: the reason and the thesis both stay, whichever
+    verdict they belong to, so changing your mind twice loses neither.
+    """
+    decided = datetime.now() if verdict else None
+    conn.execute(
+        sa.update(analyses_table)
+        .where(analyses_table.c.id == analysis_id)
+        .values(verdict=verdict, decided_at=decided)
+    )
+    conn.commit()
+    return decided
+
+
+def save_reason(conn: Connection, analysis_id: int, reason: str | None) -> None:
+    """Why it was rejected, as written - Markdown. None when the box is emptied."""
+    _save(conn, analysis_id, reason=reason)
+
+
+def save_thesis_summary(conn: Connection, analysis_id: int, summary: str | None) -> None:
+    """The one line the Analyses list shows."""
+    _save(conn, analysis_id, thesis_summary=summary)
+
+
+def save_thesis(conn: Connection, analysis_id: int, thesis: str | None) -> None:
+    """The case for owning it, in full - Markdown, like an answer."""
+    _save(conn, analysis_id, thesis=thesis)
+
+
+def save_buy_below(conn: Connection, analysis_id: int, price: float | None) -> None:
+    """
+    The price worth paying, in the major unit of the currency the stock trades
+    in. None clears it, which leaves the thesis with no price to wait for.
+    """
+    _save(conn, analysis_id, buy_below=price)
+
+
+def _save(conn: Connection, analysis_id: int, **values) -> None:
+    conn.execute(sa.update(analyses_table).where(analyses_table.c.id == analysis_id).values(**values))
+    conn.commit()
 
 
 def create(conn: Connection, ticker: str | None, company_name: str) -> int:
