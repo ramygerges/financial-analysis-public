@@ -491,7 +491,7 @@ def calculate_row(
     return result
 
 
-def _bundles_in_range(
+def bundles_in_range(
     income_statements: list[IncomeStatement],
     balance_sheets: list[BalanceSheet],
     cash_flows: list[CashFlowStatement],
@@ -537,7 +537,7 @@ def build_consolidated_rows(
     Pure function: no DB access, so every edge case here is unit-testable.
     """
     results: list[dict] = []
-    for bundle in _bundles_in_range(income_statements, balance_sheets, cash_flows, financial_metrics, from_date, to_date):
+    for bundle in bundles_in_range(income_statements, balance_sheets, cash_flows, financial_metrics, from_date, to_date):
         results.append(calculate_row(bundle, results, conversion_multiplier))
     return results
 
@@ -588,7 +588,7 @@ def build_limit_prices(
     to_date: Date | None = None,
 ) -> dict[str, dict[str, LimitPrice]]:
     """{fiscal date as the table shows it -> its limit prices}, for the dates `build_consolidated_rows` returns."""
-    bundles = _bundles_in_range(income_statements, balance_sheets, cash_flows, financial_metrics, from_date, to_date)
+    bundles = bundles_in_range(income_statements, balance_sheets, cash_flows, financial_metrics, from_date, to_date)
     return {
         (bundle.income_statement or bundle.balance_sheet or bundle.cash_flow or bundle.financial_metrics)
         .fiscal_date.strftime("%Y-%m-%d"): limit_prices(bundle)

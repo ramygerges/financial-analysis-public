@@ -52,6 +52,7 @@
           {{ m.nav_link(url_for('delete_statements_page'), "Delete Statements", "trash", active=(active_page == "delete")) }}
           <div class="!mt-4 mb-1 px-3 text-xs font-semibold uppercase tracking-wider text-slate-400">Analyze</div>
           {{ m.nav_link(url_for('consolidated_analysis_page'), "Consolidated Analysis", "table", active=(active_page == "consolidated")) }}
+          {{ m.nav_link(url_for('compare_fundamentals_page'), "Compare Fundamentals", "scale", active=(active_page == "compare_fundamentals")) }}
           {{ m.nav_link(url_for('screener_page'), "Company Screener", "filter", active=(active_page == "screener")) }}
           {{ m.nav_link(url_for('metrics_list_page'), "View Metrics", "chart-bar", active=(active_page == "metrics")) }}
           {{ m.nav_link(url_for('analyses_page'), "Analyses", "clipboard", active=(active_page == "analyses")) }}

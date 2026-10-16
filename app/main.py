@@ -8,6 +8,7 @@ from app.routers import (
     analyses,
     benchmark,
     commands,
+    compare_fundamentals,
     compare_stocks,
     consolidated_analysis,
     dashboard,
@@ -43,6 +44,7 @@ app.include_router(commands.router)
 app.include_router(populate_companies.router)
 app.include_router(delete_statements.router)
 app.include_router(consolidated_analysis.router)
+app.include_router(compare_fundamentals.router)
 app.include_router(screener.router)
 app.include_router(metrics.router)
 app.include_router(portfolio.router)
