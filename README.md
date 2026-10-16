@@ -17,6 +17,7 @@ compile; no JavaScript bundler.
 | **Populate Companies** | Run FMP's stock screener and ingest all newly-discovered tickers concurrently. |
 | **Delete Statements** | Remove stored statements for a ticker/period, optionally within a fiscal-date range. |
 | **Consolidated Analysis** | ~50 computed metrics per fiscal date for one company, with an optional currency multiplier and CSV export. Each year's three limit prices say how far the price was below or above them - *20% undervalued* - the latest year's against today's price, shown and changeable above the table - in the limit prices' own currency, or switched to the one the stock trades in - and each earlier year's against the stock's close on that year end. Drag the rows into the order you want; it is saved and kept. **Update** fetches whatever that ticker and period are missing, from the source the company was added with (FMP, or DART for a Korean filer), and refreshes the table in place. |
+| **Compare Fundamentals** | Two companies' Consolidated Analysis figures side by side, each over fiscal dates of its own - Apple's 2011 to 2016 beside Lever Style's 2021 to 2025 - annual or quarterly. Up to four metrics, as a table of figures per company and a chart per metric of how far each grew from the start of its window; hover a chart for the figure and date behind each point. |
 | **Company Screener** | ~20 filters over each company's latest fiscal period, sortable and paginated, with CSV export. |
 | **View Metrics** | Per-company trend charts, a DCF valuation, and raw statement tables - annual or quarterly, one at a time, switched beside the tabs. Both of the valuation's values per share are compared with today's price, which sits with its other assumptions and can be changed like them - in the values' own currency, or switched to the one the stock trades in. |
 | **Analyses** | One analysis per business you investigate, each worked through the same framework: six sections to start with - Business Economics, Management, Products/Services, Competitive Advantages, Business Model, Growth Runway - each a page of headings with questions beneath them, an answer box for every question and, behind *Show prompt*, the prompt you would give an AI model for it. Pick a company (or type the name of one you have not stored) to start its analysis, a copy of the framework template whose answers save as you type, and show formatted once you click away - an answer pasted with ChatGPT's copy button is Markdown, and its tables, bold and lists read as they did there. Click a formatted answer to change it. The list underneath opens each one, and says how many of its questions are flagged to monitor: flag one whose answer is worth coming back to and it is listed under **To Monitor** on the analysis's own page - a link straight to it, with the start of its answer and since when it has been watched. Every analysis ends at a **verdict**, set at the top of that page: red flags, doesn't pass, or a good business - which gets a thesis, in one line and in full, and the price worth paying, against which the latest close says *At your price* or how far above it the market still is. The template and every analysis are edited in place the same way. |
@@ -226,6 +227,42 @@ close over the first, so the rules are about *which* two closes:
 The address bar carries the tickers and the window, so a reload, a bookmark or
 the back button returns to the same comparison. Histories share the six-hour
 cache described above.
+
+### Comparing fundamentals
+
+**Compare Fundamentals** sets two companies against each other by how they
+grew rather than by size, so the windows need not overlap or be the same
+length - and the same company can sit on both sides, to set its recent years
+against its early ones. The figures are Consolidated Analysis' own, worked out
+by the same formulas; a test holds every metric on offer to the table's row of
+the same name. The rules:
+
+- **Growth is measured from the first figure in the window**: each figure over
+  that one, less one, in the company's own reporting currency. No currency is
+  converted - a ratio of two figures in the same currency needs none.
+- **Only from a figure above zero.** A company that starts at a loss, or at
+  nothing, has no growth to measure from: the arithmetic would call a loss
+  shrinking from 10 to 5 a fall of 50%. It gets no line, and the chart says
+  why; its figures are still in the table. After the first figure anything
+  goes - a profit turning into a loss is a fall of more than 100%.
+- **Capex and dividends grow as the payment does.** They are reported as
+  negative numbers, so they need a first figure below zero, and -10 to -20 is
+  +100%.
+- **A metric missing from the first date** is measured from its first figure,
+  and the chart says so.
+- **The x-axis is time since each window opened** - years, or quarters -
+  worked out from the days between rather than by counting columns, so a year
+  missing from the middle of a history leaves a gap instead of moving
+  everything after it a year early.
+- **Amounts only.** Margins, returns and multiples are ratios already, and
+  "ROCE grew 40%" from 10% to 14% reads as something it is not, so they are
+  left out; the per-share figures and the share count are in.
+
+Every change to the controls recomputes, and the address bar carries the
+comparison - both companies, their dates, the period and the metrics - so a
+reload or a bookmark comes back to it. A date one company does not have in the
+period on show - after a switch from annual to quarterly - falls back to its
+earliest or latest, as its select then says.
 
 ### The analysis framework
 
@@ -555,6 +592,7 @@ app/
     fmp_parsing.py       FMP JSON -> models
     ingestion.py         fetch-and-store orchestration
     consolidated_analysis.py   the per-fiscal-date metric engine (pure)
+    fundamentals_comparison.py two companies' metrics as growth from their windows' start (pure)
     dcf_valuation.py     perpetuity-growth DCF (pure)
     portfolio.py         lot -> position valuation, total return (pure)
     benchmark.py         time-weighted return vs the S&P 500 (pure)

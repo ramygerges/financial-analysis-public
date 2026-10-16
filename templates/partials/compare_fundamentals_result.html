@@ -1,0 +1,184 @@
+{% import "_macros.html" as m %}
+{#
+  Compare Fundamentals' result, as one swappable fragment: a table of figures
+  per company, then a chart per metric of each company's growth since the start
+  of its own window. The controls above are outside the swap - see
+  routers/compare_fundamentals.py.
+
+  Colour follows the company's place in the form - the first is slot 1, the
+  second slot 2 - on the form, the tables and every chart alike. Every figure a
+  chart draws is also in the tables, in ink, so nothing is readable only by
+  hovering a line. Each chart's series rides along as JSON on its canvas, and
+  static/js/compare-fundamentals.js draws it.
+#}
+
+{% macro swatch(slot) -%}
+<span class="h-0.5 w-3.5 shrink-0 rounded-full" style="background-color: var(--series-{{ slot + 1 }})" aria-hidden="true"></span>
+{%- endmacro %}
+
+{% macro growth(value) -%}
+{{ "+" if value > 0 }}{{ value | format_ratio(1) }}%
+{%- endmacro %}
+
+{# The step a fiscal date is on - the chart's x-axis. #}
+{% macro step(offset) -%}
+{{ "Start" if offset == 0 else unit ~ " " ~ offset }}
+{%- endmacro %}
+
+{% macro years(window) -%}
+{{ window.dates[0] }} &ndash; {{ window.dates[-1] }}
+{%- endmacro %}
+
+{# Each company's From and To, for the form above - only with a result
+   fetched into the page, since the page renders its own. #}
+{% if oob %}
+{% for side in sides %}
+<div id="{{ side.key }}-dates" class="contents" hx-swap-oob="true">{% include "partials/compare_fundamentals_dates.html" %}</div>
+{% endfor %}
+{% endif %}
+
+{% for side in sides if side.error %}
+<div class="card mb-4 flex items-start gap-3 border-l-4 border-l-rose-500 p-4">
+  {{ m.icon("x-circle", "h-5 w-5 shrink-0 text-rose-500") }}
+  <p class="text-sm text-slate-700 dark:text-slate-200">{{ side.error }}</p>
+</div>
+{% endfor %}
+
+{% if not metrics %}
+<div class="card p-6 text-sm text-slate-500 dark:text-slate-400">
+  Add a metric above to compare &mdash; up to four.
+</div>
+
+{% elif not drawn %}
+<div class="card flex items-center gap-3 p-6 text-sm text-slate-500 dark:text-slate-400">
+  {{ m.icon("info-circle", "h-5 w-5 shrink-0") }}
+  <span>
+    Pick two companies above, and the fiscal dates to compare each over &mdash; the windows can be any years, and
+    need not be the same length.
+  </span>
+</div>
+
+{% else %}
+<section aria-labelledby="fundamentals-figures" class="mb-8">
+  <h2 id="fundamentals-figures" class="mb-3 text-sm font-semibold text-slate-700 dark:text-slate-200">Figures</h2>
+  <div class="space-y-4">
+    {% for side in drawn %}
+    {% set window = side.window %}
+    <div class="card overflow-hidden">
+      <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-slate-200 px-4 py-3 dark:border-slate-700">
+        <p class="flex min-w-0 items-center gap-2">
+          {{ swatch(side.slot) }}
+          <span class="font-mono text-sm font-medium">{{ side.label }}</span>
+          <span class="truncate text-sm text-slate-500 dark:text-slate-400">{{ side.company.name }}</span>
+        </p>
+        <p class="text-xs text-slate-400">
+          {{ years(window) }} &middot; {{ window.dates | length }} {{ "period" if window.dates | length == 1 else "periods" }}
+          {%- if window.currency %} &middot; {{ window.currency }}{% endif %}
+        </p>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="min-w-full text-sm">
+          <thead>
+            <tr class="border-b border-slate-200 dark:border-slate-700">
+              <th scope="col" class="sticky left-0 z-10 bg-slate-50 px-4 py-2 text-left font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">Metric</th>
+              {% for day in window.dates %}
+              <th scope="col" class="whitespace-nowrap bg-slate-50 px-4 py-2 text-right font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                {{ day }}
+                <span class="block text-xs font-normal text-slate-400">{{ step(window.offsets[loop.index0]) }}</span>
+              </th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-700/60">
+            {% for series in window.series %}
+            <tr>
+              <th scope="row" class="sticky left-0 z-10 whitespace-nowrap bg-white px-4 py-2 text-left font-normal text-slate-700 dark:bg-slate-800 dark:text-slate-300">{{ series.metric.name }}</th>
+              {% for point in series.points %}
+              <td class="whitespace-nowrap px-4 py-2 text-right tabular-nums">
+                <span class="{{ 'text-slate-300 dark:text-slate-600' if point.value is none else 'text-slate-900 dark:text-slate-100' }}">{{ series.metric.format(point.value) }}</span>
+                {# Growth since the first figure, under each one after it. #}
+                <span class="block h-4 text-xs text-slate-500 dark:text-slate-400">
+                  {%- if point.growth is not none and point.fiscal_date != series.base.fiscal_date %}{{ growth(point.growth) }}{% endif -%}
+                </span>
+              </td>
+              {% endfor %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="mt-2 text-xs text-slate-400">
+    Oldest first. Under each figure, how far it is from the first one in the window.
+  </p>
+</section>
+
+<section aria-labelledby="fundamentals-growth">
+  <div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+    <h2 id="fundamentals-growth" class="text-sm font-semibold text-slate-700 dark:text-slate-200">Growth since the start of each window</h2>
+    <p class="text-xs text-slate-400">{{ unit }}s from each company&rsquo;s first fiscal date &middot; hover a chart for the figures</p>
+  </div>
+  <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+    {% for chart in charts %}
+    <div class="card flex flex-col p-4">
+      <h3 class="text-sm font-medium text-slate-700 dark:text-slate-200">{{ chart.metric.name }}</h3>
+      {# The legend, and where each line ends - a label on the one point that
+         matters, the rest left to the tooltip and the tables. #}
+      <ul class="mt-1.5 mb-3 space-y-0.5">
+        {% for line in chart.lines %}
+        {% set series = line.series %}
+        <li class="flex flex-wrap items-baseline gap-x-2 text-xs">
+          <span class="flex items-center gap-1.5 self-center">
+            {{ swatch(line.side.slot) }}
+            <span class="font-mono font-medium text-slate-700 dark:text-slate-200">{{ line.side.label }}</span>
+          </span>
+          {% if series.unmeasured == "empty" %}
+          <span class="text-slate-500 dark:text-slate-400">No {{ series.metric.name }} in this window.</span>
+          {% elif series.unmeasured == "sign" %}
+          <span class="text-amber-700 dark:text-amber-400">
+            Starts at {{ series.metric.format(series.base.value) }} on {{ series.base.fiscal_date }} &mdash;
+            {{ "not a payment out" if series.metric.outflow else "growth is only measured from a figure above zero" }},
+            so there is no line.
+          </span>
+          {% elif series.last %}
+          {% set last = series.last %}
+          <span class="font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ growth(last.growth) }}</span>
+          <span class="text-slate-500 dark:text-slate-400">
+            {{ series.metric.format(series.base.value) }} &rarr; {{ series.metric.format(last.value) }}
+            {%- if line.side.window.currency and series.metric.monetary %} {{ line.side.window.currency }}{% endif %},
+            {{ series.base.fiscal_date }} to {{ last.fiscal_date }}
+          </span>
+          {% if series.starts_late %}
+          <span class="text-amber-700 dark:text-amber-400">&middot; no figure for {{ line.side.window.dates[0] }}, so measured from {{ series.base.fiscal_date }}</span>
+          {% endif %}
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% if chart.drawable %}
+      {# The canvas sits in an absolute box so it takes its size from the card
+         and never holds the row at the height it was last drawn. #}
+      <div class="relative h-64">
+        <div class="absolute inset-0">
+          <canvas role="img"
+                  aria-label="Line chart of {{ chart.metric.name }} growth since the start of each window for {{ chart.data.series | map(attribute='label') | join(' and ') }}. The same figures are in the tables above."
+                  data-fundamentals='{{ chart.data | tojson }}'></canvas>
+        </div>
+      </div>
+      {% else %}
+      <p class="flex flex-1 items-center justify-center rounded-lg bg-slate-50 p-6 text-center text-xs text-slate-500 dark:bg-slate-900/40 dark:text-slate-400">
+        No line to draw &mdash; the figures are in the tables above.
+      </p>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <p class="mt-3 text-xs text-slate-400">
+    Growth is each figure over the first one in its window, less one, in the company&rsquo;s own reporting currency.
+    A metric that starts at a loss, or at zero, has no growth to measure from; capex and dividends, which are
+    reported as payments out, grow as the payment does.
+  </p>
+</section>
+{% endif %}

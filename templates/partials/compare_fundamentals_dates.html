@@ -1,0 +1,17 @@
+{# One company's From and To on Compare Fundamentals: on the page, and out of
+   band with every result, so they always list the dates the company has in
+   the period on show. Newest first, as on Consolidated Analysis. A change
+   recomputes through the form's Alpine component, which these sit inside. #}
+{% for bound, label, blank in (("from", "From", "Earliest"), ("to", "To", "Latest")) %}
+{% set chosen = side.from_date if bound == "from" else side.to_date %}
+<div>
+  <label for="{{ side.key }}-{{ bound }}" class="field-label">{{ label }}</label>
+  <select id="{{ side.key }}-{{ bound }}" name="{{ side.key }}_{{ bound }}" class="field-input"
+          @change="recompute()" {% if not side.available %}disabled{% endif %}>
+    <option value="">{{ blank }}</option>
+    {% for day in side.available %}
+    <option value="{{ day }}" {% if chosen == day %}selected{% endif %}>{{ day }}</option>
+    {% endfor %}
+  </select>
+</div>
+{% endfor %}
