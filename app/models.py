@@ -465,8 +465,9 @@ class Analysis:
     # Why it was rejected. Kept when the verdict changes, so a business picked
     # up again still says why it was put down.
     reason: str | None = None
-    # The case for owning it: one line, and the case in full. Kept the same way.
-    thesis_summary: str | None = None
+    # The case for owning it: explained like you are five, and in full. Kept
+    # the same way.
+    thesis_eli5: str | None = None
     thesis: str | None = None
     # The price worth paying, in the major unit of the currency the stock
     # trades in. Whether today's price is under it is not stored: the last

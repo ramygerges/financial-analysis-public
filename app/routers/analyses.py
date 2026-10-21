@@ -66,8 +66,6 @@ MAX_TICKER = 50
 MAX_TEXT = 2000
 MAX_PROMPT = 10_000
 MAX_ANSWER = 20_000
-# A thesis in one line, which is the line the Analyses list shows.
-MAX_SUMMARY = 500
 
 
 def _clean(raw: str | None) -> str:
@@ -298,9 +296,9 @@ def business_section_page(request: Request, analysis_id: int, section_id: int, c
 #
 # The verdict itself is answered with JSON - what was stored, and the day it
 # was decided (static/js/verdict.js) - because the card rearranges itself
-# around it rather than being replaced. The reason and the thesis are answered
-# like an answer, with the Markdown rendered, since they are written in the
-# same box; the one line above the thesis like any other click-to-edit text.
+# around it rather than being replaced. The reason, the ELI5 thesis and the
+# thesis are answered like an answer, with the Markdown rendered, since they
+# are written in the same box.
 #
 # The price worth paying is the exception: saving it answers with the line
 # beneath it, which has to be fetched from Yahoo.
@@ -329,7 +327,7 @@ def business_verdict_save(analysis_id: int, verdict: str = Form(default=""), con
 
 def _written(text: str, what: str) -> str:
     """
-    One of the verdict's two pieces of writing, kept as written - both run to
+    One of the verdict's pieces of writing, kept as written - each can run to
     paragraphs, so their line breaks stay - and only trimmed at the ends. An
     emptied box stores nothing.
     """
@@ -361,18 +359,18 @@ def analysis_thesis_save(analysis_id: int, thesis: str = Form(default=""), conn=
     return {"html": markdown.to_html(thesis)}
 
 
-@router.post("/analyses/{analysis_id:int}/summary", name="analysis_summary_save")
-def analysis_summary_save(
-    analysis_id: int, thesis_summary: str = Form(default=""), conn=Depends(get_connection)
-):
+@router.post("/analyses/{analysis_id:int}/eli5", name="analysis_eli5_save")
+def analysis_eli5_save(analysis_id: int, thesis_eli5: str = Form(default=""), conn=Depends(get_connection)):
     """
-    The thesis in one line, which is also the line the Analyses list shows.
-    One line: a pasted break would be stored where nothing shows it.
+    The thesis explained like you are five, which is also what the Analyses
+    list shows. Meant to be short, but held to no tighter bound than the
+    thesis in full - keeping it short is the writer's call - and answered the
+    same way.
     """
     _analysis(conn, analysis_id)
-    summary = _optional(thesis_summary, "The summary", MAX_SUMMARY)
-    analyses_repo.save_thesis_summary(conn, analysis_id, summary)
-    return {"thesis_summary": summary or ""}
+    eli5 = _written(thesis_eli5, "The ELI5 thesis")
+    analyses_repo.save_thesis_eli5(conn, analysis_id, eli5 or None)
+    return {"html": markdown.to_html(eli5)}
 
 
 def _buy_price_context(analysis, basis=None, error: str | None = None) -> dict:

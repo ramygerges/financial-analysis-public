@@ -304,7 +304,7 @@ CREATE TABLE analyses (
     verdict VARCHAR(20),
     decided_at DATETIME,
     reason MEDIUMTEXT,
-    thesis_summary VARCHAR(500),
+    thesis_eli5 MEDIUMTEXT,
     thesis MEDIUMTEXT,
     buy_below DECIMAL(20,6),
     created TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

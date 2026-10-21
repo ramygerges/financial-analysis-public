@@ -1,6 +1,6 @@
 /*
  * The boxes that writing goes into on the Analyses pages - a question's answer
- * on a section page, and the reason or thesis on an analysis's verdict card -
+ * on a section page, and the reason or the theses on an analysis's verdict card -
  * which save themselves: a moment after typing stops, when the box is left, and when the
  * page is left with typing still unsaved - a link clicked mid-sentence - by a
  * request sent with `keepalive`, which outlives the page.
@@ -59,7 +59,7 @@ document.addEventListener('alpine:init', () => {
 // Around the rendered text (x-ref="display") and the <textarea> it is written
 // in (x-ref="box"), prefilled with what is saved:
 // x-data="answerBox({ url, field, value })". `field` is the one field posted -
-// an answer, or the reason or thesis on an analysis's verdict card.
+// an answer, or the reason, ELI5 thesis or thesis on an analysis's verdict card.
 function answerBox({ url, field = 'answer', value }) {
   return {
     // What is in the box, and what was last saved - which the rendered

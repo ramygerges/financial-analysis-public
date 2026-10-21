@@ -204,6 +204,18 @@ class TestTheMigrationsMatchEverythingElse:
         assert "purchase_usd_rate" not in initial["portfolio_holdings"]
         assert "purchase_usd_rate" in migrations.cumulative_schema()["portfolio_holdings"]
 
+    def test_a_renamed_column_goes_by_its_new_name(self, tmp_path):
+        (tmp_path / "001_first.sql").write_text("CREATE TABLE probe_one (\n    id INT PRIMARY KEY,\n    old_name TEXT\n);\n")
+        (tmp_path / "002_rename.sql").write_text(
+            "-- CHANGE COLUMN in a comment is not a rename;\n"
+            "ALTER TABLE probe_one\n    CHANGE COLUMN old_name new_name MEDIUMTEXT NULL;\n"
+        )
+        assert migrations.cumulative_schema(tmp_path) == {"probe_one": {"id", "new_name"}}
+
+    def test_the_one_line_thesis_became_the_eli5_thesis(self):
+        analyses = migrations.cumulative_schema()["analyses"]
+        assert "thesis_eli5" in analyses and "thesis_summary" not in analyses
+
     def test_the_initial_probe_is_scoped_to_its_own_file(self, conn):
         """
         Not to app/db/tables.py. A probe reading the CURRENT declared schema

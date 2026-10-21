@@ -7,7 +7,7 @@
   Three outcomes, picked one at a time (static/js/verdict.js): the red flags
   that make a business too risky, the parameters it does not pass, and a
   business worth owning. A rejection asks why; a good business gets a thesis -
-  one line, and the case in full - and a price worth paying.
+  explained like you are five, and the case in full - and a price worth paying.
 
   EVERY PART IS ALWAYS RENDERED, and the verdict decides which is shown rather
   than which exists. So picking one needs no new HTML from the server - it
@@ -90,14 +90,16 @@
                     "verdict-reason", "Why you are not investing") }}
   </div>
 
-  {# THE THESIS: the one line the Analyses list shows, and the case in full. #}
+  {#
+    THE THESIS: explained like you are five, which the Analyses list shows,
+    and the case in full. Both in the answer box, so the ELI5 thesis can run
+    as long as the thesis can - it is meant to be short, but that is for the
+    writer to keep, not the box.
+  #}
   <div class="mt-5 max-w-3xl" :hidden="!good"{% if not analysis.good_business %} hidden{% endif %}>
-    <h3 class="text-sm font-medium text-slate-700 dark:text-slate-300" id="verdict-summary">In one line</h3>
-    <div class="mt-1 text-sm text-slate-900 dark:text-slate-100">
-      {{ m.inline_edit(url_for('analysis_summary_save', analysis_id=analysis.id), "thesis_summary",
-                       analysis.thesis_summary, multiline=true, required=false, max_length=500,
-                       placeholder="The case in one line") }}
-    </div>
+    <h3 id="verdict-eli5" class="text-sm font-medium text-slate-700 dark:text-slate-300">ELI5 thesis</h3>
+    {{ m.answer_box(url_for('analysis_eli5_save', analysis_id=analysis.id), "thesis_eli5", analysis.thesis_eli5,
+                    "verdict-eli5", "The case as you would explain it to a five-year-old") }}
 
     <h3 id="verdict-thesis" class="mt-4 text-sm font-medium text-slate-700 dark:text-slate-300">Thesis</h3>
     {{ m.answer_box(url_for('analysis_thesis_save', analysis_id=analysis.id), "thesis", analysis.thesis,

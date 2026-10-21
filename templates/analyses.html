@@ -106,9 +106,10 @@
             {% if analysis.ticker %}<span class="font-mono text-xs font-normal text-slate-500 dark:text-slate-400">{{ analysis.ticker }}</span>{% endif %}
             {{ m.verdict_badge(analysis.verdict) }}
           </p>
-          {# The thesis in one line, for a business that got one. #}
-          {% if analysis.good_business and analysis.thesis_summary %}
-          <p class="mt-0.5 truncate text-sm text-slate-500 dark:text-slate-400">{{ analysis.thesis_summary }}</p>
+          {# The ELI5 thesis, for a business that got one: the start of it, as
+             text - a link in it could not be one inside the row's own link. #}
+          {% if analysis.good_business and analysis.thesis_eli5 %}
+          <p class="mt-0.5 line-clamp-2 text-sm text-slate-500 dark:text-slate-400">{{ analysis.thesis_eli5 | markdown | striptags | truncate(300) }}</p>
           {% endif %}
           <p class="text-xs text-slate-400 dark:text-slate-500">
             {% if analysis.created %}Started {{ analysis.created.day }} {{ analysis.created.strftime("%b %Y") }}{% endif %}
