@@ -1949,21 +1949,42 @@ class TestTheVerdict:
         async with client as ac:
             await ac.post(f"/analyses/{apple}/verdict", data={"verdict": "good_business"})
             await ac.post(f"/analyses/{apple}/thesis", data={"thesis": "Worth owning."})
-            await ac.post(f"/analyses/{apple}/summary", data={"thesis_summary": "A compounder."})
+            await ac.post(f"/analyses/{apple}/eli5", data={"thesis_eli5": "A compounder."})
             await ac.post(f"/analyses/{apple}/verdict", data={"verdict": "red_flags"})
             await ac.post(f"/analyses/{apple}/reason", data={"reason": "The auditor resigned."})
             page = (await ac.get(f"/analyses/{apple}")).text
         stored = analyses_repo.fetch(conn, apple)
-        assert (stored.thesis, stored.thesis_summary) == ("Worth owning.", "A compounder.")
+        assert (stored.thesis, stored.thesis_eli5) == ("Worth owning.", "A compounder.")
         assert stored.reason == "The auditor resigned."
         # Both are on the page, and the verdict decides which of them shows.
         assert "Worth owning." in page and "The auditor resigned." in page
 
-    async def test_the_summary_is_one_line(self, client, conn, apple):
+    async def test_the_eli5_thesis_is_written_like_the_thesis(self, client, conn, apple):
+        """Its line breaks kept and its Markdown rendered - not run into one line."""
+        eli5 = "They sell **phones**.\nPeople keep buying the next one."
         async with client as ac:
-            saved = await ac.post(f"/analyses/{apple}/summary", data={"thesis_summary": "  A cheap\n  compounder  "})
-        assert saved.json() == {"thesis_summary": "A cheap compounder"}
-        assert analyses_repo.fetch(conn, apple).thesis_summary == "A cheap compounder"
+            saved = await ac.post(f"/analyses/{apple}/eli5", data={"thesis_eli5": f"  {eli5}  "})
+        assert analyses_repo.fetch(conn, apple).thesis_eli5 == eli5
+        assert saved.json() == {"html": "<p>They sell <strong>phones</strong>.<br />\nPeople keep buying the next one.</p>\n"}
+
+    async def test_the_eli5_thesis_is_held_to_the_bound_the_thesis_is(self, client, conn, apple):
+        """Meant to be short, but as long as the thesis is allowed to be - well past the one line's 500."""
+        async with client as ac:
+            long = await ac.post(f"/analyses/{apple}/eli5", data={"thesis_eli5": "x" * 20_000})
+            assert analyses_repo.fetch(conn, apple).thesis_eli5 == "x" * 20_000
+            refused = await ac.post(f"/analyses/{apple}/eli5", data={"thesis_eli5": "y" * 20_001})
+            emptied = await ac.post(f"/analyses/{apple}/eli5", data={"thesis_eli5": "   "})
+        assert long.status_code == 200 and refused.status_code == 400
+        assert emptied.status_code == 200
+        assert analyses_repo.fetch(conn, apple).thesis_eli5 is None
+
+    async def test_the_card_writes_the_eli5_thesis_in_the_answer_box(self, client, conn, apple):
+        async with client as ac:
+            await ac.post(f"/analyses/{apple}/eli5", data={"thesis_eli5": "They sell **phones**."})
+            page = (await ac.get(f"/analyses/{apple}")).text
+        assert "ELI5 thesis" in page and "In one line" not in page
+        assert '"field": "thesis_eli5"' in page
+        assert "They sell <strong>phones</strong>." in page
 
     # ------------------------------------------------- the price worth paying
 
@@ -2041,15 +2062,17 @@ class TestTheVerdict:
 
     # --------------------------------------------------------- the tab's list
 
-    async def test_the_tab_badges_each_verdict_and_shows_the_thesis_in_one_line(self, client, conn, apple):
+    async def test_the_tab_badges_each_verdict_and_shows_the_eli5_thesis(self, client, conn, apple):
         beta = analyses_repo.create(conn, None, "Beta Corp")
         async with client as ac:
             await ac.post(f"/analyses/{apple}/verdict", data={"verdict": "good_business"})
-            await ac.post(f"/analyses/{apple}/summary", data={"thesis_summary": "A cheap compounder."})
+            await ac.post(f"/analyses/{apple}/eli5", data={"thesis_eli5": "A **cheap** compounder.\nSee [why](https://example.com)."})
             await ac.post(f"/analyses/{beta}/verdict", data={"verdict": "fails_parameters"})
             body = (await ac.get("/analyses")).text
         rows = re.findall(r'<a href="http://test/analyses/\d+"(.*?)</a>', body, re.S)
-        assert "Good business" in rows[0] and "A cheap compounder." in rows[0]
+        # As text: its Markdown read rather than shown, and no link inside the row's own.
+        assert "Good business" in rows[0] and "A cheap compounder." in rows[0] and "See why." in rows[0]
+        assert "**" not in rows[0] and "example.com" not in rows[0]
         assert str(escape("Doesn't pass")) in rows[1]
 
     async def test_a_rejected_analysis_stops_showing_how_far_through_it_got(self, client, conn, apple):

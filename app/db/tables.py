@@ -499,9 +499,10 @@ analyses = sa.Table(
     # Why it was rejected - the flags, or the parameters it failed. Markdown,
     # like an answer.
     sa.Column("reason", MEDIUMTEXT),
-    # The case for owning it: one line, and the case in full. Both Markdown's
-    # source; the summary is the line the Analyses list shows.
-    sa.Column("thesis_summary", sa.String(500)),
+    # The case for owning it: explained like you are five, and in full (see
+    # migrations/012). Both Markdown's source; the ELI5 thesis is what the
+    # Analyses list shows.
+    sa.Column("thesis_eli5", MEDIUMTEXT),
     sa.Column("thesis", MEDIUMTEXT),
     # The price worth paying, in the MAJOR unit of the currency the stock
     # trades in. Whether today's price is under it is worked out at render.

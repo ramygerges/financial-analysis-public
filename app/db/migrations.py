@@ -133,6 +133,8 @@ _CREATE_TABLE = re.compile(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+)\s*\((.*?)^\s*
 # silently see only the first ADD.
 _ALTER_TABLE = re.compile(r"ALTER TABLE\s+(\w+)(.*?);", re.S | re.I)
 _ADD_COLUMN = re.compile(r"ADD COLUMN\s+(\w+)", re.I)
+# A rename: the old name, then the new one.
+_CHANGE_COLUMN = re.compile(r"CHANGE COLUMN\s+(\w+)\s+(\w+)", re.I)
 _CONSTRAINT = re.compile(r"(PRIMARY KEY|UNIQUE|INDEX|KEY|FOREIGN KEY|CONSTRAINT)\b", re.I)
 
 
@@ -161,7 +163,7 @@ def parse_create_tables(sql: str) -> dict[str, set[str]]:
 def cumulative_schema(directory: Path | None = None) -> dict[str, set[str]]:
     """
     The schema every migration in order adds up to: the initial file's CREATEs
-    plus each later file's ADD COLUMNs.
+    plus each later file's ADD COLUMNs, with its CHANGE COLUMNs' renames.
 
     This is what `tests/test_migrations.py` compares against app/db/tables.py,
     so the chain as a whole is proved to produce the schema the app queries -
@@ -175,7 +177,11 @@ def cumulative_schema(directory: Path | None = None) -> dict[str, set[str]]:
         # Comments stripped first: a `--` line mentioning a semicolon would
         # otherwise cut an ALTER statement short.
         for table, body in _ALTER_TABLE.findall(_LINE_COMMENT.sub("", sql)):
-            schema.setdefault(table, set()).update(_ADD_COLUMN.findall(body))
+            columns = schema.setdefault(table, set())
+            columns.update(_ADD_COLUMN.findall(body))
+            for old, new in _CHANGE_COLUMN.findall(body):
+                columns.discard(old)
+                columns.add(new)
     return schema
 
 
@@ -238,6 +244,7 @@ PROBES = {
     "009_add_consolidated_row_order.sql": lambda i: _has_tables(i, "consolidated_row_order"),
     "010_add_question_monitoring.sql": lambda i: _has_column(i, "framework_questions", "monitored_at"),
     "011_add_analysis_verdict.sql": lambda i: _has_column(i, "analyses", "verdict"),
+    "012_add_analysis_eli5_thesis.sql": lambda i: _has_column(i, "analyses", "thesis_eli5"),
 }
 
 

@@ -20,7 +20,7 @@ compile; no JavaScript bundler.
 | **Compare Fundamentals** | Two companies' Consolidated Analysis figures side by side, each over fiscal dates of its own - Apple's 2011 to 2016 beside Lever Style's 2021 to 2025 - annual or quarterly. Up to four metrics, as a table of figures per company and a chart per metric of how far each grew from the start of its window; hover a chart for the figure and date behind each point. |
 | **Company Screener** | ~20 filters over each company's latest fiscal period, sortable and paginated, with CSV export. |
 | **View Metrics** | Per-company trend charts, a DCF valuation, and raw statement tables - annual or quarterly, one at a time, switched beside the tabs. Both of the valuation's values per share are compared with today's price, which sits with its other assumptions and can be changed like them - in the values' own currency, or switched to the one the stock trades in. |
-| **Analyses** | One analysis per business you investigate, each worked through the same framework: six sections to start with - Business Economics, Management, Products/Services, Competitive Advantages, Business Model, Growth Runway - each a page of headings with questions beneath them, an answer box for every question and, behind *Show prompt*, the prompt you would give an AI model for it. Pick a company (or type the name of one you have not stored) to start its analysis, a copy of the framework template whose answers save as you type, and show formatted once you click away - an answer pasted with ChatGPT's copy button is Markdown, and its tables, bold and lists read as they did there. Click a formatted answer to change it. The list underneath opens each one, and says how many of its questions are flagged to monitor: flag one whose answer is worth coming back to and it is listed under **To Monitor** on the analysis's own page - a link straight to it, with the start of its answer and since when it has been watched. Every analysis ends at a **verdict**, set at the top of that page: red flags, doesn't pass, or a good business - which gets a thesis, in one line and in full, and the price worth paying, against which the latest close says *At your price* or how far above it the market still is. The template and every analysis are edited in place the same way. |
+| **Analyses** | One analysis per business you investigate, each worked through the same framework: six sections to start with - Business Economics, Management, Products/Services, Competitive Advantages, Business Model, Growth Runway - each a page of headings with questions beneath them, an answer box for every question and, behind *Show prompt*, the prompt you would give an AI model for it. Pick a company (or type the name of one you have not stored) to start its analysis, a copy of the framework template whose answers save as you type, and show formatted once you click away - an answer pasted with ChatGPT's copy button is Markdown, and its tables, bold and lists read as they did there. Click a formatted answer to change it. The list underneath opens each one, and says how many of its questions are flagged to monitor: flag one whose answer is worth coming back to and it is listed under **To Monitor** on the analysis's own page - a link straight to it, with the start of its answer and since when it has been watched. Every analysis ends at a **verdict**, set at the top of that page: red flags, doesn't pass, or a good business - which gets a thesis, explained like you are five and in full, and the price worth paying, against which the latest close says *At your price* or how far above it the market still is. The template and every analysis are edited in place the same way. |
 | **My Portfolio** | Positions you own, built from individual purchase lots and priced from the last daily close. Shows price gain and total return (price plus dividends received), in the local currency and USD, and whether each position and lot is held short- or long-term. |
 | **Transactions** | Every buy and sell in the order it happened, with the position left after each. The one place a recorded trade can be corrected. |
 | **Dividends** | Every dividend your holdings have paid you, per ticker: each payment's ex-date, amount per share, the shares you held and what it came to, in the local currency and USD - plus totals for all time, the last 12 months and each year. |
@@ -356,10 +356,12 @@ the top of its page:
 | **Good business** | It is worth owning, and worth a thesis. |
 
 A rejection asks why - the flags, or what it failed - and a good business gets
-the case for owning it: **one line**, which is what the Analyses list shows
-under the company, and the **thesis** in full. Both are written in the same box
-an answer is, so a case pasted from an AI model keeps its tables, bold and
-lists, and both save as you type.
+the case for owning it: the **ELI5 thesis** - the case as you would explain it
+to a five-year-old, which is what the Analyses list shows under the company -
+and the **thesis** in full. Both are written in the same box an answer is, so a
+case pasted from an AI model keeps its tables, bold and lists, and both save as
+you type. The ELI5 thesis is meant to be short, but keeping it short is yours
+to do: it can run as long as the thesis can.
 
 **The price worth paying** is the last of it, and what tells the two halves of
 a thesis apart: a business already at a price to invest in, or one to wait on.
@@ -373,11 +375,13 @@ after a thesis was written keeps the thesis, out of sight; one picked up again
 still has the flags that put it down. An analysis decided too early goes back
 to undecided with **Clear**.
 
-The list on the Analyses tab badges each verdict, shows the thesis's one line
-under the company, and lets a rejected analysis read back: how far through its
-questions it got stopped mattering the moment it was put down, so its progress
-goes with the emphasis. `migrations/011_add_analysis_verdict.sql` adds the
-columns - run it with `financial-analysis migrate`.
+The list on the Analyses tab badges each verdict, shows the start of the ELI5
+thesis under the company, and lets a rejected analysis read back: how far
+through its questions it got stopped mattering the moment it was put down, so
+its progress goes with the emphasis. `migrations/011_add_analysis_verdict.sql`
+adds the columns, and `migrations/012_add_analysis_eli5_thesis.sql` turns the
+thesis in one line it started with into the ELI5 thesis, keeping what was
+written - run them with `financial-analysis migrate`.
 
 ## Setup
 

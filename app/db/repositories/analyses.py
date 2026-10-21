@@ -97,9 +97,9 @@ def save_reason(conn: Connection, analysis_id: int, reason: str | None) -> None:
     _save(conn, analysis_id, reason=reason)
 
 
-def save_thesis_summary(conn: Connection, analysis_id: int, summary: str | None) -> None:
-    """The one line the Analyses list shows."""
-    _save(conn, analysis_id, thesis_summary=summary)
+def save_thesis_eli5(conn: Connection, analysis_id: int, eli5: str | None) -> None:
+    """The thesis explained like you are five, which the Analyses list shows - Markdown too."""
+    _save(conn, analysis_id, thesis_eli5=eli5)
 
 
 def save_thesis(conn: Connection, analysis_id: int, thesis: str | None) -> None:
