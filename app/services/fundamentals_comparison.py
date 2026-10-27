@@ -9,11 +9,19 @@ from, so every figure here can be tested without a database.
 
 THE FIGURES ARE THE TABLE'S. Each metric is one of Consolidated Analysis' rows,
 worked out by the same formula but kept as a number: the table rounds to two
-decimals and a suffix ("108.25B"), which is too coarse to divide by. Only rows
-whose growth means something are offered - amounts, per-share figures and the
-share count. A margin or a return is already a ratio, and "ROCE grew 40%" from
-10% to 14% reads as something it is not. tests/test_fundamentals_comparison.py
-checks every metric against the table's own row, so the two cannot drift.
+decimals and a suffix ("108.25B"), which is too coarse to divide by.
+tests/test_fundamentals_comparison.py checks every metric against the table's
+own row, so the two cannot drift. The two growth rates are left out: each is
+measured from the row before, which a window's first date does not have.
+
+AN AMOUNT IS CHARTED BY ITS GROWTH, A RATIO AS ITSELF. Revenue or capex is
+compared by how far it grew. A margin, a return or a multiple is a ratio
+already, and its growth reads as something it is not: ROCE going from 10% to
+14% is four points better, not "40% growth". So a ratio's line is the ratio,
+on an axis of percent or of times, and how far a figure is from the first in
+the window is the difference - +4.0 pts, or +5.00 on a PE. A ratio needs no
+first figure above zero either: a negative margin is still a margin, and is
+drawn. Everything below about growth is about amounts.
 
 GROWTH IS MEASURED FROM THE FIRST FIGURE IN THE WINDOW: value / first - 1. It
 needs a first figure on the right side of zero. A company that starts with a
@@ -38,7 +46,8 @@ its year end - keep the later one on the chart; the table shows both.
 Each company's figures are in the currency it reports in. Growth is a ratio of
 two figures in the same currency, so it needs no conversion, and none is made -
 a company reporting in a currency that fell against the dollar grew by the
-figures it filed, not by what they would have bought.
+figures it filed, not by what they would have bought. The ratios have no
+currency at all.
 """
 
 from collections.abc import Callable
@@ -47,8 +56,10 @@ from datetime import date
 
 from app.services.consolidated_analysis import (
     StatementBundle,
+    _capital_employed,
     _format_decimal,
     _format_large_number,
+    _format_percentage,
     _v,
 )
 
@@ -107,6 +118,71 @@ def _net_cash_per_share(b: StatementBundle) -> float | None:
     return (float(cash) - float(liabilities)) / float(shares)
 
 
+# The ratios. Each mirrors its row's arithmetic and its conditions, zeros
+# included, so a figure the table shows as N/A is no figure here either.
+
+
+def _fraction(statement, attr: str) -> float | None:
+    """A ratio stored as a fraction (0.15) as the percentage the table shows (15)."""
+    value = _v(statement, attr)
+    return None if value is None else float(value) * 100
+
+
+def _reported(statement, attr: str) -> float | None:
+    """A multiple as the provider reports it. The table shows N/A for a zero, so this does too."""
+    return _number(_v(statement, attr) or None)
+
+
+def _quotient(numerator, denominator) -> float | None:
+    """The table's `a / b if a and b`: no figure when either is missing or zero."""
+    return float(numerator) / float(denominator) if numerator and denominator else None
+
+
+def _capital_employed_ex_cash(bs) -> float | None:
+    """Assets less cash and short-term investments, less current liabilities - above zero, or no figure."""
+    assets, current = _v(bs, "total_assets"), _v(bs, "total_current_liabilities")
+    if assets is None or current is None:
+        return None
+    capital = (float(assets) - float(_v(bs, "cash_and_short_term_investments") or 0)) - float(current)
+    return capital if capital > 0 else None
+
+
+def _fcf_da_capex(cf) -> float | None:
+    """Operating cash flow less the average of D&A and capex: the FCF the FCFROCE and MCAP/FCF rows divide."""
+    ocf, da = _v(cf, "operating_cash_flow"), _v(cf, "depreciation_and_amortization")
+    if ocf is None or da is None:
+        return None
+    return float(ocf) - (abs(float(da)) + abs(float(_v(cf, "capital_expenditure") or 0))) / 2
+
+
+def _roce(b: StatementBundle) -> float | None:
+    income, capital = _v(b.income_statement, "operating_income"), _capital_employed(b.balance_sheet, 1.0)
+    return None if income is None or capital is None else float(income) / capital * 100
+
+
+def _roce_ex_cash(b: StatementBundle) -> float | None:
+    income, capital = _v(b.income_statement, "operating_income"), _capital_employed_ex_cash(b.balance_sheet)
+    return None if income is None or capital is None else float(income) / capital * 100
+
+
+def _fcfroce(b: StatementBundle) -> float | None:
+    fcf, capital = _fcf_da_capex(b.cash_flow), _capital_employed(b.balance_sheet, 1.0)
+    if fcf is None or capital is None or not _v(b.cash_flow, "operating_cash_flow"):
+        return None
+    return fcf / capital * 100
+
+
+def _fcfroce_ex_cash(b: StatementBundle) -> float | None:
+    fcf, capital = _fcf_da_capex(b.cash_flow), _capital_employed_ex_cash(b.balance_sheet)
+    if (
+        fcf is None
+        or capital is None
+        or not (_v(b.cash_flow, "operating_cash_flow") and _v(b.balance_sheet, "total_assets") and _v(b.balance_sheet, "total_current_liabilities"))
+    ):
+        return None
+    return fcf / capital * 100
+
+
 @dataclass(frozen=True, slots=True)
 class Metric:
     """One of Consolidated Analysis' rows, as a number."""
@@ -120,11 +196,34 @@ class Metric:
     outflow: bool = False
     # Per share, so shown to two decimals rather than as 1.23B.
     per_share: bool = False
-    # In the reporting currency - all but the share count.
+    # In the reporting currency - all but the share count and the ratios.
     monetary: bool = True
+    # A ratio, drawn as itself rather than by its growth (see the module
+    # docstring): "percent" for a margin, a return or a yield, "multiple" for
+    # a PE or a leverage ratio. None for an amount.
+    ratio: str | None = None
 
     def format(self, value: float | None) -> str:
-        return (_format_decimal if self.per_share else _format_large_number)(value)
+        if self.ratio == "percent":
+            return _format_percentage(value)
+        return (_format_decimal if self.per_share or self.ratio == "multiple" else _format_large_number)(value)
+
+    def format_change(self, change: float) -> str:
+        """How far a figure is from the first: +40.0% for an amount, +4.0 pts for a percentage, +5.00 for a multiple."""
+        sign = "+" if change > 0 else ""
+        if self.ratio == "percent":
+            return f"{sign}{change:,.1f} pts"
+        if self.ratio == "multiple":
+            return f"{sign}{change:,.2f}"
+        return f"{sign}{change:,.1f}%"
+
+
+def _percent(key: str, name: str, group: str, value: Callable[[StatementBundle], float | None]) -> Metric:
+    return Metric(key, name, group, value, monetary=False, ratio="percent")
+
+
+def _multiple(key: str, name: str, group: str, value: Callable[[StatementBundle], float | None]) -> Metric:
+    return Metric(key, name, group, value, monetary=False, ratio="multiple")
 
 
 METRICS: tuple[Metric, ...] = (
@@ -170,6 +269,32 @@ METRICS: tuple[Metric, ...] = (
         lambda b: _when(b.income_statement, lambda s: s.weighted_average_shs_out_dil),
         monetary=False,
     ),
+    _percent("gross_profit_ratio", "Gross Profit Ratio", "Margins and returns", lambda b: _fraction(b.income_statement, "gross_profit_ratio")),
+    _percent("operating_income_ratio", "Operating Income Ratio", "Margins and returns", lambda b: _fraction(b.income_statement, "operating_income_ratio")),
+    _percent("roe", "ROE", "Margins and returns", lambda b: _fraction(b.financial_metrics, "return_on_equity")),
+    _percent("roa", "ROA", "Margins and returns", lambda b: _fraction(b.financial_metrics, "return_on_tangible_assets")),
+    _percent("roce", "ROCE", "Margins and returns", _roce),
+    _percent("roce_ex_cash", "ROCE (ex cash)", "Margins and returns", _roce_ex_cash),
+    _percent("fcfroce", "FCFROCE D&A & capex", "Margins and returns", _fcfroce),
+    _percent("fcfroce_ex_cash", "FCFROCE D&A & capex (ex cash)", "Margins and returns", _fcfroce_ex_cash),
+    _multiple("pe", "PE", "Valuation", lambda b: _reported(b.financial_metrics, "pe_ratio")),
+    _multiple(
+        "ev_oi",
+        "EV/OI <= 7",
+        "Valuation",
+        lambda b: _quotient(_v(b.financial_metrics, "enterprise_value"), _v(b.income_statement, "operating_income")),
+    ),
+    _multiple("mcap_fcf", "MCAP/FCF <= 8", "Valuation", lambda b: _quotient(_v(b.financial_metrics, "market_cap"), _fcf_da_capex(b.cash_flow))),
+    _percent("fcf_yield", "FCF Yield", "Valuation", lambda b: _fraction(b.financial_metrics, "free_cash_flow_yield")),
+    _multiple("de_ratio", "DE Ratio", "Debt and cost of capital", lambda b: _reported(b.financial_metrics, "debt_to_equity")),
+    _multiple(
+        "liabilities_to_equity",
+        "Liabilities to Equity",
+        "Debt and cost of capital",
+        lambda b: _quotient(_v(b.balance_sheet, "total_liabilities"), _v(b.balance_sheet, "total_equity")),
+    ),
+    _multiple("interest_coverage", "Interest Coverage", "Debt and cost of capital", lambda b: _reported(b.financial_metrics, "interest_coverage")),
+    _percent("wacc", "WACC", "Debt and cost of capital", lambda b: _fraction(b.balance_sheet, "wacc")),
 )
 
 METRICS_BY_KEY = {metric.key: metric for metric in METRICS}
@@ -213,8 +338,15 @@ class Point:
     fiscal_date: date
     offset: int
     value: float | None
-    # Percent since the series' first figure; None without one to measure from.
-    growth: float | None
+    # How far the figure is from the series' first: percent growth for an
+    # amount, the difference for a ratio. None without one to measure from.
+    change: float | None
+
+    def y(self, metric: Metric) -> float | None:
+        """Where the chart draws the point: an amount's growth, or the ratio itself."""
+        if self.change is None:
+            return None
+        return self.value if metric.ratio else self.change
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,11 +355,11 @@ class Series:
 
     metric: Metric
     points: tuple[Point, ...]
-    # The figure growth is measured from: the first in the window that has one.
+    # The figure each change is measured from: the first in the window that has one.
     base: Point | None
-    # Why there is no growth, when there is none: "empty" (no figure anywhere
-    # in the window) or "sign" (the first figure is zero, or on the wrong side
-    # of it - a loss, or a payment out that was not one).
+    # Why there is no line, when there is none: "empty" (no figure anywhere
+    # in the window) or "sign" (an amount whose first figure is zero, or on
+    # the wrong side of it - a loss, or a payment out that was not one).
     unmeasured: str | None = None
 
     @property
@@ -236,12 +368,18 @@ class Series:
 
     @property
     def last(self) -> Point | None:
-        """The last point with a growth figure - where the line ends."""
-        return next((point for point in reversed(self.points) if point.growth is not None), None)
+        """The last point with a change figure - where the line ends."""
+        return next((point for point in reversed(self.points) if point.change is not None), None)
+
+
+def _change(metric: Metric, value: float | None, base: float) -> float | None:
+    if value is None:
+        return None
+    return value - base if metric.ratio else (value / base - 1) * 100
 
 
 def measure(metric: Metric, bundles: list[StatementBundle], offsets: list[int]) -> Series:
-    """`metric` across `bundles` (ascending), with each figure's growth since the first."""
+    """`metric` across `bundles` (ascending), with how far each figure is from the first."""
     values = [metric.value(bundle) for bundle in bundles]
     base_index = next((i for i, value in enumerate(values) if value is not None), None)
     base = values[base_index] if base_index is not None else None
@@ -249,7 +387,7 @@ def measure(metric: Metric, bundles: list[StatementBundle], offsets: list[int]) 
     unmeasured = None
     if base is None:
         unmeasured = "empty"
-    elif (base >= 0) if metric.outflow else (base <= 0):
+    elif not metric.ratio and ((base >= 0) if metric.outflow else (base <= 0)):
         unmeasured = "sign"
 
     points = tuple(
@@ -257,7 +395,7 @@ def measure(metric: Metric, bundles: list[StatementBundle], offsets: list[int]) 
             fiscal_date=bundle_date(bundle),
             offset=offset,
             value=value,
-            growth=(value / base - 1) * 100 if unmeasured is None and value is not None else None,
+            change=_change(metric, value, base) if unmeasured is None else None,
         )
         for bundle, value, offset in zip(bundles, values, offsets)
     )
@@ -313,10 +451,11 @@ def chart_values(series: Series, span: int) -> list[dict | None]:
     """
     slots: list[dict | None] = [None] * (span + 1)
     for point in series.points:
-        if point.growth is None or point.offset > span:
+        y = point.y(series.metric)
+        if y is None or point.offset > span:
             continue
         slots[point.offset] = {
-            "growth": round(point.growth, 3),
+            "y": round(y, 3),
             "value": series.metric.format(point.value),
             "date": point.fiscal_date.isoformat(),
         }

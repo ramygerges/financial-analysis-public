@@ -1,8 +1,8 @@
 """
 Compare Fundamentals: two companies' Consolidated Analysis figures, each over
 fiscal dates of its own choosing, as a table per company and a chart per metric
-of how far each grew from the start of its window (see
-services/fundamentals_comparison.py for the arithmetic).
+of how far each grew from the start of its window - or, for a ratio, of the
+ratio itself (see services/fundamentals_comparison.py for the arithmetic).
 
 Everything comes from the database, so unlike Compare Stocks there is no slow
 fetch to wait for: the page renders the comparison it is asked for, and every
@@ -152,6 +152,8 @@ def _charts(sides: list[Side], metrics: list[comparison.Metric], period: str) ->
                 "drawable": any(line["series"].unmeasured is None for line in lines),
                 "data": {
                     "unit": unit,
+                    # What the y-axis is: "growth", or a ratio's "percent" or "multiple".
+                    "kind": metric.ratio or "growth",
                     "labels": list(range(span + 1)),
                     "series": [
                         {

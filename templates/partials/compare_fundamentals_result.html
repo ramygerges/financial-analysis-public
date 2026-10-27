@@ -2,8 +2,8 @@
 {#
   Compare Fundamentals' result, as one swappable fragment: a table of figures
   per company, then a chart per metric of each company's growth since the start
-  of its own window. The controls above are outside the swap - see
-  routers/compare_fundamentals.py.
+  of its own window - or, for a ratio, of the ratio itself. The controls above
+  are outside the swap - see routers/compare_fundamentals.py.
 
   Colour follows the company's place in the form - the first is slot 1, the
   second slot 2 - on the form, the tables and every chart alike. Every figure a
@@ -14,10 +14,6 @@
 
 {% macro swatch(slot) -%}
 <span class="h-0.5 w-3.5 shrink-0 rounded-full" style="background-color: var(--series-{{ slot + 1 }})" aria-hidden="true"></span>
-{%- endmacro %}
-
-{% macro growth(value) -%}
-{{ "+" if value > 0 }}{{ value | format_ratio(1) }}%
 {%- endmacro %}
 
 {# The step a fiscal date is on - the chart's x-axis. #}
@@ -96,9 +92,9 @@
               {% for point in series.points %}
               <td class="whitespace-nowrap px-4 py-2 text-right tabular-nums">
                 <span class="{{ 'text-slate-300 dark:text-slate-600' if point.value is none else 'text-slate-900 dark:text-slate-100' }}">{{ series.metric.format(point.value) }}</span>
-                {# Growth since the first figure, under each one after it. #}
+                {# How far it is from the first figure, under each one after it. #}
                 <span class="block h-4 text-xs text-slate-500 dark:text-slate-400">
-                  {%- if point.growth is not none and point.fiscal_date != series.base.fiscal_date %}{{ growth(point.growth) }}{% endif -%}
+                  {%- if point.change is not none and point.fiscal_date != series.base.fiscal_date %}{{ series.metric.format_change(point.change) }}{% endif -%}
                 </span>
               </td>
               {% endfor %}
@@ -111,19 +107,33 @@
     {% endfor %}
   </div>
   <p class="mt-2 text-xs text-slate-400">
-    Oldest first. Under each figure, how far it is from the first one in the window.
+    Oldest first. Under each figure, how far it is from the first one in the window &mdash; growth for an amount, the
+    difference for a ratio.
   </p>
 </section>
 
-<section aria-labelledby="fundamentals-growth">
+{% set amounts = metrics | rejectattr("ratio") | list %}
+{% set ratios = metrics | selectattr("ratio") | list %}
+<section aria-labelledby="fundamentals-charts">
   <div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-    <h2 id="fundamentals-growth" class="text-sm font-semibold text-slate-700 dark:text-slate-200">Growth since the start of each window</h2>
+    <h2 id="fundamentals-charts" class="text-sm font-semibold text-slate-700 dark:text-slate-200">
+      {{ "Growth since the start of each window" if not ratios else "Over each window" }}
+    </h2>
     <p class="text-xs text-slate-400">{{ unit }}s from each company&rsquo;s first fiscal date &middot; hover a chart for the figures</p>
   </div>
   <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
     {% for chart in charts %}
+    {% set metric = chart.metric %}
     <div class="card flex flex-col p-4">
-      <h3 class="text-sm font-medium text-slate-700 dark:text-slate-200">{{ chart.metric.name }}</h3>
+      <h3 class="text-sm font-medium text-slate-700 dark:text-slate-200">{{ metric.name }}</h3>
+      {# What the y-axis is, once the charts are not all growth. #}
+      {% if ratios %}
+      <p class="text-xs text-slate-400">
+        {%- if metric.ratio == "percent" %}The percentage itself, not its growth
+        {%- elif metric.ratio == "multiple" %}The multiple itself, not its growth
+        {%- else %}Growth since the start of the window{% endif -%}
+      </p>
+      {% endif %}
       {# The legend, and where each line ends - a label on the one point that
          matters, the rest left to the tooltip and the tables. #}
       <ul class="mt-1.5 mb-3 space-y-0.5">
@@ -144,7 +154,7 @@
           </span>
           {% elif series.last %}
           {% set last = series.last %}
-          <span class="font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ growth(last.growth) }}</span>
+          <span class="font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ series.metric.format_change(last.change) }}</span>
           <span class="text-slate-500 dark:text-slate-400">
             {{ series.metric.format(series.base.value) }} &rarr; {{ series.metric.format(last.value) }}
             {%- if line.side.window.currency and series.metric.monetary %} {{ line.side.window.currency }}{% endif %},
@@ -163,7 +173,7 @@
       <div class="relative h-64">
         <div class="absolute inset-0">
           <canvas role="img"
-                  aria-label="Line chart of {{ chart.metric.name }} growth since the start of each window for {{ chart.data.series | map(attribute='label') | join(' and ') }}. The same figures are in the tables above."
+                  aria-label="Line chart of {{ metric.name }}{{ ' growth since the start of each window' if not metric.ratio }} for {{ chart.data.series | map(attribute='label') | join(' and ') }}. The same figures are in the tables above."
                   data-fundamentals='{{ chart.data | tojson }}'></canvas>
         </div>
       </div>
@@ -175,10 +185,19 @@
     </div>
     {% endfor %}
   </div>
+  {% if amounts %}
   <p class="mt-3 text-xs text-slate-400">
     Growth is each figure over the first one in its window, less one, in the company&rsquo;s own reporting currency.
     A metric that starts at a loss, or at zero, has no growth to measure from; capex and dividends, which are
     reported as payments out, grow as the payment does.
   </p>
+  {% endif %}
+  {% if ratios %}
+  <p class="mt-3 text-xs text-slate-400">
+    Margins, returns and multiples are drawn as themselves: their growth would read as something it is not &mdash; a
+    margin going from 10% to 14% is 4 points up, not 40%. Lines can sit apart from the start, and the gap between them
+    is how far apart the two companies are.
+  </p>
+  {% endif %}
 </section>
 {% endif %}
