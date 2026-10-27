@@ -61,8 +61,11 @@ function fundamentalsComparison(options) {
  *
  * THE X-AXIS IS TIME SINCE EACH WINDOW OPENED, not a date: the two companies
  * can be compared over years that never overlap. Each step holds what the
- * tooltip shows - the growth, the figure behind it and its fiscal date - or
- * null where a company has no figure, which the line steps over.
+ * tooltip shows - where the point sits, the figure behind it and its fiscal
+ * date - or null where a company has no figure, which the line steps over.
+ *
+ * THE Y-AXIS IS THE CHART'S KIND: an amount's growth since the start of its
+ * window, or a ratio as itself - a percentage, or a multiple.
  */
 (() => {
   const FALLBACK_COLOUR = '#64748b';
@@ -89,7 +92,11 @@ function fundamentalsComparison(options) {
     return `${sign}${Number(value).toFixed(1)}%`;
   }
 
-  const tickPercent = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+  const tickNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+
+  function tick(kind, value) {
+    return kind === 'multiple' ? `${tickNumber.format(value)}×` : `${tickNumber.format(value)}%`;
+  }
 
   function stepName(unit, step) {
     return Number(step) === 0 ? 'Start' : `${unit} ${step}`;
@@ -128,6 +135,7 @@ function fundamentalsComparison(options) {
 
     const ink = chrome();
     const marked = data.labels.length <= MARKED_STEPS;
+    const growth = data.kind === 'growth';
 
     new Chart(canvas, {
       type: 'line',
@@ -137,7 +145,7 @@ function fundamentalsComparison(options) {
           const colour = seriesColour(series.slot);
           return {
             label: series.label,
-            data: series.points.map((point) => (point ? point.growth : null)),
+            data: series.points.map((point) => (point ? point.y : null)),
             points: series.points,
             currency: series.currency,
             borderColor: colour,
@@ -169,11 +177,17 @@ function fundamentalsComparison(options) {
             itemSort: (a, b) => a.datasetIndex - b.datasetIndex,
             callbacks: {
               title: (items) => (items.length ? stepName(data.unit, items[0].label) : ''),
-              // The growth leads; the figure it is measured on, and its date, follow.
-              label: (context) => `${signedPercent(context.parsed.y)}  ${context.dataset.label}`,
+              // The growth leads, with the figure it is measured on and its date
+              // after; a ratio is its own figure, so only the date follows it.
+              label: (context) => {
+                const point = context.dataset.points[context.dataIndex];
+                const lead = growth || !point ? signedPercent(context.parsed.y) : point.value;
+                return `${lead}  ${context.dataset.label}`;
+              },
               afterLabel: (context) => {
                 const point = context.dataset.points[context.dataIndex];
                 if (!point) return '';
+                if (!growth) return point.date;
                 const currency = context.dataset.currency ? ` ${context.dataset.currency}` : '';
                 return `${point.value}${currency} · ${point.date}`;
               },
@@ -188,13 +202,14 @@ function fundamentalsComparison(options) {
             ticks: { color: ink.tick, font: { size: 10 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 12 },
           },
           y: {
-            // Zero is where every line started, so its gridline is a step darker:
-            // above it is growth since the start, below it a fall.
+            // Zero's gridline is a step darker. For growth it is where every line
+            // started - above it growth since the start, below it a fall; for a
+            // ratio it is where a margin or a return turns into a loss.
             grid: { color: (context) => (context.tick && context.tick.value === 0 ? ink.rule : ink.grid) },
             ticks: {
               color: ink.tick,
               font: { size: 10 },
-              callback: (value) => `${tickPercent.format(value)}%`,
+              callback: (value) => tick(data.kind, value),
             },
           },
         },

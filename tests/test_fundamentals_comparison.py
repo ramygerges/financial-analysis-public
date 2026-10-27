@@ -71,16 +71,23 @@ def test_every_metric_is_the_consolidated_tables_figure(seed):
     def amount():
         return rng.choice([-1, 1, 1, 1]) * rng.randint(1_000, 900_000_000_000)
 
+    def ratio(low, high):
+        """A ratio as the provider stores it - sometimes missing, sometimes zero."""
+        return rng.choice([None, 0, rng.uniform(low, high), rng.uniform(low, high)])
+
     bundle = full_bundle(
         date(2020, 12, 31),
         income__revenue=amount(),
         income__gross_profit=amount(),
-        income__operating_income=amount(),
+        # Zero now and then: several ratios are N/A on a zero.
+        income__operating_income=rng.choice([0, amount(), amount()]),
         income__operating_expenses=amount(),
         income__net_income=amount(),
         income__interest_expense=rng.choice([None, amount()]),
         income__weighted_average_shs_out_dil=rng.randint(1_000_000, 20_000_000_000),
-        cash__operating_cash_flow=amount(),
+        income__gross_profit_ratio=rng.uniform(-1, 1),
+        income__operating_income_ratio=ratio(-1, 1),
+        cash__operating_cash_flow=rng.choice([0, amount(), amount()]),
         cash__depreciation_and_amortization=rng.choice([None, amount()]),
         cash__capital_expenditure=rng.choice([None, -abs(amount())]),
         cash__dividends_paid=rng.choice([None, -abs(amount())]),
@@ -88,19 +95,28 @@ def test_every_metric_is_the_consolidated_tables_figure(seed):
         balance__total_current_assets=abs(amount()),
         balance__cash_and_short_term_investments=rng.choice([None, abs(amount())]),
         balance__cash_and_cash_equivalents=rng.choice([None, abs(amount())]),
-        balance__total_current_liabilities=abs(amount()),
+        balance__total_current_liabilities=rng.choice([0, abs(amount()), abs(amount())]),
         balance__long_term_debt=rng.choice([None, abs(amount())]),
         balance__total_liabilities=abs(amount()),
+        balance__total_equity=rng.choice([None, 0, amount()]),
         balance__retained_earnings=rng.choice([None, amount()]),
         balance__goodwill=rng.choice([None, abs(amount())]),
+        balance__wacc=ratio(0, 0.2),
         metrics__market_cap=abs(amount()),
         metrics__enterprise_value=abs(amount()),
         metrics__tangible_book_value_per_share=rng.choice([None, 0, rng.uniform(-50, 50)]),
+        metrics__pe_ratio=ratio(-80, 80),
+        metrics__return_on_equity=ratio(-1, 1),
+        metrics__return_on_tangible_assets=ratio(-1, 1),
+        metrics__free_cash_flow_yield=ratio(-0.2, 0.2),
+        metrics__debt_to_equity=ratio(0, 5),
+        metrics__interest_coverage=ratio(-20, 50),
     )
     row = calculate_row(bundle, [])
     for metric in METRICS:
         expected = row[metric.name]
-        # The table leaves Tangible Book Per Share unformatted; compare it as a number.
+        # The table leaves Tangible Book Per Share, PE, DE Ratio and Interest
+        # Coverage unformatted; compare them as numbers.
         if isinstance(expected, float):
             expected = f"{expected:.2f}"
         assert metric.format(metric.value(bundle)) == expected, metric.name
@@ -119,12 +135,14 @@ def test_a_figure_the_statement_leaves_empty_is_zero_as_in_the_table():
     assert METRICS_BY_KEY["goodwill"].value(bundle) == 0
 
 
-def test_only_amounts_per_share_figures_and_the_share_count_are_offered():
+def test_the_ratios_have_no_currency_and_the_growth_rates_are_left_out():
     names = {metric.name for metric in METRICS}
-    for ratio in ("ROCE", "ROE", "Gross Profit Ratio", "PE", "Revenue Growth Rate", "FCF Yield"):
-        assert ratio not in names
+    assert "Revenue Growth Rate" not in names and "Oper Inc. growth rate" not in names
+    assert {METRICS_BY_KEY[key].ratio for key in ("gross_profit_ratio", "roce", "roce_ex_cash", "fcf_yield")} == {"percent"}
+    assert {METRICS_BY_KEY[key].ratio for key in ("ev_oi", "pe", "de_ratio", "interest_coverage")} == {"multiple"}
+    assert not any(metric.monetary for metric in METRICS if metric.ratio)
     assert not METRICS_BY_KEY["shares_outstanding"].monetary
-    assert all(metric.monetary for metric in METRICS if metric.key != "shares_outstanding")
+    assert all(metric.monetary for metric in METRICS if metric.key != "shares_outstanding" and not metric.ratio)
 
 
 # ------------------------------------------------------------- growth
@@ -133,9 +151,9 @@ def test_only_amounts_per_share_figures_and_the_share_count_are_offered():
 def test_growth_is_measured_from_the_first_figure_in_the_window():
     bundles = revenue_bundles(100, 150, 80, 200)
     series = measure(METRICS_BY_KEY["revenue"], bundles, period_offsets([b.income_statement.fiscal_date for b in bundles], "annual"))
-    assert [point.growth for point in series.points] == pytest.approx([0, 50, -20, 100])
+    assert [point.change for point in series.points] == pytest.approx([0, 50, -20, 100])
     assert series.base is series.points[0]
-    assert series.last.growth == 100
+    assert series.last.change == 100
     assert not series.starts_late
 
 
@@ -144,7 +162,7 @@ def test_a_series_starting_at_a_loss_has_no_growth():
     bundles = [full_bundle(date(2011 + i, 12, 31), income__net_income=value) for i, value in enumerate((-10, -5, 5))]
     series = measure(METRICS_BY_KEY["net_income"], bundles, [0, 1, 2])
     assert series.unmeasured == "sign"
-    assert all(point.growth is None for point in series.points)
+    assert all(point.change is None for point in series.points)
     assert [point.value for point in series.points] == [-10, -5, 5]
 
 
@@ -155,7 +173,7 @@ def test_a_series_starting_at_zero_has_no_growth():
 
 def test_after_the_first_figure_a_profit_turning_into_a_loss_falls_more_than_all_of_it():
     bundles = [full_bundle(date(2011 + i, 12, 31), income__net_income=value) for i, value in enumerate((10, -5))]
-    assert measure(METRICS_BY_KEY["net_income"], bundles, [0, 1]).points[1].growth == -150
+    assert measure(METRICS_BY_KEY["net_income"], bundles, [0, 1]).points[1].change == -150
 
 
 def test_a_payment_out_grows_as_the_payment_does():
@@ -163,7 +181,7 @@ def test_a_payment_out_grows_as_the_payment_does():
     bundles = [full_bundle(date(2011 + i, 12, 31), cash__capital_expenditure=value) for i, value in enumerate((-10, -20, -5))]
     series = measure(METRICS_BY_KEY["capex"], bundles, [0, 1, 2])
     assert series.unmeasured is None
-    assert [point.growth for point in series.points] == pytest.approx([0, 100, -50])
+    assert [point.change for point in series.points] == pytest.approx([0, 100, -50])
 
 
 def test_a_payment_out_that_starts_at_nothing_has_no_growth():
@@ -177,7 +195,40 @@ def test_a_metric_missing_from_the_first_date_is_measured_from_its_first_figure(
     series = measure(METRICS_BY_KEY["operating_cash_flow"], bundles, [0, 1, 2])
     assert series.starts_late
     assert series.base.fiscal_date == date(2012, 12, 31)
-    assert [point.growth for point in series.points] == [None, 0, 50]
+    assert [point.change for point in series.points] == [None, 0, 50]
+
+
+def test_a_ratio_is_measured_in_points_and_drawn_as_itself():
+    """A margin from 10% to 14% is 4 points up, not 40% growth."""
+    bundles = [full_bundle(date(2011 + i, 12, 31), income__gross_profit_ratio=value) for i, value in enumerate((0.10, 0.14, 0.08))]
+    metric = METRICS_BY_KEY["gross_profit_ratio"]
+    series = measure(metric, bundles, [0, 1, 2])
+    assert series.unmeasured is None
+    assert [point.change for point in series.points] == pytest.approx([0, 4, -2])
+    assert [point.y(metric) for point in series.points] == pytest.approx([10, 14, 8])
+    assert metric.format(series.points[1].value) == "14.00%"
+    assert metric.format_change(series.points[1].change) == "+4.0 pts"
+
+
+def test_a_ratio_that_starts_below_zero_is_still_drawn():
+    bundles = [full_bundle(date(2011 + i, 12, 31), income__operating_income_ratio=value) for i, value in enumerate((-0.05, 0.02))]
+    series = measure(METRICS_BY_KEY["operating_income_ratio"], bundles, [0, 1])
+    assert series.unmeasured is None
+    assert series.last.change == pytest.approx(7)
+
+
+def test_a_multiple_is_drawn_as_itself_and_changes_in_its_own_units():
+    bundles = [
+        full_bundle(date(2011, 12, 31), metrics__enterprise_value=700, income__operating_income=100),
+        full_bundle(date(2012, 12, 31), metrics__enterprise_value=1_000, income__operating_income=100),
+    ]
+    metric = METRICS_BY_KEY["ev_oi"]
+    window = build_window(bundles, [metric], "annual")
+    [series] = window.series
+    assert [point.value for point in series.points] == [7, 10]
+    assert metric.format_change(series.last.change) == "+3.00"
+    assert [slot["y"] for slot in chart_values(series, window.span)] == [7, 10]
+    assert chart_values(series, window.span)[1]["value"] == "10.00"
 
 
 def test_a_metric_with_no_figure_anywhere_says_so():
@@ -219,7 +270,7 @@ def test_chart_values_fill_every_step_and_keep_the_later_of_two_dates_on_one():
     assert len(values) == 4
     assert values[0]["date"] == "2012-03-31"
     assert values[1] is None and values[3] is None
-    assert values[2] == {"growth": 50.0, "value": "150", "date": "2013-12-31"}
+    assert values[2] == {"y": 50.0, "value": "150", "date": "2013-12-31"}
 
 
 def test_the_window_reports_its_reporting_currency():
@@ -292,10 +343,10 @@ async def test_two_companies_over_windows_of_their_own(client, conn):
     assert revenue["unit"] == "Year"
     assert revenue["labels"] == [0, 1, 2, 3, 4, 5]
     old, new = revenue["series"]
-    assert [point["growth"] for point in old["points"]] == [0.0, 20.0, 50.0, 60.0, 80.0, 100.0]
+    assert [point["y"] for point in old["points"]] == [0.0, 20.0, 50.0, 60.0, 80.0, 100.0]
     # NEWCO from 2021: 12 -> 30, five figures, so its line stops a step short.
-    assert [point and point["growth"] for point in new["points"]] == [0.0, 25.0, 66.667, 108.333, 150.0, None]
-    assert new["points"][0] == {"growth": 0.0, "value": "12", "date": "2021-12-31"}
+    assert [point and point["y"] for point in new["points"]] == [0.0, 25.0, 66.667, 108.333, 150.0, None]
+    assert new["points"][0] == {"y": 0.0, "value": "12", "date": "2021-12-31"}
 
 
 async def test_the_result_fragment_names_the_page_url_and_brings_the_dates(client, conn):
@@ -370,6 +421,31 @@ async def test_a_loss_making_start_gets_no_line_and_says_why(client, conn):
     assert "growth is only measured from a figure above zero" in response.text
     assert "No line to draw" in response.text
     assert chart_data(response.text) == []
+
+
+async def test_a_ratio_is_charted_as_itself_beside_an_amounts_growth(client, conn):
+    company = companies.insert(conn, make_company(ticker="MARGCO"))
+    income_statements.bulk_insert_new(
+        conn,
+        [
+            make_income_statement(company.id, date(2011 + i, 12, 31), revenue=revenue, gross_profit_ratio=ratio)
+            for i, (revenue, ratio) in enumerate(((100, 0.10), (150, 0.14), (200, 0.12)))
+        ],
+    )
+    conn.commit()
+    async with client as ac:
+        response = await ac.get("/compare-fundamentals", params={"a": "MARGCO", "metrics": "gross_profit_ratio,revenue"})
+    margin, revenue = chart_data(response.text)
+    assert margin["kind"] == "percent" and revenue["kind"] == "growth"
+    [line] = margin["series"]
+    assert [point["y"] for point in line["points"]] == [10.0, 14.0, 12.0]
+    assert line["points"][1]["value"] == "14.00%"
+    assert line["currency"] is None
+    assert [point["y"] for point in revenue["series"][0]["points"]] == [0.0, 50.0, 100.0]
+    body = response.text
+    assert "+2.0 pts" in body  # where the margin's line ends, 10% to 12%
+    assert "The percentage itself, not its growth" in body
+    assert "Over each window" in body
 
 
 async def test_the_page_opens_on_the_default_metrics_and_an_emptied_list_stays_empty(client, conn):
