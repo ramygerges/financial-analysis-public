@@ -29,11 +29,13 @@
 {% endmacro %}
 
 {% block content %}
-<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
-  <h1 class="text-2xl font-semibold tracking-tight">Company Screener</h1>
-  <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+<div class="mb-6">
+  <div class="flex items-center gap-2">
+    <h1 class="text-2xl font-semibold tracking-tight">Company Screener</h1>
+    {% call m.info_tip(width="w-80") %}
     Filter companies on their most recent fiscal period. Results are shareable &mdash; the URL holds every filter.
-  </p>
+    {% endcall %}
+  </div>
 </div>
 
 <form method="get" action="{{ url_for('screener_page') }}" class="card mb-6" x-data="{ open: true }">
@@ -114,9 +116,9 @@
 
     <div class="mt-4 flex flex-wrap items-center gap-2">
       <button type="submit" class="btn-primary">{{ m.icon("search", "h-4 w-4") }} Search</button>
-      <a href="{{ url_for('screener_page') }}" class="btn-secondary">Reset</a>
+      {{ m.icon_link(url_for('screener_page'), "rotate-ccw", "Reset filters", side="right") }}
       {% if rows %}
-      <a class="btn-secondary" href="{{ url_for('screener_csv') }}?{{ query_string }}">{{ m.icon("download", "h-4 w-4") }} Export all {{ total }} as CSV</a>
+      {{ m.icon_link(url_for('screener_csv') ~ "?" ~ query_string, "download", "Export all " ~ total ~ " as CSV", side="right") }}
       {% endif %}
     </div>
   </div>
@@ -191,10 +193,14 @@
 </div>
 
 {% if total_pages > 1 %}
-<nav class="mt-4 flex items-center justify-between">
-  <a class="btn-secondary {{ 'pointer-events-none opacity-40' if page <= 1 }}" href="?{{ page_link(page - 1) }}">Previous</a>
-  <span class="text-sm text-slate-500 dark:text-slate-400">Page {{ page }} of {{ total_pages }}</span>
-  <a class="btn-secondary {{ 'pointer-events-none opacity-40' if page >= total_pages }}" href="?{{ page_link(page + 1) }}">Next</a>
+<nav class="mt-4 flex items-center justify-center gap-2">
+  <a class="group/tip relative btn-icon {{ 'pointer-events-none opacity-40' if page <= 1 }}" href="?{{ page_link(page - 1) }}" aria-label="Previous page">
+    {{ m.icon("arrow-left", "h-5 w-5") }}{{ m.hover_tip("Previous page", side="top") }}
+  </a>
+  <span class="text-sm tabular-nums text-slate-500 dark:text-slate-400">{{ page }} / {{ total_pages }}</span>
+  <a class="group/tip relative btn-icon {{ 'pointer-events-none opacity-40' if page >= total_pages }}" href="?{{ page_link(page + 1) }}" aria-label="Next page">
+    {{ m.icon("arrow-right", "h-5 w-5") }}{{ m.hover_tip("Next page", side="top") }}
+  </a>
 </nav>
 {% endif %}
 {% endif %}

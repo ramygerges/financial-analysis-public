@@ -3,14 +3,20 @@
 {% block title %}Consolidated Analysis - Financial Analysis{% endblock %}
 
 {% block content %}
-<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
+<div class="mb-6 flex items-center gap-2">
   <h1 class="text-2xl font-semibold tracking-tight">Consolidated Analysis</h1>
-  <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
-    Every computed metric per fiscal date, combining all four statement types.
-  </p>
+  {% call m.info_tip() %}
+  Every computed metric per fiscal date, combining all four statement types &mdash; the statements&rsquo; own
+  lines and the returns on their capital under <strong>Financials</strong>, and what the price is measured with
+  under <strong>Valuation</strong>. Click two cells on a row to compare them, drag a row by its grip to move it,
+  and hide one with the eye beside its name; hidden rows wait at the bottom of the table.
+  {% endcall %}
 </div>
 
-<form method="get" action="{{ url_for('consolidated_analysis_page') }}" class="card mb-6 p-4">
+<form method="get" action="{{ url_for('consolidated_analysis_page') }}" class="card mb-6 p-5">
+  {# The view on show, kept by the tabs (static/js/consolidated-view.js), so
+     analyzing another ticker opens on the same one. #}
+  <input type="hidden" id="view-field" name="view" value="{{ view }}">
   <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
     {#
       Ticker autocomplete. Alpine owns the dropdown rather than htmx because the
@@ -41,14 +47,14 @@
       <ul x-show="open && results.length" x-cloak
           {# Sizes to its content rather than the input: the input is one of five
              columns in a grid, and at that width every company name truncates. #}
-          class="absolute z-30 mt-1 max-h-72 w-96 min-w-full overflow-y-auto rounded-lg
-                 border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-600 dark:bg-slate-800">
+          class="absolute z-30 mt-1 max-h-72 w-96 min-w-full overflow-y-auto rounded-xl
+                 bg-white py-1 shadow-lg ring-1 ring-slate-200 dark:bg-slate-800 dark:ring-slate-600">
         <template x-for="(result, index) in results" :key="result.ticker">
           <li>
             <button type="button" @click="pick(result)" @mouseenter="highlighted = index"
                     :class="index === highlighted ? 'bg-brand-50 dark:bg-slate-700' : ''"
                     class="flex w-full items-baseline gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm">
-              <span class="shrink-0 font-mono font-medium" x-text="result.ticker"></span>
+              <span class="shrink-0 font-mono font-semibold" x-text="result.ticker"></span>
               <span class="shrink-0 text-slate-400">-</span>
               <span class="truncate text-slate-600 dark:text-slate-300" x-text="result.name"></span>
             </button>
@@ -71,16 +77,19 @@
       {% include "partials/fiscal_date_fields.html" with context %}
     </div>
     <div>
-      <label for="conversion_multiplier" class="field-label">
-        Currency multiplier
-        <span class="font-normal text-slate-400" title="Multiplies monetary values only. Ratios and percentages are left alone. Leave blank to use the reported currency.">(optional)</span>
-      </label>
+      <div class="mb-1 flex items-center gap-1">
+        <label for="conversion_multiplier" class="field-label !mb-0">Currency multiplier</label>
+        {% call m.info_tip("About the currency multiplier", align="right", width="w-64", size="h-4 w-4") %}
+        Optional. Multiplies monetary values only &mdash; ratios and percentages are left alone. Leave it blank to
+        use the reported currency.
+        {% endcall %}
+      </div>
       <input id="conversion_multiplier" name="conversion_multiplier" type="number" step="any" min="0"
              value="{{ conversion_multiplier if conversion_multiplier is not none else '' }}"
              placeholder="e.g. 1.25" class="field-input">
     </div>
   </div>
-  <div class="mt-4 flex flex-wrap items-center gap-2">
+  <div class="mt-5 flex flex-wrap items-center gap-2">
     <button type="submit" class="btn-primary">{{ m.icon("search", "h-4 w-4") }} Analyze</button>
     {#
       Fetches whatever isn't stored yet for the ticker and period in the form,
@@ -90,21 +99,14 @@
       htmx posts the enclosing form's fields for a non-GET request, so this
       reads the same inputs Analyze does; only the ticker and period matter.
     #}
-    <button type="button" class="btn-secondary"
+    <button type="button" class="group/tip relative btn-icon"
             hx-post="{{ url_for('consolidated_analysis_update') }}"
             hx-target="#analysis-update" hx-swap="innerHTML"
             hx-disabled-elt="this"
-            title="Fetch statements not stored yet for this ticker and period, from the company's own data source">
-      {{ m.icon("refresh", "h-4 w-4") }} Update
+            aria-label="Fetch statements not stored yet for this ticker and period, from the company's own data source">
+      {{ m.icon("refresh", "h-5 w-5") }}
+      {{ m.hover_tip("Fetch new statements", side="right") }}
     </button>
-    {# Its own element so a finished Update can bring it in when the first rows arrive. #}
-    <span id="analysis-export" class="contents">
-    {% if rows %}
-    <a class="btn-secondary" href="{{ url_for('consolidated_analysis_csv') }}?ticker={{ ticker }}&period={{ period }}{% if from_date %}&from_date={{ from_date }}{% endif %}{% if to_date %}&to_date={{ to_date }}{% endif %}{% if conversion_multiplier is not none %}&conversion_multiplier={{ conversion_multiplier }}{% endif %}">
-      {{ m.icon("download", "h-4 w-4") }} Export CSV
-    </a>
-    {% endif %}
-    </span>
   </div>
 </form>
 
@@ -119,38 +121,98 @@
 #}
 <div id="analysis-results">
 {% if error %}
-<div class="card mb-6 flex items-center gap-3 border-l-4 border-l-rose-500 p-4">
-  {{ m.icon("x-circle", "h-5 w-5 text-rose-500 shrink-0") }}
+<div class="card mb-6 flex items-center gap-3 p-5">
+  {{ m.icon("x-circle", "h-5 w-5 text-rose-600 shrink-0") }}
   <p class="text-sm text-slate-700 dark:text-slate-200">{{ error }}</p>
 </div>
 {% endif %}
 
 {% if company %}
 {#
-  The comparison gets a full-width strip of its own, ALWAYS present at a fixed
-  height. Reserving the space is what stops the table moving: an element that
-  appears on click would push the rows down under the cursor, and one squeezed
-  into the header row beside the company name truncated the metric to "O." at
-  1280px. Empty when nothing is selected, which costs one thin blank line.
+  Both views are on the page, and the tabs show one (static/js/consolidated-view.js).
+  The comparison's two cells are cleared when the view changes, so it never
+  reports on rows that are out of sight.
 #}
 <div x-data="metricComparison()">
-<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-  <div class="flex items-center gap-2">
-    <h2 class="text-lg font-semibold">{{ company.name }}</h2>
-    <span class="font-mono text-sm text-slate-400">{{ company.ticker }}</span>
+<div x-data='consolidatedView({{ view | tojson }}, {{ hidden_rows | tojson }}, {{ url_for("consolidated_row_visibility_save") | string | tojson }}, {{ view_metrics | tojson }})'>
+<div class="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+  <div class="flex min-w-0 flex-wrap items-center gap-2">
+    <h2 class="text-xl font-semibold">{{ company.name }}</h2>
+    <span class="font-mono text-sm text-slate-500 dark:text-slate-400">{{ company.ticker }}</span>
     {{ m.badge(period | capitalize, "blue") }}
     {% if conversion_multiplier is not none %}{{ m.badge("×" ~ conversion_multiplier ~ " on monetary values", "amber") }}{% endif %}
   </div>
-  {# Reset shows once the rows are in an order of their own - from the page
-     load, or from the first drag, which says so with `order-saved`. #}
-  <p class="flex items-center gap-3 text-sm text-slate-500 dark:text-slate-400"
-     x-data="{ customOrder: {{ custom_row_order | tojson }} }" @order-saved.window="customOrder = true">
-    <button type="button" x-show="customOrder"{% if not custom_row_order %} x-cloak{% endif %}
-            hx-post="{{ url_for('consolidated_row_order_reset') }}"
-            title="Put the rows back in their original order"
-            class="cursor-pointer text-xs font-medium text-brand-600 hover:underline dark:text-brand-400">Reset row order</button>
-    <span>{{ rows | length }} period{{ "" if rows | length == 1 else "s" }}</span>
-  </p>
+  <span class="text-sm text-slate-500 dark:text-slate-400">{{ rows | length }} period{{ "" if rows | length == 1 else "s" }}</span>
+</div>
+
+<div class="tabs mb-3">
+  <div role="tablist" aria-label="Views" class="flex shrink-0 gap-7">
+    {% for name, label in [("statements", "Financials"), ("valuation", "Valuation")] %}
+    <button type="button" role="tab" id="tab-{{ name }}" aria-controls="view-{{ name }}" class="tab"
+            aria-selected="{{ 'true' if name == view else 'false' }}" :aria-selected="view === '{{ name }}'"
+            tabindex="{{ '0' if name == view else '-1' }}" :tabindex="view === '{{ name }}' ? 0 : -1"
+            @click="switchTo('{{ name }}'); clear()"
+            @keydown.arrow-right.prevent="step($el, 1)" @keydown.arrow-left.prevent="step($el, -1)">{{ label }}</button>
+    {% endfor %}
+  </div>
+  {#
+    The comparison of two clicked cells, in the tabs' row rather than a line of
+    its own over the table: the row is there anyway, so the comparison costs
+    the table no space, and - ALWAYS present at a fixed height - it never moves
+    the rows under the cursor as it comes and goes. Empty while nothing is
+    compared.
+  #}
+  <div id="comparison" class="flex h-7 min-w-0 flex-1 items-center justify-end gap-2 self-center overflow-hidden whitespace-nowrap text-sm">
+    {# Only a completed comparison says anything. One selected cell shows its ring
+       and nothing else - there is no prompt to read. #}
+    <template x-if="ready">
+      <span class="flex min-w-0 items-center gap-2">
+        <span class="min-w-0 truncate font-semibold text-slate-900 dark:text-slate-100" x-text="first.metric"></span>
+        <span class="shrink-0 font-mono text-slate-500 dark:text-slate-400"
+              x-text="ordered[0].date + ' → ' + ordered[1].date"></span>
+        <span class="shrink-0 font-mono tabular-nums text-slate-700 dark:text-slate-200" x-text="summary"></span>
+        <template x-if="result.percent !== null">
+          <span class="shrink-0 rounded-md px-2 py-0.5 font-semibold tabular-nums"
+                :class="result.percent >= 0 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300'
+                                            : 'bg-rose-100 text-rose-700 dark:bg-rose-900/50 dark:text-rose-300'"
+                x-text="(result.percent >= 0 ? '+' : '') + result.percent.toFixed(2) + '%'"></span>
+        </template>
+        <template x-if="result.note">
+          <span class="truncate text-amber-700 dark:text-amber-500" x-text="result.note"></span>
+        </template>
+        <button type="button" @click="clear()" aria-label="Clear the comparison"
+                class="inline-flex shrink-0 cursor-pointer items-center rounded-md p-1 text-slate-400 hover:bg-slate-50 hover:text-slate-700 dark:hover:bg-slate-700/60 dark:hover:text-slate-200">
+          {{ m.icon("x-mark", "h-4 w-4") }}
+        </button>
+      </span>
+    </template>
+  </div>
+  {% if rows %}
+  {#
+    Each view's own tools. Reset shows once its rows are in an order of their
+    own - from the page load, or from the first drag in it, which says so with
+    `order-saved` from the dragged list, inside that view's panel.
+  #}
+  {% set csv_url = url_for('consolidated_analysis_csv') ~ "?ticker=" ~ ticker ~ "&period=" ~ period
+       ~ ("&from_date=" ~ from_date if from_date else "") ~ ("&to_date=" ~ to_date if to_date else "")
+       ~ ("&conversion_multiplier=" ~ conversion_multiplier if conversion_multiplier is not none else "") %}
+  {% for name in views %}
+  <div x-show="view === '{{ name }}'"{% if name != view %} x-cloak{% endif %} class="flex shrink-0 items-center gap-0.5 pb-1"
+       x-data="{ customOrder: {{ custom_row_order[name] | tojson }} }"
+       @order-saved.window="if ($event.target.closest('[data-view]')?.dataset.view === '{{ name }}') customOrder = true">
+    <button type="button" x-show="customOrder"{% if not custom_row_order[name] %} x-cloak{% endif %}
+            hx-post="{{ url_for('consolidated_row_order_reset') }}" hx-vals='{"view": "{{ name }}"}'
+            aria-label="Put the rows back in their original order" class="group/tip relative btn-icon">
+      {{ m.icon("rotate-ccw", "h-5 w-5") }}
+      {{ m.hover_tip("Reset row order") }}
+    </button>
+    <a href="{{ csv_url }}&view={{ name }}" aria-label="Export this view as CSV" class="group/tip relative btn-icon">
+      {{ m.icon("download", "h-5 w-5") }}
+      {{ m.hover_tip("Export CSV") }}
+    </a>
+  </div>
+  {% endfor %}
+  {% endif %}
 </div>
 
 {% if not rows %}
@@ -159,12 +221,13 @@
 </div>
 {% else %}
 {#
-  Today's price, which each limit price is compared with - the percentage under
-  it in the table. Yahoo's latest fills the box once it arrives; a price typed
-  in replaces it (static/js/latest-price.js). The percentages come from their
-  own request (consolidated_price_gaps_fragment), which fills the line beside
-  the box and, out of band, every percentage - so the box is never re-rendered
-  while it is being typed in, and the table never waits on Yahoo.
+  Today's price, over both views, which each limit price is compared with - the
+  percentage under it in Valuation's table. Yahoo's latest fills the box once
+  it arrives; a price typed in replaces it (static/js/latest-price.js). The
+  percentages come from their own request (consolidated_price_gaps_fragment),
+  which fills them in out of band, and beside the box says only what is wrong
+  with the price - so the box is never re-rendered while it is being typed in,
+  and the table never waits on Yahoo.
 
   Only the latest year is measured against it; each earlier year against the
   stock's close on its own year end, which the fragment fetches alongside.
@@ -178,7 +241,7 @@
   whichever it shows, and so the one a typed price is in.
 #}
 {% set switchable = statements_currency and statements_currency != company.currency %}
-<form class="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm"
+<form class="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm"
       x-data='latestPrice({{ (company.currency or "") | tojson }}, {{ statements_currency | tojson }})' @latest-price="report($event.detail)"
       hx-get="{{ url_for('consolidated_price_gaps_fragment') }}"
       hx-target="#price-basis" hx-swap="innerHTML"
@@ -189,34 +252,42 @@
   <input type="hidden" name="from_date" value="{{ from_date or '' }}">
   <input type="hidden" name="to_date" value="{{ to_date or '' }}">
   <input type="hidden" name="price_currency" value="{{ statements_currency if switchable else (company.currency or '') }}" :value="currency">
-  <label for="price" class="font-medium text-slate-700 dark:text-slate-200">Today&rsquo;s price</label>
+  <span class="flex items-center gap-1">
+    <label for="price" class="font-semibold text-slate-900 dark:text-slate-200">Today&rsquo;s price</label>
+    {% call m.info_tip("How the limit prices are measured", width="w-80", size="h-4 w-4") %}
+    {% if rows[-1]["Fiscal Date"] == latest_fiscal_date %}
+    Today&rsquo;s price is measured against the latest year&rsquo;s limit prices, {{ latest_fiscal_date }}. Each earlier
+    year&rsquo;s are measured against what the stock closed at on that year end &mdash; hover a percentage for the price.
+    {% else %}
+    Each year&rsquo;s limit prices are measured against what the stock closed at on that year end &mdash; hover a
+    percentage for the price. Today&rsquo;s price goes with the latest year, {{ latest_fiscal_date }}, outside these dates.
+    {% endif %}
+    {% endcall %}
+  </span>
   <span class="flex items-center gap-1.5">
     <input id="price" name="price" type="number" step="any" min="0" autocomplete="off"
-           x-model="price" x-ref="input" @input="typed()" class="field-input w-28 !py-1 tabular-nums">
+           x-model="price" x-ref="input" @input="typed()" class="field-input w-28 !py-1.5 tabular-nums">
     <span x-show="!canSwitch" {% if switchable %}x-cloak{% endif %} class="text-slate-500 dark:text-slate-400" x-text="currency">{{ company.currency }}</span>
     {% if switchable %}{{ m.price_currency_switch(statements_currency, company.currency, "the limit prices") }}{% endif %}
   </span>
   {{ m.price_status() }}
   <span id="price-basis" class="text-xs text-slate-500 dark:text-slate-400"></span>
 </form>
-<p class="mb-3 text-xs text-slate-400 dark:text-slate-500">
-  {% if rows[-1]["Fiscal Date"] == latest_fiscal_date %}
-  Today&rsquo;s price is measured against the latest year&rsquo;s limit prices, {{ latest_fiscal_date }}. Each earlier
-  year&rsquo;s are measured against what the stock closed at on that year end &mdash; hover a percentage for the price.
-  {% else %}
-  Each year&rsquo;s limit prices are measured against what the stock closed at on that year end &mdash; hover a
-  percentage for the price. Today&rsquo;s price goes with the latest year, {{ latest_fiscal_date }}, outside these dates.
-  {% endif %}
-</p>
-{% else %}
-<p class="mb-3 text-xs text-slate-400 dark:text-slate-500">
-  The limit prices are compared with today&rsquo;s price on annual figures only &mdash; they multiply a year&rsquo;s
-  cash flow or operating income, and a quarter&rsquo;s is a fraction of that.
+{% endif %}
+{% for name, groups in views.items() %}
+{% set view_hidden = view_metrics[name] | select("in", hidden_rows) | list %}
+<section id="view-{{ name }}" role="tabpanel" aria-labelledby="tab-{{ name }}" data-view="{{ name }}"
+         x-show="view === '{{ name }}'"{% if name != view %} x-cloak{% endif %}>
+{% if name == "valuation" and period != 'annual' %}
+<p class="mb-2 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+  {{ m.icon("info-circle", "h-4 w-4 shrink-0") }}
+  <span>The limit prices are compared with today&rsquo;s price on annual figures only &mdash; they multiply a year&rsquo;s
+  cash flow or operating income, and a quarter&rsquo;s is a fraction of that.</span>
 </p>
 {% endif %}
 
 {#
-  The fiscal-date header stays put while the ~50 metric rows scroll under it.
+  The fiscal-date header stays put while the metric rows scroll under it.
 
   That needs the scroll to happen INSIDE this wrapper rather than on the page:
   `overflow-x-auto` alone already makes the element a scroll container in both
@@ -227,75 +298,80 @@
 
   Three z-layers, because two headers cross: the corner cell is sticky on both
   axes and must sit above the date row, which must sit above the metric column.
+  The rules are the cells' own - the header's an inset shadow - in a table
+  whose borders are kept apart: a collapsed table's borders belong to no one
+  cell, and stay behind, or are painted over, when the sticky cells move.
 #}
-<div class="mb-2 flex h-7 items-center gap-2 overflow-hidden whitespace-nowrap text-sm">
-  {# Only a completed comparison says anything. One selected cell shows its ring
-     and nothing else - there is no prompt to read. #}
-  <template x-if="ready">
-    <span class="flex min-w-0 items-center gap-2">
-      <span class="font-medium text-slate-700 dark:text-slate-200" x-text="first.metric"></span>
-      <span class="font-mono text-slate-500 dark:text-slate-400"
-            x-text="ordered[0].date + ' → ' + ordered[1].date"></span>
-      <span class="font-mono tabular-nums text-slate-700 dark:text-slate-200" x-text="summary"></span>
-      <template x-if="result.percent !== null">
-        <span class="rounded px-2 py-0.5 font-semibold tabular-nums"
-              :class="result.percent >= 0 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300'
-                                          : 'bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-300'"
-              x-text="(result.percent >= 0 ? '+' : '') + result.percent.toFixed(2) + '%'"></span>
-      </template>
-      <template x-if="result.note">
-        <span class="truncate text-amber-700 dark:text-amber-500" x-text="result.note"></span>
-      </template>
-      <button type="button" @click="clear()"
-              class="text-xs text-slate-500 underline hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200">
-        Clear
-      </button>
-    </span>
-  </template>
-</div>
-
 <div class="card overflow-hidden">
   <div class="max-h-[70vh] overflow-auto">
-    <table class="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-700">
+    <table class="min-w-full border-separate border-spacing-0 text-sm">
       <thead>
         <tr>
-          <th scope="col" class="sticky left-0 top-0 z-30 bg-slate-50 px-4 py-2.5 text-left font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">Metric</th>
+          <th scope="col" class="sticky left-0 top-0 z-30 bg-white px-4 py-3 text-left font-semibold text-slate-500 shadow-[inset_0_-1px_0_var(--color-slate-200)] dark:bg-slate-800 dark:text-slate-400 dark:shadow-[inset_0_-1px_0_var(--color-slate-700)]">Metric</th>
           {% for row in rows | reverse %}
           {# An opaque background is required: without it the scrolling rows show through. #}
-          <th scope="col" class="sticky top-0 z-20 whitespace-nowrap bg-slate-50 px-4 py-2.5 text-right font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">{{ row["Fiscal Date"] }}</th>
+          <th scope="col" class="sticky top-0 z-20 whitespace-nowrap bg-white px-4 py-3 text-right font-semibold text-slate-500 shadow-[inset_0_-1px_0_var(--color-slate-200)] dark:bg-slate-800 dark:text-slate-400 dark:shadow-[inset_0_-1px_0_var(--color-slate-700)]">{{ row["Fiscal Date"] }}</th>
           {% endfor %}
         </tr>
       </thead>
+      {% for group in groups %}
+      {% if group.label %}
+      {# A section's heading, across the whole table; its words keep to the
+         left edge while the dates scroll sideways. Gone while every row in
+         the section is hidden. #}
+      <tbody x-show='anyShown({{ group.metrics | list | tojson }})'{% if group.metrics | reject("in", hidden_rows) | list | length == 0 %} style="display: none"{% endif %}>
+        <tr>
+          <th scope="colgroup" colspan="{{ rows | length + 1 }}"
+              class="px-0 pb-2 text-left {{ 'pt-4' if loop.first else 'pt-6 shadow-[inset_0_1px_0_var(--color-slate-200)] dark:shadow-[inset_0_1px_0_var(--color-slate-700)]' }}">
+            <span class="sticky left-0 flex w-max items-center gap-2 px-4 text-[0.9375rem] font-semibold text-slate-900 dark:text-slate-100">
+              {{ m.icon(group.icon, "h-5 w-5 text-brand-600 dark:text-brand-400") }}{{ group.label }}
+            </span>
+          </th>
+        </tr>
+      </tbody>
+      {% endif %}
       {#
         The rows go in the order they are dragged into (static/js/reorder.js),
         picked up by any part of them once the pointer moves, or by the grip,
         whose arrow keys move a row too - and on a touch screen the grip alone
         drags, so a finger on the rest of the row still scrolls. A click that
-        stays put is still a click, and the cells compare as above. The order is
-        saved whole as soon as it changes (consolidated_row_order_save), and the
-        table is shown in it from then on.
+        stays put is still a click, and the cells compare as above. Each
+        section is its own list, saved whole as soon as its order changes
+        (consolidated_row_order_save), and the table is shown in it from then on.
+
+        A hidden row stays in its list, out of sight - it keeps its place, and
+        the order saved is still the whole section's - and shows under Hidden
+        rows below instead.
       #}
-      <tbody class="divide-y divide-slate-100 dark:divide-slate-700/60"
-             x-data='reorderable({{ url_for("consolidated_row_order_save") | string | tojson }}, "row")'>
-        {% for column in row_order %}
+      <tbody x-data='reorderable({{ url_for("consolidated_row_order_save") | string | tojson }}, "row")'>
+        {% for column in row_order[group.key] %}
         {# A limit price's cell has a slot under the figure for its percentage,
            which the price box's request fills in by id. A line tall whether
            filled or not, so the rows stay put when the percentages arrive. #}
         {% set gap_slot = limit_columns.index(column) if period == 'annual' and column in limit_columns else none %}
-        <tr data-order-id="{{ column }}" @pointerdown="grab($el, $event)"
+        <tr data-order-id="{{ column }}" @pointerdown="grab($el, $event)" x-show="!isHidden('{{ column | e }}')"{% if column in hidden_rows %} style="display: none"{% endif %}
             class="group/row relative cursor-grab hover:bg-slate-50 dark:hover:bg-slate-700/30">
-          <th scope="row" class="sticky left-0 z-10 whitespace-nowrap bg-white py-2 pl-1.5 pr-4 text-left font-normal text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+          <th scope="row" class="sticky left-0 z-10 whitespace-nowrap border-slate-200 bg-white py-2.5 pl-1.5 pr-3 text-left font-medium text-slate-900 group-hover/row:bg-slate-50 in-[tr:not(:first-child)]:border-t dark:border-slate-700/70 dark:bg-slate-800 dark:text-slate-200 dark:group-hover/row:bg-slate-700">
             <span class="flex items-center gap-1">
               <button type="button" data-drag-handle aria-label="Drag to move {{ column }}" aria-keyshortcuts="ArrowUp ArrowDown"
                       @keydown.arrow-up.prevent="move($el, -1)" @keydown.arrow-down.prevent="move($el, 1)"
-                      class="group/tip relative flex h-6 w-5 shrink-0 cursor-grab touch-none items-center justify-center rounded text-slate-300 transition-colors group-hover/row:text-slate-400 hover:bg-slate-100 hover:text-slate-500 dark:text-slate-600 dark:group-hover/row:text-slate-500 dark:hover:bg-slate-700/60 dark:hover:text-slate-400">
+                      class="group/tip relative flex h-6 w-5 shrink-0 cursor-grab touch-none items-center justify-center rounded text-slate-300 transition-colors group-hover/row:text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:text-slate-600 dark:group-hover/row:text-slate-500 dark:hover:bg-slate-700/60 dark:hover:text-slate-300">
                 {{ m.icon("grip", "h-4 w-4") }}
                 {{ m.hover_tip("Drag to move", side="right") }}
               </button>
               {{ column }}
               {% if conversion_multiplier is not none and column in non_monetary_columns %}
-              <span class="ml-1 text-xs text-slate-400" title="Unitless - the currency multiplier is not applied to this metric">unconverted</span>
+              <span role="img" aria-label="Unitless - the currency multiplier is not applied to this metric"
+                    class="group/tip relative ml-1 inline-flex text-slate-400 dark:text-slate-500">
+                {{ m.icon("slash-circle", "h-3.5 w-3.5") }}
+                {{ m.hover_tip("Unitless — the multiplier isn't applied", side="right") }}
+              </span>
               {% endif %}
+              <button type="button" @click="setHidden('{{ column | e }}', true)" aria-label="Hide {{ column }}"
+                      class="group/tip relative ml-auto flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-rose-600 opacity-0 transition hover:text-rose-700 focus-visible:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100 dark:text-rose-300 dark:hover:text-rose-200">
+                {{ m.icon("eye-off", "h-4 w-4") }}
+                {{ m.hover_tip("Hide row", side="right") }}
+              </button>
             </span>
           </th>
           {% for row in rows | reverse %}
@@ -303,23 +379,65 @@
              The figure goes by `data-value` rather than the cell's text, which
              for a limit price also holds its percentage. #}
           <td data-value="{{ row[column] }}" @click="select('{{ column | e }}', '{{ row["Fiscal Date"] }}', $el.dataset.value)"
-              :class="isSelected('{{ column | e }}', '{{ row["Fiscal Date"] }}') ? 'ring-2 ring-inset ring-brand-500 bg-brand-50 dark:bg-slate-700' : ''"
-              class="cursor-pointer whitespace-nowrap px-4 py-2 text-right tabular-nums hover:bg-slate-100 dark:hover:bg-slate-700/50 {{ 'text-slate-300 dark:text-slate-600' if row[column] == 'N/A' else 'text-slate-900 dark:text-slate-100' }}">{{ row[column] }}
+              :class="isSelected('{{ column | e }}', '{{ row["Fiscal Date"] }}') ? 'ring-2 ring-inset ring-brand-600 bg-brand-50 dark:bg-slate-700' : ''"
+              class="cursor-pointer whitespace-nowrap border-slate-200 px-4 py-2.5 text-right tabular-nums in-[tr:not(:first-child)]:border-t dark:border-slate-700/70 hover:bg-slate-100 dark:hover:bg-slate-700/50 {{ 'text-slate-300 dark:text-slate-600' if row[column] == 'N/A' else 'text-slate-900 dark:text-slate-100' }}">{{ row[column] }}
             {%- if gap_slot is not none %}<span id="gap-{{ gap_slot }}-{{ row['Fiscal Date'] }}" class="block h-4 text-xs"></span>{% endif %}</td>
           {% endfor %}
         </tr>
         {% endfor %}
       </tbody>
+      {% endfor %}
+      {#
+        The view's hidden rows, folded away under one line until it is opened:
+        each with its figures, greyed, and a box to tick it back into its
+        table. A row ticked back stays listed - ticked - while the list is
+        open, so a tick by mistake is undone where it was made.
+      #}
+      <tbody data-hidden-rows x-data="{ open: false, revealed: [] }" x-show="open || hiddenCount('{{ name }}')"{% if not view_hidden %} style="display: none"{% endif %}>
+        <tr>
+          <th scope="colgroup" colspan="{{ rows | length + 1 }}"
+              class="px-0 py-2 text-left shadow-[inset_0_1px_0_var(--color-slate-200)] dark:shadow-[inset_0_1px_0_var(--color-slate-700)]">
+            <button type="button" @click="open = !open; if (!open) revealed = []" :aria-expanded="open" aria-expanded="false"
+                    class="sticky left-0 flex w-max cursor-pointer items-center gap-2 px-4 py-1 text-sm font-semibold text-slate-500 transition-colors hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100">
+              {{ m.icon("eye-off", "h-4 w-4") }}
+              <span>Hidden rows</span>
+              <span class="rounded-full bg-slate-100 px-1.5 text-xs tabular-nums text-slate-600 dark:bg-slate-700 dark:text-slate-300"
+                    x-text="hiddenCount('{{ name }}')">{{ view_hidden | length }}</span>
+              <span class="inline-flex transition-transform" :class="open && 'rotate-180'">{{ m.icon("chevron-down", "h-4 w-4") }}</span>
+            </button>
+          </th>
+        </tr>
+        {% for group in groups %}
+        {% for column in row_order[group.key] %}
+        <tr x-show="open && (isHidden('{{ column | e }}') || revealed.includes('{{ column | e }}'))" style="display: none">
+          <th scope="row" class="sticky left-0 z-10 whitespace-nowrap border-t border-slate-200 bg-white py-2 pl-4 pr-4 text-left font-medium text-slate-500 dark:border-slate-700/70 dark:bg-slate-800 dark:text-slate-400">
+            <label class="flex cursor-pointer items-center gap-2.5">
+              <input type="checkbox" :checked="!isHidden('{{ column | e }}')"
+                     @change="if ($event.target.checked && !revealed.includes('{{ column | e }}')) revealed.push('{{ column | e }}'); setHidden('{{ column | e }}', !$event.target.checked)"
+                     class="h-4 w-4 cursor-pointer accent-brand-600">
+              {{ column }}
+            </label>
+          </th>
+          {% for row in rows | reverse %}
+          <td class="whitespace-nowrap border-t border-slate-200 px-4 py-2 text-right tabular-nums text-slate-400 dark:border-slate-700/70 dark:text-slate-500">{{ row[column] }}</td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+        {% endfor %}
+      </tbody>
     </table>
   </div>
 </div>
+</section>
+{% endfor %}
 {% endif %}
+</div>
 </div>
 
 {% elif not error %}
 <div class="card flex items-center gap-3 p-6 text-sm text-slate-500 dark:text-slate-400">
-  {{ m.icon("info-circle", "h-5 w-5 shrink-0") }}
-  <span>Enter a ticker above to see its full computed metric history.</span>
+  {{ m.icon("search", "h-5 w-5 shrink-0 text-brand-600 dark:text-brand-400") }}
+  <span>Enter a ticker above to see its financials and valuation over every stored fiscal date.</span>
 </div>
 {% endif %}
 </div>
@@ -328,4 +446,5 @@
 {% block scripts %}
 <script src="/static/js/latest-price.js"></script>
 <script src="/static/js/reorder.js"></script>
+<script src="/static/js/consolidated-view.js"></script>
 {% endblock %}

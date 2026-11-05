@@ -1,8 +1,13 @@
 {% import "_macros.html" as m %}
 {#
-  Consolidated Analysis' limit prices against the market's price: the line
-  beside the price box (partials/price_basis.html), and - out of band, by id -
-  the percentage under each limit price in the table.
+  Consolidated Analysis' limit prices against the market's price: Yahoo's
+  latest price for the price box, and - out of band, by id - the percentage
+  under each limit price in the table.
+
+  Beside the box, only what is wrong: a typed price that can't be used, or a
+  currency the limit prices are in that the price can't be brought into. What
+  the price comes to in the other currency is left unsaid - the box's own
+  switch shows it.
 
   The latest year's are measured against today's price, the box's; each earlier
   year's against the stock's close on that year end, which the hover text names.
@@ -14,9 +19,13 @@
 The {{ close.day.strftime("%-d %b %Y") }} close, {{ close.currency }} {{ close.price | format_price }}
 {%- if currency != close.currency %} or {{ currency }} {{ close.in_currency(currency) | format_price }}{% endif %},
 {%- endmacro %}
-{% include "partials/price_basis.html" %}
-{%- if unpriced %}
-<span>Yahoo has no close near some earlier year ends &mdash; before the stock listed, or before 2010 &mdash; so those have no percentage.</span>
+{{ m.latest_price_event(basis, statements_currency) }}
+{%- if basis.notice %}
+<span class="text-amber-700 dark:text-amber-400">{{ basis.notice }}</span>
+{%- elif basis.price is not none %}
+{%- for currency in currencies if currency != basis.currency and basis.in_currency(currency) is none %}
+<span class="text-amber-700 dark:text-amber-400">Yahoo has no {{ basis.major_currency }} to {{ currency }} rate, so the limit prices in {{ currency }} can&rsquo;t be compared with it.</span>
+{%- endfor %}
 {%- endif %}
 {% for fiscal_date, prices in limit_prices.items() %}
 {%- set close = none if fiscal_date == latest_date else closes.get(fiscal_date) %}

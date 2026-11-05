@@ -11,6 +11,7 @@ from app.db.repositories import (
     cash_flow_statements,
     companies,
     consolidated_row_order,
+    consolidated_row_visibility,
     financial_metrics,
     fiscal_dates,
     income_statements,
@@ -20,12 +21,19 @@ from app.routers.commands import run_ingestion
 from app.services import jobs, market_prices
 from app.services.consolidated_analysis import (
     COLUMN_ORDER,
+    DEFAULT_HIDDEN,
+    DEFAULT_VIEW,
     LIMIT_PRICE_COLUMNS,
     NON_MONETARY_COLUMNS,
     ROW_METRICS,
-    arrange_rows,
+    VIEWS,
+    arrange_groups,
     build_consolidated_rows,
     build_limit_prices,
+    group_of,
+    hidden_rows,
+    order_to_store,
+    view_metrics,
 )
 from app.templating import templates
 
@@ -53,6 +61,11 @@ def _statements_currency(statements) -> str | None:
     return latest.currency if latest else None
 
 
+def _view(view: str | None) -> str:
+    """The view asked for, or the default for anything that is not one."""
+    return view if view in VIEWS else DEFAULT_VIEW
+
+
 def _load_rows(conn, company, period, from_date, to_date, conversion_multiplier):
     return build_consolidated_rows(
         *_load_statements(conn, company, period),
@@ -70,9 +83,10 @@ def consolidated_analysis_page(
     from_date: OptionalDate = None,
     to_date: OptionalDate = None,
     conversion_multiplier: OptionalFloat = None,
+    view: str | None = Query(default=None),
     conn=Depends(get_connection),
 ):
-    saved_order = consolidated_row_order.fetch(conn)
+    arranged = arrange_groups(consolidated_row_order.fetch(conn))
     context = {
         "active_page": "consolidated",
         "ticker": (ticker or "").strip().upper(),
@@ -80,11 +94,21 @@ def consolidated_analysis_page(
         "from_date": from_date,
         "to_date": to_date,
         "conversion_multiplier": conversion_multiplier,
+        # The view shown first; the page switches between the two itself.
+        "view": _view(view),
+        "views": VIEWS,
         "company": None,
         "rows": None,
-        # The table's rows, in the order they were dragged into (see arrange_rows).
-        "row_order": arrange_rows(saved_order),
-        "custom_row_order": bool(saved_order),
+        # Each group's rows, in the order they were dragged into (see arrange_groups).
+        "row_order": arranged,
+        # Per view: whether any of its groups is out of its default order, which
+        # is when it offers to put them back.
+        "custom_row_order": {
+            name: any(arranged[group.key] != list(group.metrics) for group in groups) for name, groups in VIEWS.items()
+        },
+        # Rows left out of the tables, under each view's Hidden rows instead.
+        "hidden_rows": sorted(hidden_rows(consolidated_row_visibility.fetch(conn))),
+        "view_metrics": {name: list(view_metrics(name)) for name in VIEWS},
         "non_monetary_columns": NON_MONETARY_COLUMNS,
         "limit_columns": LIMIT_PRICE_COLUMNS,
         "latest_fiscal_date": None,
@@ -130,8 +154,9 @@ async def consolidated_price_gaps_fragment(
 ):
     """
     How far the price is below or above each annual limit price, for the price
-    box above the table: the line beside the box, and each percentage out of
-    band into its cell (partials/price_gaps.html).
+    box above the table: Yahoo's latest price for the box, anything wrong with
+    the price beside it, and each percentage out of band into its cell
+    (partials/price_gaps.html).
 
     The box shows its price in the currency the limit prices are in, or the one
     the stock trades in - `price_currency` says which, and so which one a typed
@@ -177,22 +202,11 @@ async def consolidated_price_gaps_fragment(
     context = {
         "basis": basis,
         "currencies": currencies,
-        "what": "the limit prices",
         "limit_prices": limit_prices,
         "limit_columns": LIMIT_PRICE_COLUMNS,
         "latest_date": latest_date,
         "closes": closes,
         "statements_currency": statements_currency,
-        # The currency the box shows: the line beside it gives the price in the others.
-        "shown": statements_currency if in_statements_currency else basis.currency,
-        # Earlier years with a limit price to compare but no close to compare it
-        # with - before the stock listed, or before Yahoo's prices begin. Only
-        # worth saying when Yahoo prices the stock at all.
-        "unpriced": basis.latest is not None and any(
-            closes.get(day) is None and any(limit.value is not None for limit in prices.values())
-            for day, prices in limit_prices.items()
-            if day != latest_date
-        ),
     }
     return templates.TemplateResponse(request, "partials/price_gaps.html", context)
 
@@ -200,23 +214,57 @@ async def consolidated_price_gaps_fragment(
 @router.post("/consolidated-analysis/row-order", name="consolidated_row_order_save")
 def consolidated_row_order_save(row: list[str] = Form(default=[]), conn=Depends(get_connection)):
     """
-    Saves the order of the table's rows, as dragged (static/js/reorder.js):
-    every metric, top to bottom, as the page now shows them. The whole order
-    rather than "move this one up", so saving the same order twice changes
-    nothing. An order that does not name exactly the table's metrics, each once
-    - a page loaded before a metric was added - is refused with a 409, and the
+    Saves the order of one group of the table's rows, as dragged
+    (static/js/reorder.js): every metric in the group, top to bottom, as the
+    page now shows them - each of a view's sections is dragged on its own. The
+    whole group rather than "move this one up", so saving the same order twice
+    changes nothing, and the other groups keep the order they had.
+
+    An order that does not name exactly one group's metrics, each once - a page
+    loaded before a metric was added or moved - is refused with a 409, and the
     page reloads on it rather than saving rows it never showed.
     """
-    if sorted(row) != sorted(ROW_METRICS):
+    group = group_of(row)
+    if group is None:
         raise HTTPException(409, "The table's rows have changed since this page was loaded.")
-    consolidated_row_order.save(conn, row)
+    arranged = arrange_groups(consolidated_row_order.fetch(conn))
+    arranged[group.key] = row
+    consolidated_row_order.save(conn, order_to_store(arranged))
     return {"order": row}
 
 
+@router.post("/consolidated-analysis/row-visibility", name="consolidated_row_visibility_save")
+def consolidated_row_visibility_save(
+    metric: str = Form(default=""), hidden: bool = Form(default=True), conn=Depends(get_connection)
+):
+    """
+    Hides one of the table's rows - it goes under its view's Hidden rows - or
+    shows it again (static/js/consolidated-view.js). Kept as a change from the
+    default, and dropped once the row is back to it. A metric the table does
+    not have - a page loaded before one was renamed - is refused with a 409,
+    and the page reloads on it.
+    """
+    if metric not in ROW_METRICS:
+        raise HTTPException(409, "The table's rows have changed since this page was loaded.")
+    if hidden == (metric in DEFAULT_HIDDEN):
+        consolidated_row_visibility.clear(conn, metric)
+    else:
+        consolidated_row_visibility.save(conn, metric, hidden)
+    return {"metric": metric, "hidden": hidden}
+
+
 @router.post("/consolidated-analysis/row-order/reset", name="consolidated_row_order_reset")
-def consolidated_row_order_reset(conn=Depends(get_connection)):
-    """Back to the default order. The answer tells htmx to reload the page, which then shows it."""
-    consolidated_row_order.clear(conn)
+def consolidated_row_order_reset(view: str = Form(default=""), conn=Depends(get_connection)):
+    """
+    One view's rows back to their default order - the other view's stay as
+    dragged. The answer tells htmx to reload the page, which then shows it.
+    """
+    if view not in VIEWS:
+        raise HTTPException(422, "Unknown view.")
+    arranged = arrange_groups(consolidated_row_order.fetch(conn))
+    for group in VIEWS[view]:
+        arranged[group.key] = list(group.metrics)
+    consolidated_row_order.save(conn, order_to_store(arranged))
     return HTMLResponse("", headers={"HX-Refresh": "true"})
 
 
@@ -227,17 +275,30 @@ def consolidated_analysis_csv(
     from_date: OptionalDate = None,
     to_date: OptionalDate = None,
     conversion_multiplier: OptionalFloat = None,
+    view: str | None = Query(default=None),
     conn=Depends(get_connection),
 ):
+    """
+    The table as a CSV, one row per fiscal date. With a `view`, that view's
+    columns but the hidden ones - the page's export of what it shows - in
+    their default order whatever the rows were dragged into, so what reads the
+    file is not upset by a drag. Without one, every column.
+    """
     ticker = ticker.strip().upper()
     company = companies.fetch_from_ticker(conn, ticker)
     if company is None:
         return StreamingResponse(iter([""]), media_type="text/csv")
 
     rows = _load_rows(conn, company, period, from_date, to_date, conversion_multiplier)
+    if view in VIEWS:
+        hidden = hidden_rows(consolidated_row_visibility.fetch(conn))
+        columns = ["Fiscal Date", *(metric for metric in view_metrics(view) if metric not in hidden)]
+    else:
+        columns = COLUMN_ORDER
+    suffix = f"_{view}" if view in VIEWS else ""
 
     buffer = io.StringIO()
-    writer = csv.DictWriter(buffer, fieldnames=COLUMN_ORDER, extrasaction="ignore")
+    writer = csv.DictWriter(buffer, fieldnames=columns, extrasaction="ignore")
     writer.writeheader()
     writer.writerows(rows)
     buffer.seek(0)
@@ -245,7 +306,7 @@ def consolidated_analysis_csv(
     return StreamingResponse(
         buffer,
         media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="{ticker}_{period}_consolidated_analysis.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="{ticker}_{period}_consolidated_analysis{suffix}.csv"'},
     )
 
 

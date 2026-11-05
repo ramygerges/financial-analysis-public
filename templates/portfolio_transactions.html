@@ -26,24 +26,22 @@
 {%- endmacro %}
 
 {% block content %}
-<div class="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-700">
+<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
   <div>
-    <h1 class="text-2xl font-semibold tracking-tight">Transactions</h1>
-    <p class="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">
+    <div class="flex items-center gap-2">
+      <h1 class="text-2xl font-semibold tracking-tight">Transactions</h1>
+      {% call m.info_tip(width="w-96") %}
       Every purchase and sale in the order it happened. Edit a row to correct its date, price or share
       count &mdash; the FX rate is re-fetched for the new date, and the dividends credited to the lot
       are recalculated from it.
-    </p>
+      {% endcall %}
+    </div>
   </div>
-  <div class="flex shrink-0 gap-2">
-    <a href="{{ url_for('portfolio_page') }}" class="btn-secondary !py-1.5 !text-xs">
-      {{ m.icon("briefcase", "h-3.5 w-3.5") }} My Portfolio
-    </a>
+  <div class="flex shrink-0 gap-1">
+    {{ m.icon_link(url_for('portfolio_page'), "briefcase", "My Portfolio") }}
     {# Dividends are not in this ledger: they are computed from the trades
        here, not entered, so they have nothing to edit or remove. #}
-    <a href="{{ url_for('portfolio_dividends_page') }}" class="btn-secondary !py-1.5 !text-xs">
-      {{ m.icon("banknote", "h-3.5 w-3.5") }} Dividends
-    </a>
+    {{ m.icon_link(url_for('portfolio_dividends_page'), "banknote", "Dividends") }}
   </div>
 </div>
 

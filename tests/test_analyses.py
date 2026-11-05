@@ -1654,7 +1654,7 @@ class TestCopyingPrompts:
             f"http://test/analyses/sections/{section.id}/prompts",
             *(f"http://test/analyses/headings/{heading.id}/prompts" for heading in section.headings),
         ]
-        assert "Copy prompts" in body
+        assert 'aria-label="Copy this section&#39;s prompts"' in body
         assert "/static/js/clipboard.js" in body and "/static/js/copy-prompts.js" in body
 
     async def test_the_template_offers_no_copying_of_its_prompts_at_once(self, client, framework):

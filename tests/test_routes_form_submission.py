@@ -294,7 +294,7 @@ async def test_consolidated_analysis_header_cells_are_opaque(client, conn):
         response = await ac.get("/consolidated-analysis", params={"ticker": "STKZ", "period": "annual"})
     header = response.text[response.text.find("<thead>") : response.text.find("</thead>")]
     if "<th" in header:
-        assert "bg-slate-50" in header
+        assert header.count("<th ") == header.count(" bg-white ")
 
 
 async def test_the_metric_column_stays_sticky_horizontally(client, conn):
@@ -339,9 +339,12 @@ async def test_the_comparison_strip_reserves_its_height(client, conn):
         response = await ac.get("/consolidated-analysis", params={"ticker": "CMPB", "period": "annual"})
     body = response.text
 
-    assert "h-7" in body, "the strip must have a fixed height, not an implicit one"
+    # In the tabs' row, which is there anyway, so it takes the table no space.
+    start = body.index('<div id="comparison"')
+    assert body.index('role="tablist"') < start < body.index('class="card overflow-hidden"')
+    assert "h-7" in body[start : body.index(">", start)], "the strip must have a fixed height, not an implicit one"
     # No x-show on the strip: hiding it would collapse the reserved space.
-    strip = body[body.index('class="mb-2 flex h-7') : body.index('class="card overflow-hidden"')]
+    strip = body[start : body.index('<div x-show="view ===', start)]
     assert "x-show" not in strip
     assert 'x-if="ready"' in strip
 
@@ -404,13 +407,15 @@ async def test_the_progress_slot_is_empty_until_an_update_starts(client, conn):
     assert '<div id="analysis-update" class="mb-6 empty:hidden"></div>' in response.text
 
 
-async def test_the_csv_link_can_be_swapped_in_by_a_finished_update(client, conn):
+async def test_the_csv_links_come_in_with_a_finished_updates_results(client, conn):
+    """They only exist once there are rows, so they live inside what a finished Update re-renders."""
     seed_company(conn, "UPDX")
     async with client as ac:
         response = await ac.get("/consolidated-analysis", params={"ticker": "UPDX", "period": "annual"})
     body = response.text
-    start = body.index('<span id="analysis-export"')
-    assert "/consolidated-analysis.csv" in body[start : body.index("</span>", start)]
+    region = body[body.index('<div id="analysis-results">') : body.index("</main>")]
+    assert region.count("/consolidated-analysis.csv") == 2
+    assert "/consolidated-analysis.csv" not in body[: body.index('<div id="analysis-results">')]
 
 
 @pytest.mark.parametrize(

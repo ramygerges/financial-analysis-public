@@ -53,12 +53,13 @@
 {# Buttons rather than links: these swap the list in place, keeping whatever is
    typed in the search box. The router pushes the matching /metrics?q=&page=
    URL so reload and the back button still land where you were. #}
-<nav class="flex items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 dark:border-slate-700">
-  <button type="button" class="btn-secondary" {{ "disabled" if page <= 1 }}
+<nav class="flex items-center justify-center gap-2 border-t border-slate-200 px-4 py-3 dark:border-slate-700">
+  <button type="button" class="group/tip relative btn-icon" aria-label="Previous page" {{ "disabled" if page <= 1 }}
           hx-get="{{ url_for('metrics_companies_fragment') }}?q={{ query | urlencode }}&amp;page={{ page - 1 }}"
-          hx-target="#company-list" hx-swap="innerHTML">Previous</button>
-  <button type="button" class="btn-secondary" {{ "disabled" if page >= total_pages }}
+          hx-target="#company-list" hx-swap="innerHTML">{{ m.icon("arrow-left", "h-5 w-5") }}{{ m.hover_tip("Previous page", side="top") }}</button>
+  <span class="text-sm tabular-nums text-slate-500 dark:text-slate-400">{{ page }} / {{ total_pages }}</span>
+  <button type="button" class="group/tip relative btn-icon" aria-label="Next page" {{ "disabled" if page >= total_pages }}
           hx-get="{{ url_for('metrics_companies_fragment') }}?q={{ query | urlencode }}&amp;page={{ page + 1 }}"
-          hx-target="#company-list" hx-swap="innerHTML">Next</button>
+          hx-target="#company-list" hx-swap="innerHTML">{{ m.icon("arrow-right", "h-5 w-5") }}{{ m.hover_tip("Next page", side="top") }}</button>
 </nav>
 {% endif %}

@@ -3,11 +3,13 @@
 {% block title %}Analyses - Financial Analysis{% endblock %}
 
 {% block content %}
-<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
-  <h1 class="text-2xl font-semibold tracking-tight">Analyses</h1>
-  <p class="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">
+<div class="mb-6">
+  <div class="flex items-center gap-2">
+    <h1 class="text-2xl font-semibold tracking-tight">Analyses</h1>
+    {% call m.info_tip(width="w-80") %}
     Every business you investigate is put through the same framework.
-  </p>
+    {% endcall %}
+  </div>
 </div>
 
 {% set question_total = sections | sum(attribute="question_count") %}

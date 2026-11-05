@@ -20,12 +20,12 @@
 {% if job.state.value == 'succeeded' and job.summary.get('total') %}
 {#
   The results: the page re-requests itself and keeps only #analysis-results. An
-  empty hx-get is the current URL, which is the analysis on screen. The CSV link
-  rides along because it only exists once there are rows to export.
+  empty hx-get is the current URL, which is the analysis on screen - in the view
+  on show, which the tabs keep in the address. The CSV links come along with
+  it, inside the results, since they only exist once there are rows to export.
 #}
 <div hx-get="" hx-trigger="load"
-     hx-select="#analysis-results" hx-target="#analysis-results" hx-swap="outerHTML"
-     hx-select-oob="#analysis-export"></div>
+     hx-select="#analysis-results" hx-target="#analysis-results" hx-swap="outerHTML"></div>
 {#
   The fiscal-date options, from the form's CURRENT values rather than the page's.
   The options always follow whatever ticker and period the form holds, so

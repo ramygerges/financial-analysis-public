@@ -105,23 +105,190 @@ COLUMN_ORDER = [
 ROW_METRICS = tuple(column for column in COLUMN_ORDER if column != "Fiscal Date")
 
 
-def arrange_rows(saved: list[str]) -> list[str]:
+@dataclass(frozen=True, slots=True)
+class RowGroup:
     """
-    The rows in the order they were dragged into, from `saved` - the names top
-    to bottom, as stored. Empty is the default order, COLUMN_ORDER's.
+    A run of the table's rows that is dragged within itself: one `<tbody>` on
+    the page, saved whole when a row in it is dropped. `label` heads it, when
+    its view has more than one.
+    """
+
+    key: str
+    label: str | None
+    icon: str | None
+    metrics: tuple[str, ...]
+
+
+# The page's two views of the same rows. Financials reads like the company's
+# own statements, a section for each, top line to bottom line, and then the
+# returns on the capital they show; Valuation is what the market's price is
+# measured with - the limit prices and market caps, the multiples and the
+# per-share figures - in the order the table has always had them. Every metric
+# is in exactly one view.
+VIEWS: dict[str, tuple[RowGroup, ...]] = {
+    "statements": (
+        RowGroup(
+            "income",
+            "Income statement",
+            "receipt",
+            (
+                "Revenue",
+                "Revenue Growth Rate",
+                "Gross Profit",
+                "Gross Profit Ratio",
+                "Operating Expenses",
+                "Operating Income",
+                "Operating Income Ratio",
+                "Oper Inc. growth rate",
+                "Interest Expense",
+                "Net Income",
+                "Shares Outstanding",
+            ),
+        ),
+        RowGroup(
+            "balance",
+            "Balance sheet",
+            "scale",
+            (
+                "Total Assets",
+                "Current Assets",
+                "Cash & Invest",
+                "Cash & Equivalents",
+                "Goodwill",
+                "Total Liab",
+                "Current Liab",
+                "Long Term Debt",
+                "Working Capital",
+                "Cap Empl",
+                "Retained Earnings",
+            ),
+        ),
+        RowGroup(
+            "cash_flow",
+            "Cash flow",
+            "banknote",
+            (
+                "Operating Cash Flow",
+                "D&A",
+                "Capex",
+                "Ramy FCF D&A",
+                "Ramy FCF Capex",
+                "Dividend Paid",
+            ),
+        ),
+        RowGroup(
+            "returns",
+            "Returns on capital",
+            "trending-up",
+            (
+                "ROCE",
+                "ROCE (ex cash)",
+                "FCFROCE D&A & capex",
+                "FCFROCE D&A & capex (ex cash)",
+                "ROE",
+                "ROA",
+            ),
+        ),
+    ),
+    "valuation": (
+        RowGroup(
+            "valuation",
+            None,
+            None,
+            (
+                "PE",
+                "Price",
+                "Limit Price FCF DAxCapex",
+                "Limit Price OI MCAP",
+                "Limit Price OI EV",
+                "Limit Market Cap MC/OI",
+                "Limit Market Cap EV/OI",
+                "Limit Market Cap MC/FCF",
+                "MCAP/FCF <= 8",
+                "EV/OI <= 7",
+                "Market Cap",
+                "Enterprise Value",
+                "Tangible Book Per Share",
+                "Net Cash per Share",
+                "FCF Yield",
+                "DE Ratio",
+                "Interest Coverage",
+                "Liabilities to Equity",
+                "WACC",
+            ),
+        ),
+    ),
+}
+DEFAULT_VIEW = "statements"
+ROW_GROUPS = tuple(group for groups in VIEWS.values() for group in groups)
+
+if sorted(metric for group in ROW_GROUPS for metric in group.metrics) != sorted(ROW_METRICS):
+    raise RuntimeError("Every consolidated-analysis metric must be in exactly one view")
+
+# Rows the page leaves out until they are asked for: listed under its view's
+# Hidden rows, a tick away from coming back.
+DEFAULT_HIDDEN = frozenset({"FCF Yield", "ROE", "ROA"})
+
+
+def hidden_rows(overrides: dict[str, bool]) -> set[str]:
+    """
+    The rows the page leaves out: DEFAULT_HIDDEN, as changed by the rows
+    hidden or shown since - `overrides`, metric to whether it is hidden. One
+    the code no longer has is ignored.
+    """
+    hidden = set(DEFAULT_HIDDEN)
+    for metric, is_hidden in overrides.items():
+        if metric in ROW_METRICS:
+            (hidden.add if is_hidden else hidden.discard)(metric)
+    return hidden
+
+
+def view_metrics(view: str) -> tuple[str, ...]:
+    """A view's rows in their default order: its sections' rows, one after another."""
+    return tuple(metric for group in VIEWS[view] for metric in group.metrics)
+
+
+def arrange_rows(saved: list[str], metrics: tuple[str, ...] = ROW_METRICS) -> list[str]:
+    """
+    `metrics` in the order they were dragged into, from `saved` - the names top
+    to bottom, as stored. Empty is `metrics`' own order, the default.
 
     A metric the saved order does not have - added to the code since - goes in
     after the metric it follows by default, so it turns up among its usual
-    neighbours rather than at the bottom. A saved name the code no longer has
-    is dropped, and one saved twice counts once.
+    neighbours rather than at the bottom. A saved name not among `metrics` is
+    dropped, and one saved twice counts once.
     """
-    arranged = list(dict.fromkeys(metric for metric in saved if metric in ROW_METRICS))
-    for index, metric in enumerate(ROW_METRICS):
+    arranged = list(dict.fromkeys(metric for metric in saved if metric in metrics))
+    for index, metric in enumerate(metrics):
         if metric in arranged:
             continue
-        before = next((ROW_METRICS[i] for i in range(index - 1, -1, -1) if ROW_METRICS[i] in arranged), None)
+        before = next((metrics[i] for i in range(index - 1, -1, -1) if metrics[i] in arranged), None)
         arranged.insert(arranged.index(before) + 1 if before else 0, metric)
     return arranged
+
+
+def arrange_groups(saved: list[str]) -> dict[str, list[str]]:
+    """
+    Every group's rows in the order they were dragged into, by key. One stored
+    list holds them all, so an order saved before the table had views - every
+    metric in one list - still gives each group its rows' order from it.
+    """
+    return {group.key: arrange_rows(saved, group.metrics) for group in ROW_GROUPS}
+
+
+def order_to_store(arranged: dict[str, list[str]]) -> list[str]:
+    """
+    What to save for these groups' orders: every group's rows, one group after
+    another - or nothing at all once each is back in its default order.
+    """
+    if all(arranged[group.key] == list(group.metrics) for group in ROW_GROUPS):
+        return []
+    return [metric for group in ROW_GROUPS for metric in arranged[group.key]]
+
+
+def group_of(order: list[str]) -> RowGroup | None:
+    """The group whose rows `order` lists, each exactly once - or None when it is no group's."""
+    return next((group for group in ROW_GROUPS if sorted(order) == sorted(group.metrics)), None)
 
 
 @dataclass

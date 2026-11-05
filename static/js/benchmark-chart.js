@@ -13,19 +13,19 @@
  * and the gap between the lines at any point is the answer the page is for.
  */
 
-const PORTFOLIO_COLOUR = '#2563eb';
-const BENCHMARK_COLOUR = '#94a3b8';
+const PORTFOLIO_COLOUR = '#0064d2';
+const BENCHMARK_COLOUR = '#838b94';
 
 function isDark() {
   return document.documentElement.classList.contains('dark');
 }
 
 function gridColour() {
-  return isDark() ? 'rgba(148,163,184,0.15)' : 'rgba(100,116,139,0.15)';
+  return isDark() ? 'rgba(131,139,148,0.15)' : 'rgba(100,108,117,0.15)';
 }
 
 function tickColour() {
-  return isDark() ? '#94a3b8' : '#64748b';
+  return isDark() ? '#838b94' : '#646c75';
 }
 
 const money = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });

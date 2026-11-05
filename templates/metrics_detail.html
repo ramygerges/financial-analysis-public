@@ -4,7 +4,7 @@
 
 {% block content %}
 {% if not company %}
-<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
+<div class="mb-6">
   <h1 class="text-2xl font-semibold tracking-tight">Company not found</h1>
 </div>
 <div class="card flex items-center gap-3 p-6 text-slate-500 dark:text-slate-400">
@@ -13,7 +13,7 @@
 </div>
 
 {% else %}
-<div class="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-700">
+<div class="mb-6 flex flex-wrap items-start justify-between gap-4">
   <div>
     {#
       The heading doubles as the company switcher: every tab below is one
@@ -222,6 +222,8 @@
 {% if company %}
 <script src="/static/js/latest-price.js"></script>
 <script src="/static/js/vendor/chart.umd.js"></script>
+{# Charts write their axes and legends in the page's own type, not Chart.js's Helvetica. #}
+<script>Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;</script>
 <script>
 (async function () {
   const response = await fetch("{{ url_for('metrics_trends_json', company_id=company.id) }}");
@@ -229,8 +231,8 @@
   if (!labels.length) return;
 
   const isDark = () => document.documentElement.classList.contains("dark");
-  const grid = () => (isDark() ? "rgba(148,163,184,0.15)" : "rgba(100,116,139,0.15)");
-  const tick = () => (isDark() ? "#94a3b8" : "#64748b");
+  const grid = () => (isDark() ? "rgba(131,139,148,0.15)" : "rgba(100,108,117,0.15)");
+  const tick = () => (isDark() ? "#838b94" : "#646c75");
 
   const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 
@@ -248,7 +250,7 @@
     },
   });
 
-  const palette = ["#2563eb", "#10b981", "#f59e0b", "#8b5cf6"];
+  const palette = ["#0064d2", "#0f7b4a", "#f59e0b", "#8b5cf6"];
   const dataset = (label, data, i) => ({
     label,
     data,

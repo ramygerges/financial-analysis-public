@@ -50,10 +50,10 @@ const SLIDE_MS = 900;
 const SLIDE_EASING = 'cubic-bezier(0.65, 0, 0.35, 1)';
 // How long the highlights take to fade once things have landed.
 const FADE_MS = 900;
-// brand-500 (the app's focus-ring blue) for what was moved, slate-400 for what
-// it traded places with.
-const MOVED_COLOUR = '59 130 246';
-const DISPLACED_COLOUR = '148 163 184';
+// brand-600 (the app's one blue) for what was moved, slate-400 for what it
+// traded places with.
+const MOVED_COLOUR = '0 100 210';
+const DISPLACED_COLOUR = '131 139 148';
 
 // Dragging follows the hand, so its animations are quick: the others stepping
 // aside, and the dragged item settling into its slot when let go.
@@ -311,7 +311,7 @@ function reorderable(url, field) {
       this.saving = true;
       while (this.unsaved) {
         this.unsaved = false;
-        const order = itemsOf(list).map((element) => [field, element.dataset.orderId]);
+        const order = allItemsOf(list).map((element) => [field, element.dataset.orderId]);
         let saved = false;
         try {
           saved = (await fetch(url, { method: 'POST', body: new URLSearchParams(order) })).ok;
@@ -406,12 +406,19 @@ function scrollParent(element) {
   return null;
 }
 
+// The items on show, which are what moves: one hidden from view (Consolidated
+// Analysis' hidden rows) keeps its place in the page but takes none on screen.
 function itemsOf(list) {
+  return allItemsOf(list).filter((element) => element.getClientRects().length > 0);
+}
+
+// Every item, hidden or not - what a save posts, so the order is always whole.
+function allItemsOf(list) {
   return [...list.children].filter((element) => element.hasAttribute('data-order-id'));
 }
 
 function orderOf(list) {
-  return itemsOf(list).map((element) => element.dataset.orderId).join();
+  return allItemsOf(list).map((element) => element.dataset.orderId).join();
 }
 
 // Where an element's centre is on screen.
