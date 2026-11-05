@@ -492,7 +492,8 @@ async def test_the_refresh_keeps_whatever_the_form_holds(client):
         response = await ac.get(f"/consolidated-analysis/update/{job.id}")
 
     assert 'hx-include="#ticker, #period, #from_date, #to_date"' in response.text
-    assert 'hx-select-oob="#analysis-export"' in response.text
+    # The CSV links are inside the results it re-renders; nothing else needs bringing in.
+    assert "hx-select-oob" not in response.text
 
 
 async def test_execute_commands_card_for_the_same_job_never_refreshes_anything(client):

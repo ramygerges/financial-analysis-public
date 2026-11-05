@@ -3,11 +3,13 @@
 {% block title %}Execute Commands - Financial Analysis{% endblock %}
 
 {% block content %}
-<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
-  <h1 class="text-2xl font-semibold tracking-tight">Execute Commands</h1>
-  <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+<div class="mb-6">
+  <div class="flex items-center gap-2">
+    <h1 class="text-2xl font-semibold tracking-tight">Execute Commands</h1>
+    {% call m.info_tip(width="w-80") %}
     Fetch every statement the chosen source has for a ticker and store the ones not already saved.
-  </p>
+    {% endcall %}
+  </div>
 </div>
 
 <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">

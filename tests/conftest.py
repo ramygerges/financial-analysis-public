@@ -93,6 +93,7 @@ def _clean_database(request):
             "framework_sections",  # cascades to headings, and they to questions
             "analyses",
             "consolidated_row_order",
+            "consolidated_row_visibility",
             "schema_migrations",
         ):
             conn.execute(sa.text(f"DELETE FROM {table}"))

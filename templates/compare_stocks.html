@@ -3,13 +3,15 @@
 {% block title %}Compare Stocks - Financial Analysis{% endblock %}
 
 {% block content %}
-<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
-  <h1 class="text-2xl font-semibold tracking-tight">Compare Stocks</h1>
-  <p class="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">
+<div class="mb-6">
+  <div class="flex items-center gap-2">
+    <h1 class="text-2xl font-semibold tracking-tight">Compare Stocks</h1>
+    {% call m.info_tip(width="w-96") %}
     How up to {{ max_tickers }} tickers&rsquo; prices moved over the same window. Every line starts from 0% on the
     first day, so the gap between two lines is how far one has outrun the other. Any symbol Yahoo prices will do
     &mdash; a stock, an ETF, an index like <span class="font-mono">^GSPC</span>.
-  </p>
+    {% endcall %}
+  </div>
 </div>
 
 {#
@@ -53,7 +55,7 @@
         <span class="inline-flex items-center gap-2 rounded-full bg-slate-100 py-1 pl-3 pr-1 text-sm dark:bg-slate-700"
               :title="absent.includes(ticker) ? 'Not on the chart - the performance list says why' : null">
           <span class="h-0.5 w-3.5 rounded-full" aria-hidden="true"
-                :style="`background-color: ${absent.includes(ticker) ? '#94a3b8' : `var(--series-${index + 1})`}`"></span>
+                :style="`background-color: ${absent.includes(ticker) ? '#838b94' : `var(--series-${index + 1})`}`"></span>
           <span class="font-mono font-medium" x-text="ticker"></span>
           <button type="button" @click="remove(ticker)" :aria-label="`Remove ${ticker}`"
                   class="rounded-full p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-600 dark:hover:text-slate-100">
@@ -96,8 +98,8 @@
         </ul>
       </div>
 
-      <button type="button" class="btn-secondary !py-1.5" @click="enter()" :disabled="full()">
-        {{ m.icon("plus", "h-4 w-4") }} Add
+      <button type="button" class="group/tip relative btn-icon" @click="enter()" :disabled="full()" aria-label="Add ticker">
+        {{ m.icon("plus", "h-5 w-5") }}{{ m.hover_tip("Add ticker", side="right") }}
       </button>
     </div>
     <p x-show="problem" x-text="problem" x-cloak class="mt-1.5 text-xs text-rose-600 dark:text-rose-400"></p>
@@ -168,5 +170,7 @@
 
 {% block scripts %}
 <script src="/static/js/vendor/chart.umd.js"></script>
+{# Charts write their axes and legends in the page's own type, not Chart.js's Helvetica. #}
+<script>Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;</script>
 <script src="/static/js/compare-stocks.js"></script>
 {% endblock %}

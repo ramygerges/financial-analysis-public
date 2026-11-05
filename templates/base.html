@@ -4,13 +4,20 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% block title %}Financial Analysis{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="/static/css/app.css">
   <script>
-    // Applied before paint to avoid a flash of the wrong theme.
+    // Applied before paint to avoid a flash of the wrong theme, or of the
+    // sidebar opening out and folding back.
     (function () {
-      const stored = localStorage.getItem("theme");
+      const root = document.documentElement;
+      let stored = null;
+      try { stored = localStorage.getItem("theme"); } catch (e) {}
       const dark = stored ? stored === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
-      document.documentElement.classList.toggle("dark", dark);
+      root.classList.toggle("dark", dark);
+      try { root.classList.toggle("nav-collapsed", localStorage.getItem("nav") === "collapsed"); } catch (e) {}
     })();
   </script>
   <script src="/static/js/vendor/htmx.min.js" defer></script>
@@ -20,37 +27,62 @@
   <script src="/static/js/vendor/alpine.min.js" defer></script>
   {% block extra_head %}{% endblock %}
 </head>
-<body class="min-h-screen bg-slate-50 text-slate-900 antialiased dark:bg-slate-900 dark:text-slate-100"
+<body class="min-h-screen bg-slate-50 font-sans text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100"
       hx-headers='{"X-Requested-With": "htmx"}'>
-  <div x-data="{ sidebarOpen: false, dark: document.documentElement.classList.contains('dark') }"
-       x-init="$watch('dark', v => { document.documentElement.classList.toggle('dark', v); localStorage.setItem('theme', v ? 'dark' : 'light') })"
+  <div x-data="{ sidebarOpen: false,
+                 dark: document.documentElement.classList.contains('dark'),
+                 collapsed: document.documentElement.classList.contains('nav-collapsed'),
+                 navTip: null,
+                 showNavTip(link) {
+                   if (!this.collapsed || !matchMedia('(min-width: 48rem)').matches) return;
+                   const rail = link.closest('aside').getBoundingClientRect();
+                   const box = link.getBoundingClientRect();
+                   this.navTip = { text: link.dataset.label, top: box.top - rail.top + box.height / 2 };
+                 } }"
+       x-init="$watch('dark', v => { document.documentElement.classList.toggle('dark', v); try { localStorage.setItem('theme', v ? 'dark' : 'light') } catch (e) {} });
+               $watch('collapsed', v => { document.documentElement.classList.toggle('nav-collapsed', v); try { localStorage.setItem('nav', v ? 'collapsed' : 'open') } catch (e) {} })"
        class="flex min-h-screen">
 
     <!-- Mobile top bar -->
-    <div class="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur md:hidden dark:border-slate-700 dark:bg-slate-900/90">
-      <span class="text-base font-semibold">Financial Analysis</span>
-      <button @click="sidebarOpen = !sidebarOpen" class="rounded-md p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Toggle navigation">
+    <div class="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur md:hidden dark:border-slate-700 dark:bg-slate-800/90">
+      <span class="flex items-center gap-2 text-base font-semibold">{{ m.icon("trending-up", "h-6 w-6 text-brand-600 dark:text-brand-400") }} Financial Analysis</span>
+      <button @click="sidebarOpen = !sidebarOpen" class="btn-icon" aria-label="Toggle navigation">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="h-6 w-6"><path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round"/></svg>
       </button>
     </div>
 
-    <!-- Sidebar -->
+    <!-- Sidebar: words beside each icon, or - folded - the icons alone, which name themselves on hover.
+         Held in view on a wide screen. The toggle that folds and unfolds it sits at the top, where
+         no window is too short to show it, and the links scroll inside it when they do not fit. -->
     <aside :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'"
-           class="fixed inset-y-0 left-0 z-40 w-64 shrink-0 transform border-r border-slate-200 bg-white transition-transform duration-200 ease-in-out md:static md:translate-x-0 dark:border-slate-700 dark:bg-slate-800">
+           class="fixed inset-y-0 left-0 z-40 w-64 shrink-0 transform border-r border-slate-200 bg-white transition-[translate,width] duration-200 ease-in-out md:sticky md:top-0 md:h-screen md:translate-x-0 md:collapsed:w-[4.25rem] dark:border-slate-700 dark:bg-slate-800">
       <div class="flex h-full flex-col">
-        <div class="hidden items-center gap-2 border-b border-slate-200 px-5 py-5 md:flex dark:border-slate-700">
-          {{ m.icon("trending-up", "h-7 w-7 text-brand-600 dark:text-brand-400") }}
-          <div>
-            <p class="text-sm font-semibold leading-tight">Financial Analysis</p>
-            <p class="text-xs text-slate-400">Admin console</p>
-          </div>
+        <div class="hidden items-center gap-2.5 py-4 pl-5 pr-3 md:flex md:collapsed:justify-center md:collapsed:px-0">
+          <span class="contents md:collapsed:hidden">
+            {{ m.icon("trending-up", "h-7 w-7 shrink-0 text-brand-600 dark:text-brand-400") }}
+            <span class="min-w-0 flex-1 text-[0.9375rem] font-semibold leading-tight">Financial Analysis</span>
+          </span>
+          <button type="button" @click="collapsed = !collapsed; navTip = null"
+                  :aria-label="collapsed ? 'Expand sidebar' : 'Collapse sidebar'" aria-label="Collapse sidebar"
+                  :aria-expanded="!collapsed" class="group/tip relative btn-icon">
+            <span class="inline-flex md:collapsed:hidden">{{ m.icon("chevrons-left", "h-5 w-5") }}{{ m.hover_tip("Collapse sidebar", side="bottom") }}</span>
+            <span class="hidden md:collapsed:inline-flex">{{ m.icon("chevrons-right", "h-5 w-5") }}{{ m.hover_tip("Expand sidebar", side="right") }}</span>
+          </button>
         </div>
-        <nav class="flex-1 space-y-1 overflow-y-auto px-3 py-4 mt-14 md:mt-0">
+        {#
+          Folded, a link's name shows beside it on hover - one label for them
+          all, placed against the sidebar rather than inside the list, whose
+          scrolling would otherwise clip it at the list's edge.
+        #}
+        <span x-show="navTip" x-cloak aria-hidden="true" x-text="navTip && navTip.text"
+              :style="navTip && `top: ${navTip.top}px`"
+              class="pointer-events-none absolute left-full z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-xs font-semibold text-white shadow-lg dark:bg-slate-600"></span>
+        <nav class="mt-14 min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 py-2 md:mt-0 md:collapsed:px-2.5" @scroll="navTip = null">
           {{ m.nav_link(url_for('dashboard'), "Dashboard", "home", active=(active_page == "dashboard")) }}
           {{ m.nav_link(url_for('commands_page'), "Execute Commands", "terminal", active=(active_page == "commands")) }}
           {{ m.nav_link(url_for('populate_companies_page'), "Populate Companies", "database", active=(active_page == "populate")) }}
           {{ m.nav_link(url_for('delete_statements_page'), "Delete Statements", "trash", active=(active_page == "delete")) }}
-          <div class="!mt-4 mb-1 px-3 text-xs font-semibold uppercase tracking-wider text-slate-400">Analyze</div>
+          <div class="!mt-5 mb-1.5 px-3 text-xs font-semibold text-slate-500 md:collapsed:mx-2 md:collapsed:h-px md:collapsed:overflow-hidden md:collapsed:bg-slate-200 md:collapsed:p-0 md:collapsed:text-transparent dark:text-slate-400 dark:md:collapsed:bg-slate-700">Analyze</div>
           {{ m.nav_link(url_for('consolidated_analysis_page'), "Consolidated Analysis", "table", active=(active_page == "consolidated")) }}
           {{ m.nav_link(url_for('compare_fundamentals_page'), "Compare Fundamentals", "scale", active=(active_page == "compare_fundamentals")) }}
           {{ m.nav_link(url_for('screener_page'), "Company Screener", "filter", active=(active_page == "screener")) }}
@@ -62,11 +94,11 @@
           {{ m.nav_link(url_for('benchmark_page'), "vs S&P 500", "trending-up", active=(active_page == "benchmark")) }}
           {{ m.nav_link(url_for('compare_stocks_page'), "Compare Stocks", "chart-lines", active=(active_page == "compare")) }}
         </nav>
-        <div class="border-t border-slate-200 p-3 dark:border-slate-700">
-          <button @click="dark = !dark" class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700/60">
-            <template x-if="!dark">{{ m.icon("moon", "w-5 h-5 text-slate-400") }}</template>
-            <template x-if="dark">{{ m.icon("sun", "w-5 h-5 text-slate-400") }}</template>
-            <span x-text="dark ? 'Light mode' : 'Dark mode'"></span>
+        <div class="flex items-center border-t border-slate-200 p-3 md:collapsed:justify-center dark:border-slate-700">
+          <button type="button" @click="dark = !dark" :aria-label="dark ? 'Light mode' : 'Dark mode'" aria-label="Dark mode"
+                  class="group/tip relative btn-icon">
+            <template x-if="!dark"><span class="inline-flex">{{ m.icon("moon", "h-5 w-5") }}{{ m.hover_tip("Dark mode", side="right") }}</span></template>
+            <template x-if="dark"><span class="inline-flex">{{ m.icon("sun", "h-5 w-5") }}{{ m.hover_tip("Light mode", side="right") }}</span></template>
           </button>
         </div>
       </div>
@@ -75,7 +107,7 @@
     <div @click="sidebarOpen = false" x-show="sidebarOpen" x-cloak class="fixed inset-0 z-30 bg-slate-900/40 md:hidden"></div>
 
     <!-- Main content -->
-    <main class="min-w-0 flex-1 px-4 pb-12 pt-20 md:px-8 md:pt-8">
+    <main class="min-w-0 flex-1 px-4 pb-12 pt-20 md:px-8 md:pt-8 lg:px-10">
       <div class="mx-auto max-w-7xl">
         {% block content %}{% endblock %}
       </div>

@@ -68,7 +68,7 @@ function fundamentalsComparison(options) {
  * window, or a ratio as itself - a percentage, or a multiple.
  */
 (() => {
-  const FALLBACK_COLOUR = '#64748b';
+  const FALLBACK_COLOUR = '#646c75';
   // Past this many steps the points crowd the line, and only the hovered one is drawn.
   const MARKED_STEPS = 24;
 
@@ -78,8 +78,8 @@ function fundamentalsComparison(options) {
 
   function chrome() {
     return isDark()
-      ? { tick: '#94a3b8', grid: 'rgba(148,163,184,0.15)', rule: 'rgba(148,163,184,0.45)', surface: '#1e293b' }
-      : { tick: '#64748b', grid: 'rgba(100,116,139,0.15)', rule: 'rgba(100,116,139,0.45)', surface: '#ffffff' };
+      ? { tick: '#838b94', grid: 'rgba(131,139,148,0.15)', rule: 'rgba(131,139,148,0.45)', surface: '#22272d' }
+      : { tick: '#646c75', grid: 'rgba(100,108,117,0.15)', rule: 'rgba(100,108,117,0.45)', surface: '#ffffff' };
   }
 
   function seriesColour(slot) {

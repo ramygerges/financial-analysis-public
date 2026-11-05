@@ -478,6 +478,14 @@ consolidated_row_order = sa.Table(
     sa.Column("position", sa.Integer, nullable=False),
 )
 
+# Consolidated Analysis' rows hidden or shown against the default (see migrations/013).
+consolidated_row_visibility = sa.Table(
+    "consolidated_row_visibility",
+    metadata,
+    sa.Column("metric", sa.String(100), primary_key=True),
+    sa.Column("hidden", sa.Boolean, nullable=False),
+)
+
 
 # One business analysis per company (see migrations/007). The analysis itself
 # is its copy of the framework, in the framework tables under this id.

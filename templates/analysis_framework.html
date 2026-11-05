@@ -9,7 +9,7 @@
 
 {% block content %}
 {% if missing %}
-<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
+<div class="mb-6">
   {{ m.breadcrumbs([(url_for('analyses_page'), "Analyses")]) }}
   <h1 class="text-2xl font-semibold tracking-tight">Analysis not found</h1>
 </div>
@@ -20,27 +20,34 @@
 
 {% else %}
 {% set question_total = sections | sum(attribute="question_count") %}
-<div class="mb-6 border-b border-slate-200 pb-4 dark:border-slate-700">
+<div class="mb-6">
   {{ m.breadcrumbs([(url_for('analyses_page'), "Analyses")]) }}
+  <div class="flex items-center gap-2">
+    {% if analysis %}
+    <h1 class="text-2xl font-semibold tracking-tight">
+      {{ analysis.company_name }}
+      {% if analysis.ticker %}<span class="ml-1 font-mono text-base font-normal text-slate-500 dark:text-slate-400">{{ analysis.ticker }}</span>{% endif %}
+    </h1>
+    {% else %}
+    <h1 class="text-2xl font-semibold tracking-tight">Analysis Framework</h1>
+    {% endif %}
+    {% if sections or not analysis %}
+    {% call m.info_tip(width="w-80") %}
+    {% if not analysis %}The template every business is worked through.{% if sections %}<br><br>{% endif %}{% endif %}
+    {% if sections %}
+    Click a section&rsquo;s name or description to edit it, or anywhere else on its tile to open it. Drag the grip in
+    its corner to move it; the button in the opposite corner removes it.
+    {% endif %}
+    {% endcall %}
+    {% endif %}
+  </div>
   {% if analysis %}
-  <h1 class="text-2xl font-semibold tracking-tight">
-    {{ analysis.company_name }}
-    {% if analysis.ticker %}<span class="ml-1 font-mono text-base font-normal text-slate-400">{{ analysis.ticker }}</span>{% endif %}
-  </h1>
   {% set answered = sections | sum(attribute="answered_count") %}
   <p class="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">
     {{ answered }} of {{ question_total }} question{{ "" if question_total == 1 else "s" }} answered.
   </p>
-  {% else %}
-  <h1 class="text-2xl font-semibold tracking-tight">Analysis Framework</h1>
-  <p class="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">The template every business is worked through.</p>
   {% endif %}
   {% if sections %}
-  <p class="mt-3 flex items-center gap-1.5 text-xs text-slate-400 dark:text-slate-500">
-    {{ m.icon("info-circle", "h-4 w-4 shrink-0") }}
-    Click a section&rsquo;s name or description to edit it, or anywhere else on its tile to open it. Drag the grip in
-    its corner to move it; the button in the opposite corner removes it.
-  </p>
   {% if analysis and not monitored %}
   <p class="mt-1 flex items-center gap-1.5 text-xs text-slate-400 dark:text-slate-500">
     {{ m.icon("flag", "h-4 w-4 shrink-0") }}

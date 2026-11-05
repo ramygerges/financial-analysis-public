@@ -121,7 +121,7 @@ function stockComparison(searchEndpoint, options) {
  * axis and the gap between two lines is read straight off it.
  */
 (() => {
-  const FALLBACK_COLOUR = '#64748b';
+  const FALLBACK_COLOUR = '#646c75';
 
   function isDark() {
     return document.documentElement.classList.contains('dark');
@@ -129,8 +129,8 @@ function stockComparison(searchEndpoint, options) {
 
   function chrome() {
     return isDark()
-      ? { tick: '#94a3b8', grid: 'rgba(148,163,184,0.15)', rule: 'rgba(148,163,184,0.45)' }
-      : { tick: '#64748b', grid: 'rgba(100,116,139,0.15)', rule: 'rgba(100,116,139,0.45)' };
+      ? { tick: '#838b94', grid: 'rgba(131,139,148,0.15)', rule: 'rgba(131,139,148,0.45)' }
+      : { tick: '#646c75', grid: 'rgba(100,108,117,0.15)', rule: 'rgba(100,108,117,0.45)' };
   }
 
   function seriesColour(slot) {

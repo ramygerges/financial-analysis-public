@@ -16,7 +16,7 @@ compile; no JavaScript bundler.
 | **Execute Commands** | Fetch every statement FMP has for one ticker and store what's missing, with live progress. |
 | **Populate Companies** | Run FMP's stock screener and ingest all newly-discovered tickers concurrently. |
 | **Delete Statements** | Remove stored statements for a ticker/period, optionally within a fiscal-date range. |
-| **Consolidated Analysis** | ~50 computed metrics per fiscal date for one company, with an optional currency multiplier and CSV export. Each year's three limit prices say how far the price was below or above them - *20% undervalued* - the latest year's against today's price, shown and changeable above the table - in the limit prices' own currency, or switched to the one the stock trades in - and each earlier year's against the stock's close on that year end. Drag the rows into the order you want; it is saved and kept. **Update** fetches whatever that ticker and period are missing, from the source the company was added with (FMP, or DART for a Korean filer), and refreshes the table in place. |
+| **Consolidated Analysis** | ~50 computed metrics per fiscal date for one company, in two views: **Financials** - the income statement, balance sheet and cash flow lines, a section each, and the returns on capital (ROCE, FCFROCE) - and **Valuation** - the limit prices and market caps, multiples and per-share figures. Hide any row with the eye beside its name; hidden rows - FCF Yield, ROE and ROA to begin with - wait under **Hidden rows** at the bottom of the table, a tick away from coming back. An optional currency multiplier, and a CSV export of the view on show, less its hidden rows. Each year's three limit prices say how far the price was below or above them - *20% undervalued* - the latest year's against today's price, shown and changeable above the table - in the limit prices' own currency, or switched to the one the stock trades in - and each earlier year's against the stock's close on that year end. Drag the rows into the order you want; it is saved and kept. **Update** fetches whatever that ticker and period are missing, from the source the company was added with (FMP, or DART for a Korean filer), and refreshes the table in place. |
 | **Compare Fundamentals** | Two companies' Consolidated Analysis figures side by side, each over fiscal dates of its own - Apple's 2011 to 2016 beside Lever Style's 2021 to 2025 - annual or quarterly. Up to four metrics, as a table of figures per company and a chart per metric of how far each grew from the start of its window - or, for a margin, return or multiple, of the ratio itself; hover a chart for the figure and date behind each point. |
 | **Company Screener** | ~20 filters over each company's latest fiscal period, sortable and paginated, with CSV export. |
 | **View Metrics** | Per-company trend charts, a DCF valuation, and raw statement tables - annual or quarterly, one at a time, switched beside the tabs. Both of the valuation's values per share are compared with today's price, which sits with its other assumptions and can be changed like them - in the values' own currency, or switched to the one the stock trades in. |
@@ -144,13 +144,22 @@ The grip beside each name drags too, and with it focused the up and down arrow
 keys move the row; on a touch screen the grip is what drags, so a finger on
 the rest of the row still scrolls.
 
-The order is one for the table, the same for every company and period, saved
-as soon as a row is dropped and shown from then on. **Reset row order**, beside
-the period count, puts it back. The CSV export keeps the standard column order,
-so a spreadsheet built on it is not upset by a drag. A metric added to the code
-later turns up beside the one it follows by default.
+Rows move within their own list: Valuation's, or one of Financials' three
+sections. The order is the same for every company and period, saved as soon as
+a row is dropped and shown from then on. The reset icon beside the export, shown
+once a view's rows have been moved, puts that view back and leaves the other as
+it is. The CSV export keeps the standard column order, so a spreadsheet built
+on it is not upset by a drag. A metric added to the code later turns up beside
+the one it follows by default, and an order saved before the table had views
+still orders each section.
 `migrations/009_add_consolidated_row_order.sql` adds the table the order lives
 in - run it with `financial-analysis migrate`.
+
+A hidden row keeps its place in its section, so showing it again puts it back
+where it was. Which rows are hidden is the same for every company, and only
+the changes from the default are saved (`migrations/013_add_consolidated_row_visibility.sql`),
+so a row the code starts hiding later is hidden for you too unless you have
+shown it.
 
 ### Comparing values with the market's price
 

@@ -218,7 +218,8 @@ class TestThePercentages:
         serve_pop_mart(monkeypatch)
         body = await self.fragment(client)
         assert self.year(gaps_of(body), "2024-12-31") == ["20% undervalued", "31% undervalued", "26% undervalued"]
-        assert "= CNY 14.40 at 0.9 CNY per HKD, the currency the limit prices are in." in body
+        # Nothing beside the box says what the price comes to in CNY: its own switch shows that.
+        assert "= CNY" not in body and "the currency the limit prices are in" not in body
 
     async def test_an_earlier_year_is_measured_against_its_own_year_end_close_at_that_days_rate(self, client, pop_mart, monkeypatch):
         """HKD 12.00 at 0.95 is CNY 11.40. At today's rate it would be 40%, 49% and 44%; at today's price, 20%, 31% and 26%."""
@@ -253,13 +254,13 @@ class TestThePercentages:
         assert sorted(gaps) == [f"gap-{i}-2023-12-31" for i in range(3)]
         assert self.year(gaps, "2023-12-31") == ["37% undervalued", "46% undervalued", "41% undervalued"]
 
-    async def test_an_earlier_year_with_no_close_near_its_year_end_has_none_and_the_line_says_why(self, client, pop_mart, monkeypatch):
+    async def test_an_earlier_year_with_no_close_near_its_year_end_has_none_and_nothing_is_said(self, client, pop_mart, monkeypatch):
         """A stock that listed in 2024 closed nowhere near 31 December 2023."""
         serve(monkeypatch, POP_MART_PRICES, POP_MART_RATES)
         body = await self.fragment(client)
         assert self.year(gaps_of(body), "2023-12-31") == ["", "", ""]
         assert self.year(gaps_of(body), "2024-12-31") == ["20% undervalued", "31% undervalued", "26% undervalued"]
-        assert "Yahoo has no close near some earlier year ends" in body
+        assert "no close near" not in body
 
     async def test_overvalued_is_red_and_undervalued_green(self, client, pop_mart, monkeypatch):
         serve(monkeypatch, {"9992.HK": (16.0, "HKD")}, {("HKD", "CNY"): 0.9})
@@ -315,7 +316,7 @@ class TestThePercentages:
         assert gaps["gap-0-2024-12-31"] == "11% overvalued"
         # GBp 1,500 at the 2023 year end is GBP 15.00: 17% below the 18.00 limit.
         assert gaps["gap-0-2023-12-31"] == "17% undervalued"
-        assert "= GBP 20.00, the currency the limit prices are in." in body
+        assert "= GBP" not in body
         assert asked == ["ADM.L"]
 
     async def test_statements_in_the_trading_currency_need_no_conversion_line(self, client, conn, monkeypatch):
@@ -326,10 +327,10 @@ class TestThePercentages:
         assert gaps_of(body)["gap-0-2024-12-31"] == "17% undervalued"
         assert "the currency the limit prices are in" not in body
 
-    async def test_shown_in_the_statements_currency_the_line_gives_the_price_as_traded(self, client, pop_mart, monkeypatch):
+    async def test_shown_in_the_statements_currency_nothing_is_said_of_the_price_as_traded(self, client, pop_mart, monkeypatch):
         serve_pop_mart(monkeypatch)
         body = await self.fragment(client, price_currency="CNY")
-        assert "= HKD 16.00 as traded, at 0.9 CNY per HKD." in body
+        assert "as traded" not in body
         assert "the currency the limit prices are in" not in body
 
     async def test_a_price_typed_in_the_statements_currency_is_measured_as_that(self, client, pop_mart, monkeypatch):
@@ -338,7 +339,7 @@ class TestThePercentages:
         body = await self.fragment(client, price="21.6", price_currency="CNY")
         assert self.year(gaps_of(body), "2024-12-31") == ["20% overvalued", "3% overvalued", "11% overvalued"]
         assert 'title="Your price is 20% above this limit price"' in body
-        assert "= HKD 24.00 as traded, at 0.9 CNY per HKD." in body
+        assert "as traded" not in body
 
     async def test_yahoos_price_shown_in_the_statements_currency_and_sent_back_is_still_yahoos(self, client, pop_mart, monkeypatch):
         serve_pop_mart(monkeypatch)
@@ -364,7 +365,7 @@ class TestThePercentages:
         assert latest_price_event(body)["statements"] is None
 
     async def test_a_lever_style_shaped_price_in_dollars(self, client, conn, monkeypatch):
-        """Reports in USD, trades in HKD: the box shows USD 0.17 for HKD 1.33, and the line the HKD."""
+        """Reports in USD, trades in HKD: the box shows USD 0.17 for HKD 1.33, and nothing beside it the HKD."""
         serve(monkeypatch, {"1346.HK": (1.33, "HKD")}, {("HKD", "USD"): 0.1275})
         seed(conn, "1346.HK", trades_in="HKD", reports_in="USD")
         async with client as ac:
@@ -372,7 +373,7 @@ class TestThePercentages:
         event = latest_price_event(body)
         # Rounded as a price is shown: four significant figures under a dollar.
         assert (event["statements"], event["statements_price"], event["rate"]) == ("USD", "0.1696", 0.1275)
-        assert "= HKD 1.33 as traded, at 0.1275 USD per HKD." in body
+        assert "as traded" not in body
 
     async def test_yahoos_price_as_the_box_shows_it_in_dollars_is_still_yahoos(self, client, conn, monkeypatch):
         """USD 0.1696 is HKD 1.3302 back again - rounding, not a price of its own."""
@@ -391,7 +392,7 @@ class TestThePercentages:
         async with client as ac:
             body = (await ac.get("/consolidated-analysis/price-gaps", params={"ticker": "ADM.L", "price": "20", "price_currency": "GBP"})).text
         assert gaps_of(body)["gap-0-2024-12-31"] == "11% overvalued"
-        assert "= GBp 2,000.00 as traded." in body
+        assert "as traded" not in body
         assert (latest_price_event(body)["statements_price"], latest_price_event(body)["rate"]) == ("18", 0.01)
 
     async def test_an_unknown_ticker_answers_with_nothing(self, client, monkeypatch):

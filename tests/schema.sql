@@ -353,3 +353,9 @@ CREATE TABLE consolidated_row_order (
     metric VARCHAR(100) PRIMARY KEY,
     position INT NOT NULL
 );
+
+-- Consolidated Analysis' rows hidden or shown against the default (see migrations/013).
+CREATE TABLE consolidated_row_visibility (
+    metric VARCHAR(100) PRIMARY KEY,
+    hidden BOOLEAN NOT NULL
+);

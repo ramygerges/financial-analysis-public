@@ -4,6 +4,10 @@
    default OS-preference-only variant, so the sidebar toggle in base.html works. */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* The sidebar folded down to its icons (toggle via .nav-collapsed on <html>,
+   from base.html), each naming itself on hover. */
+@custom-variant collapsed (&:where(.nav-collapsed, .nav-collapsed *));
+
 /* Alpine strips x-cloak once it initialises; without this rule the attribute is
    inert and x-show elements flash visible on load. base.html has relied on it
    for the mobile sidebar overlay since before the rule existed. */
@@ -37,39 +41,67 @@
    alone get verbose for (used from templates/_macros.html). Keep this list
    short - prefer utilities in templates by default.
 
+   The look is the savings-sweep calculator's: white cards on a light grey
+   ground, a single blue for whatever can be pressed, semibold labels, and
+   controls that say what they do with an icon and name it on hover.
+
    Tailwind v4's `@apply` only accepts real utilities (including `@utility`-defined
    ones), not arbitrary custom classes, so each variant below is self-contained
    rather than composed from a shared `.btn` base via `@apply btn ...`. */
 @utility btn-primary {
-  @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium
+  @apply inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold
          transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2
          disabled:opacity-50 disabled:pointer-events-none
-         bg-brand-600 text-white hover:bg-brand-700 focus-visible:ring-brand-500;
+         bg-brand-600 text-white hover:bg-brand-700 focus-visible:ring-brand-600
+         dark:focus-visible:ring-offset-slate-900;
 }
 @utility btn-secondary {
-  @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium
+  @apply inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold
          transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2
          disabled:opacity-50 disabled:pointer-events-none
-         bg-white text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50
-         focus-visible:ring-brand-500 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-600
-         dark:hover:bg-slate-700;
+         bg-white text-brand-600 ring-1 ring-inset ring-brand-600 hover:bg-slate-50
+         focus-visible:ring-brand-600 dark:bg-transparent dark:text-brand-300 dark:ring-brand-400
+         dark:hover:bg-slate-700/50 dark:focus-visible:ring-offset-slate-900;
 }
 @utility btn-danger {
-  @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium
+  @apply inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold
          transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2
          disabled:opacity-50 disabled:pointer-events-none
          bg-rose-600 text-white hover:bg-rose-700 focus-visible:ring-rose-500;
 }
+/* An icon standing in for a button's words, which its hover tip (or a
+   `title`) gives instead. Needs `group/tip relative` beside it when it has a
+   hover tip - a marker class, which `@apply` cannot add. */
+@utility btn-icon {
+  @apply inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500
+         transition-colors hover:bg-slate-50 hover:text-brand-600 focus:outline-none
+         focus-visible:ring-2 focus-visible:ring-brand-600
+         disabled:opacity-50 disabled:pointer-events-none
+         dark:text-slate-400 dark:hover:bg-slate-700/60 dark:hover:text-brand-300;
+}
 @utility field-input {
-  @apply block w-full rounded-lg border-0 py-1.5 px-3 text-slate-900 ring-1 ring-inset ring-slate-300
-         placeholder:text-slate-400 focus:ring-2 focus:ring-inset focus:ring-brand-500 text-sm
-         dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-600;
+  @apply block w-full rounded-lg border-0 py-2 px-3 text-slate-900 ring-1 ring-inset ring-slate-400
+         placeholder:text-slate-400 focus:ring-2 focus:ring-inset focus:ring-brand-600 text-sm
+         dark:bg-slate-900 dark:text-slate-100 dark:ring-slate-600 dark:focus:ring-brand-400;
 }
 @utility field-label {
-  @apply block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1;
+  @apply block text-sm font-semibold text-slate-900 dark:text-slate-200 mb-1;
 }
 @utility card {
-  @apply rounded-xl bg-white shadow-sm ring-1 ring-slate-200 dark:bg-slate-800 dark:ring-slate-700;
+  @apply rounded-2xl bg-white shadow-card dark:bg-slate-800 dark:shadow-none dark:ring-1 dark:ring-slate-700;
+}
+/* A row of views over the same thing, as underlined words (`aria-selected`
+   marks the one showing) - the calculator's Sweep / History tabs. */
+@utility tabs {
+  @apply flex items-end gap-7 border-b border-slate-200 dark:border-slate-700;
+}
+@utility tab {
+  @apply -mb-px inline-flex cursor-pointer items-center gap-2 border-b-[3px] border-transparent pt-2 pb-2
+         text-[0.9375rem] font-semibold text-slate-500 transition-colors hover:text-slate-900
+         focus:outline-none focus-visible:text-slate-900 focus-visible:underline
+         aria-selected:border-brand-600 aria-selected:text-brand-600
+         dark:text-slate-400 dark:hover:text-slate-100
+         dark:aria-selected:border-brand-400 dark:aria-selected:text-brand-300;
 }
 
 /* An analysis's answer as the page shows it once written: Markdown rendered by
@@ -163,15 +195,43 @@
   }
 }
 
+/* The savings-sweep calculator's palette and type. Its greys stand in for
+   Tailwind's slate scale - so every `slate-*` in the templates takes them - and
+   its blue for the brand scale: ground #F2F4F7 (50), rules #E1E4E9 (200),
+   field borders (400), muted text #565E67 (600), ink #1C2127 (900). The dark
+   theme keeps using the same steps the other way up: page 950, cards 800,
+   rules 700. Gains and losses take its green and red. */
 @theme {
-  --color-brand-50: #eff6ff;
-  --color-brand-100: #dbeafe;
-  --color-brand-200: #bfdbfe;
-  --color-brand-300: #93c5fd;
-  --color-brand-400: #60a5fa;
-  --color-brand-500: #3b82f6;
-  --color-brand-600: #2563eb;
-  --color-brand-700: #1d4ed8;
-  --color-brand-800: #1e40af;
-  --color-brand-900: #1e3a8a;
+  --font-sans: "Public Sans", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
+
+  --shadow-card: 0 1px 2px rgb(20 30 45 / 0.05), 0 6px 20px rgb(20 30 45 / 0.06);
+
+  --color-slate-50: #f2f4f7;
+  --color-slate-100: #e9ecf0;
+  --color-slate-200: #e1e4e9;
+  --color-slate-300: #c4c9d0;
+  --color-slate-400: #838b94;
+  --color-slate-500: #646c75;
+  --color-slate-600: #565e67;
+  --color-slate-700: #3b424a;
+  --color-slate-800: #22272d;
+  --color-slate-900: #1c2127;
+  --color-slate-950: #121418;
+
+  --color-brand-50: #eef5fd;
+  --color-brand-100: #d8e8fb;
+  --color-brand-200: #b0d1f6;
+  --color-brand-300: #7db4f0;
+  --color-brand-400: #4795e8;
+  --color-brand-500: #1a7ae0;
+  --color-brand-600: #0064d2;
+  --color-brand-700: #0050a8;
+  --color-brand-800: #003f86;
+  --color-brand-900: #002f66;
+
+  --color-emerald-600: #0f7b4a;
+  --color-emerald-700: #0b6139;
+  --color-rose-600: #c4271b;
+  --color-rose-700: #a01f15;
 }

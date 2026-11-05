@@ -3,34 +3,30 @@
 {% block title %}My Portfolio - Financial Analysis{% endblock %}
 
 {% block content %}
-<div class="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-700">
+<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
   <div>
-  <h1 class="text-2xl font-semibold tracking-tight">My Portfolio</h1>
-  <p class="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">
+  <div class="flex items-center gap-2">
+    <h1 class="text-2xl font-semibold tracking-tight">My Portfolio</h1>
+    {% call m.info_tip(width="w-96") %}
     What you own, priced from the last daily close. Cost, value and gain show in USD by default &mdash;
     click a column&rsquo;s badge for the currency you actually bought in. The USD cost converts at the rate on
     the <em>purchase date</em>, so the gain includes the currency&rsquo;s move as well as the stock&rsquo;s.
     The figures at the top are a <em>total return</em>: price movement, plus every dividend received, plus
     anything realised on shares sold.
-  </p>
+    {% endcall %}
+  </div>
   </div>
   {# The ledger of every trade. A lot can be corrected here too - click its
      date, shares or price in the expanded lots table - but a recorded SALE is
      corrected there. #}
-  <div class="flex shrink-0 gap-2">
+  <div class="flex shrink-0 gap-1">
     {# The figures here are what the position is worth NOW. What it has done
        against the market since you bought it is a different question and a
        different page. #}
-    <a href="{{ url_for('benchmark_page') }}" class="btn-secondary !py-1.5 !text-xs">
-      {{ m.icon("trending-up", "h-3.5 w-3.5") }} vs S&amp;P 500
-    </a>
-    <a href="{{ url_for('portfolio_transactions_page') }}" class="btn-secondary !py-1.5 !text-xs">
-      {{ m.icon("receipt", "h-3.5 w-3.5") }} Transactions
-    </a>
+    {{ m.icon_link(url_for('benchmark_page'), "trending-up", "vs S&P 500") }}
+    {{ m.icon_link(url_for('portfolio_transactions_page'), "receipt", "Transactions") }}
     {# The dividend column's working: every payment behind it, per ticker. #}
-    <a href="{{ url_for('portfolio_dividends_page') }}" class="btn-secondary !py-1.5 !text-xs">
-      {{ m.icon("banknote", "h-3.5 w-3.5") }} Dividends
-    </a>
+    {{ m.icon_link(url_for('portfolio_dividends_page'), "banknote", "Dividends") }}
   </div>
 </div>
 
