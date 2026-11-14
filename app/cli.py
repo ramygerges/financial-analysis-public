@@ -23,6 +23,7 @@ from app.db.repositories.screener import ScreenerFilters
 from app.services.fmp_client import FMPClient
 from app.services.ingestion import discover_new_tickers, ingest_ticker
 from app.services import ingest_diagnostics, providers
+from app.services.usd_rates import fetch_usd_rates
 
 cli = typer.Typer(help="Financial analysis: ingest statements and screen companies.", no_args_is_help=True)
 
@@ -142,14 +143,15 @@ def screen(
     include_seen: bool = typer.Option(False, "--include-seen"),
     pe_max: float = typer.Option(None),
     roce_min: float = typer.Option(None),
-    market_cap_min: int = typer.Option(None),
+    market_cap_min: int = typer.Option(None, help="Minimum market cap, in US dollars"),
     net_cash: bool = typer.Option(False, "--net-cash", help="Only market cap < net cash"),
     buybacks: bool = typer.Option(False, "--buybacks", help="Only share count shrinking >=5%/yr"),
+    industry: str = typer.Option(None, help='Only this industry, e.g. "Software - Application"'),
     sort_by: str = typer.Option("market_cap"),
     sort_order: str = typer.Option("desc"),
     limit: int = typer.Option(25),
 ):
-    """Run the screener and print matching companies."""
+    """Run the screener and print matching companies, market caps in US dollars."""
     filters = ScreenerFilters(
         period=period,
         exclude_seen=not include_seen,
@@ -158,22 +160,25 @@ def screen(
         market_cap_min=market_cap_min,
         market_cap_less_than_net_cash="true" if net_cash else None,
         shares_dropping_cagr_5pct=buybacks,
+        industry=industry,
         sort_by=sort_by,
         sort_order=sort_order,
     )
 
     with get_engine().connect() as conn:
-        total = screener.count(conn, filters)
-        rows = screener.search(conn, filters, limit=limit)
+        rates = asyncio.run(fetch_usd_rates(screener.statement_currency_dates(conn, filters.period)))
+        total = screener.count(conn, filters, usd_rates=rates)
+        rows = screener.search(conn, filters, limit=limit, usd_rates=rates)
 
     typer.echo(f"{total} match(es); showing {len(rows)}\n")
-    typer.echo(f"{'TICKER':<10} {'MARKET CAP':>18} {'PE':>8} {'EV/OI':>8} {'ROCE':>8}  NAME")
+    typer.echo(f"{'TICKER':<10} {'MARKET CAP (USD)':>18} {'PE':>8} {'EV/OI':>8} {'ROCE':>8}  NAME")
     for row in rows:
         def fmt(value, places=2):
             return f"{float(value):.{places}f}" if value is not None else "-"
 
+        market_cap = "-" if row["market_cap_usd"] is None else f"{row['market_cap_usd']:,.0f}"
         typer.echo(
-            f"{row['ticker']:<10} {row['market_cap'] or 0:>18,} {fmt(row['pe_ratio']):>8} "
+            f"{row['ticker']:<10} {market_cap:>18} {fmt(row['pe_ratio']):>8} "
             f"{fmt(row['ev_oi']):>8} {fmt(row['roce']):>8}  {row['name'][:40]}"
         )
 

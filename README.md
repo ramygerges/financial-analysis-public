@@ -18,7 +18,7 @@ compile; no JavaScript bundler.
 | **Delete Statements** | Remove stored statements for a ticker/period, optionally within a fiscal-date range. |
 | **Consolidated Analysis** | ~50 computed metrics per fiscal date for one company, in two views: **Financials** - the income statement, balance sheet and cash flow lines, a section each, and the returns on capital (ROCE, FCFROCE) - and **Valuation** - the limit prices and market caps, multiples and per-share figures. Hide any row with the eye beside its name; hidden rows - FCF Yield, ROE and ROA to begin with - wait under **Hidden rows** at the bottom of the table, a tick away from coming back. An optional currency multiplier, and a CSV export of the view on show, less its hidden rows. Each year's three limit prices say how far the price was below or above them - *20% undervalued* - the latest year's against today's price, shown and changeable above the table - in the limit prices' own currency, or switched to the one the stock trades in - and each earlier year's against the stock's close on that year end. Drag the rows into the order you want; it is saved and kept. **Update** fetches whatever that ticker and period are missing, from the source the company was added with (FMP, or DART for a Korean filer), and refreshes the table in place. |
 | **Compare Fundamentals** | Two companies' Consolidated Analysis figures side by side, each over fiscal dates of its own - Apple's 2011 to 2016 beside Lever Style's 2021 to 2025 - annual or quarterly. Up to four metrics, as a table of figures per company and a chart per metric of how far each grew from the start of its window - or, for a margin, return or multiple, of the ratio itself; hover a chart for the figure and date behind each point. |
-| **Company Screener** | ~20 filters over each company's latest fiscal period, sortable and paginated, with CSV export. |
+| **Company Screener** | ~20 filters over each company's latest fiscal period, with CSV export - its industry among them, found by typing a few of its letters. Sortable, and paginated with links to the first, last and nearby pages and a box to jump to any page. Each ticker opens that company's annual Consolidated Analysis. Market caps are in US dollars, so a company reporting in yen and one reporting in dollars sort and filter on one scale. Drag a column's header to move it, or hide it with the eye under its name - hidden columns wait under **Hidden columns** below the results, a tick away from coming back. |
 | **View Metrics** | Per-company trend charts, a DCF valuation, and raw statement tables - annual or quarterly, one at a time, switched beside the tabs. Both of the valuation's values per share are compared with today's price, which sits with its other assumptions and can be changed like them - in the values' own currency, or switched to the one the stock trades in. |
 | **Analyses** | One analysis per business you investigate, each worked through the same framework: six sections to start with - Business Economics, Management, Products/Services, Competitive Advantages, Business Model, Growth Runway - each a page of headings with questions beneath them, an answer box for every question and, behind *Show prompt*, the prompt you would give an AI model for it. Pick a company (or type the name of one you have not stored) to start its analysis, a copy of the framework template whose answers save as you type, and show formatted once you click away - an answer pasted with ChatGPT's copy button is Markdown, and its tables, bold and lists read as they did there. Click a formatted answer to change it. The list underneath opens each one, and says how many of its questions are flagged to monitor: flag one whose answer is worth coming back to and it is listed under **To Monitor** on the analysis's own page - a link straight to it, with the start of its answer and since when it has been watched. Every analysis ends at a **verdict**, set at the top of that page: red flags, doesn't pass, or a good business - which gets a thesis, explained like you are five and in full, and the price worth paying, against which the latest close says *At your price* or how far above it the market still is. The template and every analysis are edited in place the same way. |
 | **My Portfolio** | Positions you own, built from individual purchase lots and priced from the last daily close. Shows price gain and total return (price plus dividends received), in the local currency and USD, and whether each position and lot is held short- or long-term. |
@@ -160,6 +160,51 @@ where it was. Which rows are hidden is the same for every company, and only
 the changes from the default are saved (`migrations/013_add_consolidated_row_visibility.sql`),
 so a row the code starts hiding later is hidden for you too unless you have
 shown it.
+
+### The screener's market caps, columns and industries
+
+**Industry** finds an industry from whatever is typed, out of every one a
+stored company is filed under, each with how many are. Best matches first: a
+name that starts with it (`soft`), then one whose words start with the words
+typed, in any order (`agri inp`, `reg bank`), then one it appears in (`ware`).
+Only when none of those match does it try the letters in order, for
+abbreviations and slips (`sw app`, `sofware`); the letters that matched are
+bold. The arrows and Enter pick one, the cross clears it back to Any, and
+leaving the box with a half-typed word puts back what was picked - the search
+only ever filters on an industry as stored.
+
+**Market cap (USD)** is each company's market cap in US dollars, and it is that
+figure the market cap sort and the market cap range go by. A stored market cap
+is in the currency the company reports in, and is the one on its fiscal date -
+that day's close times the shares - so it is converted at that currency's rate
+on that same day, the last on or before it. Today's rate would put a year-old
+market cap into today's dollars, which is neither what it was then nor what it
+is now. Hover a figure for what it was converted from, and at what rate.
+
+- **The rates are Yahoo's**, through the six-hour cache Compare Stocks fills:
+  one request per currency serves every fiscal date in it, so only the first
+  search after a restart waits on them. A currency Yahoo has no rate for leaves
+  its companies without a dollar market cap: shown as N/A, sorted last, and
+  outside any market cap range.
+- **Only the market cap is converted.** Revenue and operating income are still
+  in the reporting currency, which the **Reported in** column - hidden to begin
+  with - shows. The deep-value screens (market cap below cash, net cash or
+  working capital; operating income above market cap) compare the market cap
+  with the company's own figures, so they keep to the reporting currency, where
+  the two agree.
+- The CSV export carries both: `market_cap` as reported, `usd_rate`, and
+  `market_cap_usd`.
+
+The columns can be arranged as on Consolidated Analysis. Drag a header - by
+any of it, the sort link included, or by the grip under its name, whose left
+and right arrow keys move it too - and drop it where you want it; a click that
+does not move still sorts. The eye under a header hides the column: it waits
+under **Hidden columns**, below the results, a table of the hidden columns'
+figures beside each ticker, with a box on each to tick it back. Ticker stays
+first, and stays. The order and the hidden columns are the same for every
+search, saved as soon as they change, and **Reset columns** puts them back.
+`migrations/014_add_screener_columns.sql` adds the two tables they live in -
+run it with `financial-analysis migrate`.
 
 ### Comparing values with the market's price
 
@@ -449,6 +494,9 @@ python -m app.cli populate-companies --country US --limit 25
 python -m app.cli screen --roce-min 15 --pe-max 20 --limit 20
 ```
 
+`screen` sorts by, and filters on, the market cap in US dollars, as the page does,
+and `--industry "Software - Application"` keeps to one industry.
+
 ## The database schema is fixed
 
 The five statement tables (`companies`, `income_statements`, `balance_sheets`,
@@ -617,6 +665,8 @@ app/
     stock_comparison.py  several tickers' price change over one window (pure)
     price_gap.py         how far a price is below a value, across currencies (pure)
     market_prices.py     today's price and exchange rates, for price_gap
+    usd_rates.py         each reporting currency's dollar rate on a fiscal date, for the screener
+    screener_columns.py  the screener's columns, and how a saved arrangement becomes the table
     portfolio_refresh.py daily closes, FX and dividends for the portfolio
     filings_client.py    statements transcribed into data/filings/, as a provider
     jobs.py              in-process job/progress tracking

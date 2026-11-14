@@ -359,3 +359,15 @@ CREATE TABLE consolidated_row_visibility (
     metric VARCHAR(100) PRIMARY KEY,
     hidden BOOLEAN NOT NULL
 );
+
+-- The Company Screener's column order, and its columns hidden or shown
+-- against the default (see migrations/014).
+CREATE TABLE screener_column_order (
+    column_key VARCHAR(50) PRIMARY KEY,
+    position INT NOT NULL
+);
+
+CREATE TABLE screener_column_visibility (
+    column_key VARCHAR(50) PRIMARY KEY,
+    hidden BOOLEAN NOT NULL
+);

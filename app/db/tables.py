@@ -486,6 +486,23 @@ consolidated_row_visibility = sa.Table(
     sa.Column("hidden", sa.Boolean, nullable=False),
 )
 
+# The Company Screener's columns in the order they were dragged into (see
+# migrations/014). Empty means the default order, the one the code lists.
+screener_column_order = sa.Table(
+    "screener_column_order",
+    metadata,
+    sa.Column("column_key", sa.String(50), primary_key=True),
+    sa.Column("position", sa.Integer, nullable=False),
+)
+
+# The Company Screener's columns hidden or shown against the default (see migrations/014).
+screener_column_visibility = sa.Table(
+    "screener_column_visibility",
+    metadata,
+    sa.Column("column_key", sa.String(50), primary_key=True),
+    sa.Column("hidden", sa.Boolean, nullable=False),
+)
+
 
 # One business analysis per company (see migrations/007). The analysis itself
 # is its copy of the framework, in the framework tables under this id.

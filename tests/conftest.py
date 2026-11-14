@@ -94,6 +94,8 @@ def _clean_database(request):
             "analyses",
             "consolidated_row_order",
             "consolidated_row_visibility",
+            "screener_column_order",
+            "screener_column_visibility",
             "schema_migrations",
         ):
             conn.execute(sa.text(f"DELETE FROM {table}"))

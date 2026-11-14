@@ -11,9 +11,20 @@ concatenation).
 Each row is a company's LATEST fiscal date for the chosen period, joined
 across income statement + balance sheet + financial metrics, plus four
 derived columns (ROCE, EV/OI, net profit margin, 5-year share buyback CAGR).
+
+The market cap is also given in US dollars (`market_cap_usd`), and it is that
+figure the market cap sort and the market cap range go by, so companies that
+report in different currencies are ranked by the same yardstick. The rates
+come in from outside (app/services/usd_rates.py), keyed by currency and fiscal
+date, and go into the query as bound parameters of a CASE; without them only
+dollar reporters have a dollar market cap. The deep-value screens compare the
+market cap with the company's own balance sheet, so they keep to the
+reporting currency, where the two agree.
 """
 
+from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import date as Date
 from typing import Any
 
 import sqlalchemy as sa
@@ -33,7 +44,7 @@ SORT_COLUMNS = {
     "fiscal_date": lambda cols: i.c.fiscal_date,
     "pe_ratio": lambda cols: fm.c.pe_ratio,
     "ev_oi": lambda cols: cols["ev_oi"],
-    "market_cap": lambda cols: fm.c.market_cap,
+    "market_cap": lambda cols: cols["market_cap_usd"],
     "roce": lambda cols: cols["roce"],
     "net_profit_margin": lambda cols: cols["net_profit_margin"],
     "shares_buyback_cagr_5y": lambda cols: cols["shares_buyback_cagr_5y"],
@@ -47,6 +58,11 @@ NULLABLE_SORTS = {"pe_ratio", "ev_oi", "roce", "net_profit_margin", "shares_buyb
 
 _DAYS_MIN_5Y = 365 * 4.5
 _DAYS_MAX_5Y = 365 * 5.5
+
+USD = "USD"
+
+# {(reporting currency, fiscal date): US dollars per unit of it that day}.
+UsdRates = dict[tuple[str, Date], float | None]
 
 
 @dataclass
@@ -66,6 +82,7 @@ class ScreenerFilters:
     net_profit_margin_min: float | None = None
     net_profit_margin_max: float | None = None
     stock_exchanges: list[str] = field(default_factory=list)
+    industry: str | None = None
     market_cap_less_than_cash: str | None = None  # 'true' | 'false' | None
     market_cap_less_than_net_cash: str | None = None  # 'true' | 'false' | None
     tangible_book_greater_than_price: bool = False
@@ -100,6 +117,60 @@ def _latest_fiscal_dates(period: str):
         .group_by(i.c.company_id)
         .subquery()
     )
+
+
+def industries(conn: Connection) -> list[tuple[str, int]]:
+    """
+    Every industry a company is filed under, with how many companies are, for
+    the screener's dropdown: by name, and those that are only a code - a number,
+    or a ticker that found its way in - after the rest.
+    """
+    stmt = (
+        sa.select(c.c.industry, sa.func.count())
+        .where(c.c.industry.is_not(None), c.c.industry != "")
+        .group_by(c.c.industry)
+    )
+    rows = [(industry, total) for industry, total in conn.execute(stmt)]
+    return sorted(rows, key=lambda row: (not row[0][0].isalpha() or any(ch.isdigit() for ch in row[0]), row[0].lower()))
+
+
+def statement_currency_dates(conn: Connection, period: str) -> list[tuple[str, Date]]:
+    """
+    Every (reporting currency, fiscal date) a company's latest row for this
+    period is in, other than dollars - the rates `search` needs to put each
+    market cap into dollars.
+    """
+    latest = _latest_fiscal_dates(period)
+    stmt = (
+        sa.select(i.c.currency, i.c.fiscal_date)
+        .distinct()
+        .select_from(i.join(latest, sa.and_(latest.c.company_id == i.c.company_id, latest.c.max_fiscal_date == i.c.fiscal_date)))
+        .where(i.c.period == period, i.c.currency != USD)
+        .order_by(i.c.currency, i.c.fiscal_date)
+    )
+    return [(currency, day) for currency, day in conn.execute(stmt)]
+
+
+def _usd_rate(usd_rates: UsdRates | None):
+    """
+    Dollars per unit of the row's reporting currency on its fiscal date: 1 for
+    dollars, the rate given for any other currency and date, NULL without one.
+    A CASE of bound parameters - one branch per currency, and within it one
+    per fiscal date - since the rates come from outside the database.
+    """
+    by_currency: dict[str, dict[Date, float]] = defaultdict(dict)
+    for (currency, day), rate in (usd_rates or {}).items():
+        if currency and currency != USD and rate:
+            by_currency[currency][day] = float(rate)
+
+    whens = [(i.c.currency == USD, sa.literal(1.0, sa.Float))]
+    for currency, rates in sorted(by_currency.items()):
+        on_date = sa.case(
+            *[(i.c.fiscal_date == day, sa.literal(rate, sa.Float)) for day, rate in sorted(rates.items())],
+            else_=sa.null(),
+        )
+        whens.append((i.c.currency == currency, on_date))
+    return sa.case(*whens, else_=sa.null())
 
 
 def _shares_five_years_ago(period: str):
@@ -139,9 +210,12 @@ def _shares_five_years_ago(period: str):
     )
 
 
-def _build_query(filters: ScreenerFilters):
+def _build_query(filters: ScreenerFilters, usd_rates: UsdRates | None = None):
     latest = _latest_fiscal_dates(filters.period)
     i5 = _shares_five_years_ago(filters.period)
+
+    usd_rate = _usd_rate(usd_rates)
+    market_cap_usd = (fm.c.market_cap * usd_rate).label("market_cap_usd")
 
     capital_employed = bs.c.total_assets - bs.c.total_current_liabilities
     roce = sa.case(
@@ -196,7 +270,13 @@ def _build_query(filters: ScreenerFilters):
         else_=sa.null(),
     ).label("shares_buyback_cagr_5y")
 
-    computed = {"roce": roce, "ev_oi": ev_oi, "net_profit_margin": net_profit_margin, "shares_buyback_cagr_5y": shares_buyback_cagr_5y}
+    computed = {
+        "roce": roce,
+        "ev_oi": ev_oi,
+        "net_profit_margin": net_profit_margin,
+        "shares_buyback_cagr_5y": shares_buyback_cagr_5y,
+        "market_cap_usd": market_cap_usd,
+    }
 
     join = (
         c.join(i, i.c.company_id == c.c.id)
@@ -221,10 +301,15 @@ def _build_query(filters: ScreenerFilters):
     if filters.stock_exchanges:
         conditions.append(c.c.stock_exchange_short_name.in_(filters.stock_exchanges))
 
+    if filters.industry:
+        conditions.append(c.c.industry == filters.industry)
+
+    # In dollars, like the column. A market cap with no dollar figure - no rate
+    # for its currency - meets neither bound, as a missing one never has.
     if filters.market_cap_min is not None:
-        conditions.append(fm.c.market_cap >= filters.market_cap_min)
+        conditions.append(fm.c.market_cap * usd_rate >= filters.market_cap_min)
     if filters.market_cap_max is not None:
-        conditions.append(fm.c.market_cap <= filters.market_cap_max)
+        conditions.append(fm.c.market_cap * usd_rate <= filters.market_cap_max)
 
     if filters.roce_min is not None:
         conditions.append((i.c.operating_income / sa.func.nullif(capital_employed, 0)) * 100 >= filters.roce_min)
@@ -323,6 +408,7 @@ def _build_query(filters: ScreenerFilters):
             c.c.seen,
             c.c.stock_exchange_short_name,
             c.c.currency,
+            i.c.currency.label("statement_currency"),
             i.c.fiscal_date,
             i.c.revenue,
             i.c.operating_income,
@@ -332,6 +418,8 @@ def _build_query(filters: ScreenerFilters):
             bs.c.total_current_liabilities,
             fm.c.pe_ratio,
             fm.c.market_cap,
+            usd_rate.label("usd_rate"),
+            market_cap_usd,
             fm.c.enterprise_value,
             roce,
             ev_oi,
@@ -362,14 +450,20 @@ def _apply_sort(query, filters: ScreenerFilters, computed: dict):
     return query.order_by(*order_by)
 
 
-def search(conn: Connection, filters: ScreenerFilters, limit: int | None = None, offset: int = 0) -> list[dict]:
-    query, computed = _build_query(filters)
+def search(
+    conn: Connection,
+    filters: ScreenerFilters,
+    limit: int | None = None,
+    offset: int = 0,
+    usd_rates: UsdRates | None = None,
+) -> list[dict]:
+    query, computed = _build_query(filters, usd_rates)
     query = _apply_sort(query, filters, computed)
     if limit is not None:
         query = query.limit(limit).offset(offset)
     return [dict(row) for row in conn.execute(query).mappings()]
 
 
-def count(conn: Connection, filters: ScreenerFilters) -> int:
-    query, _ = _build_query(filters)
+def count(conn: Connection, filters: ScreenerFilters, usd_rates: UsdRates | None = None) -> int:
+    query, _ = _build_query(filters, usd_rates)
     return conn.execute(sa.select(sa.func.count()).select_from(query.subquery())).scalar_one()
