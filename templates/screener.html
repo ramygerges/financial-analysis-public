@@ -13,19 +13,116 @@
 </div>
 {% endmacro %}
 
-{% macro sort_header(label, key, align="right") %}
-{% set is_active = filters.sort_by == key %}
+{% macro sort_link_for(column) %}
+{% set is_active = filters.sort_by == column.sort_key %}
 {% set next_order = 'desc' if (is_active and filters.sort_order == 'asc') else ('asc' if is_active else 'desc') %}
-<th scope="col" class="whitespace-nowrap px-3 py-2.5 text-{{ align }} font-medium text-slate-500 dark:text-slate-400">
-  <a href="?{{ sort_link(key, next_order) }}" class="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 {{ 'text-slate-900 dark:text-slate-100' if is_active }}">
-    <span>{{ label }}</span>
-    {% if is_active %}
-      {{ m.icon('chevron-up' if filters.sort_order == 'asc' else 'chevron-down', 'h-3.5 w-3.5') }}
+<a href="?{{ sort_link(column.sort_key, next_order) }}" draggable="false"{% if column.note %} title="{{ column.note }}"{% endif %}
+   class="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 {{ 'text-slate-900 dark:text-slate-100' if is_active }}">
+  <span>{{ column.label }}</span>
+  {% if is_active %}
+    {{ m.icon('chevron-up' if filters.sort_order == 'asc' else 'chevron-down', 'h-3.5 w-3.5') }}
+  {% else %}
+    {{ m.icon('chevron-up-down', 'h-3.5 w-3.5 opacity-30') }}
+  {% endif %}
+</a>
+{% endmacro %}
+
+{#
+  A column's header in the results: its sort link, and under it - shown while
+  the header row is hovered, or a control in it focused - the grip it is
+  dragged by, whose arrow keys also move it, and the eye that hides it
+  (static/js/screener-columns.js). With a mouse the whole header drags.
+#}
+{% macro column_header(column) %}
+<th scope="col" data-column="{{ column.key }}" @pointerdown="grab($el, $event)"
+    class="cursor-grab whitespace-nowrap px-3 pb-1 pt-2.5 align-top text-{{ column.align }} font-medium text-slate-500 dark:text-slate-400">
+  <div class="flex flex-col gap-0.5 {{ 'items-start' if column.align == 'left' else 'items-end' }}">
+    {% if column.sort_key %}
+    {{ sort_link_for(column) }}
     {% else %}
-      {{ m.icon('chevron-up-down', 'h-3.5 w-3.5 opacity-30') }}
+    <span{% if column.note %} title="{{ column.note }}"{% endif %}>{{ column.label }}</span>
     {% endif %}
-  </a>
+    <span class="flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/head:opacity-100 pointer-coarse:opacity-100">
+      <button type="button" data-drag-handle aria-label="Drag to move {{ column.label }}" aria-keyshortcuts="ArrowLeft ArrowRight"
+              @keydown.arrow-left.prevent="move($el, -1)" @keydown.arrow-right.prevent="move($el, 1)"
+              class="group/tip relative flex h-5 w-5 cursor-grab touch-none items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-200 hover:text-slate-700 dark:text-slate-500 dark:hover:bg-slate-700 dark:hover:text-slate-200">
+        <span class="inline-flex rotate-90">{{ m.icon("grip", "h-3.5 w-3.5") }}</span>
+        {{ m.hover_tip("Drag to move", side="bottom") }}
+      </button>
+      <button type="button" @click="setHidden('{{ column.key }}', true)" aria-label="Hide {{ column.label }}"
+              class="group/tip relative flex h-5 w-5 cursor-pointer items-center justify-center rounded text-rose-600 transition-colors hover:bg-rose-50 hover:text-rose-700 dark:text-rose-300 dark:hover:bg-rose-500/10 dark:hover:text-rose-200">
+        {{ m.icon("eye-off", "h-3.5 w-3.5") }}
+        {{ m.hover_tip("Hide column", side="bottom") }}
+      </button>
+    </span>
+  </div>
 </th>
+{% endmacro %}
+
+{# 1 USD = 152.31 JPY, or 1 EUR = 1.0406 USD - whichever way round reads as more than one. #}
+{% macro rate_words(currency, rate) -%}
+{%- if rate >= 1 -%}1 {{ currency }} = {{ "%.4f" | format(rate) }} USD
+{%- else -%}{%- set per_dollar = 1 / rate -%}1 USD = {{ ("{:,.2f}" if per_dollar >= 10 else "{:,.4f}").format(per_dollar) }} {{ currency }}
+{%- endif -%}
+{%- endmacro %}
+
+{#
+  One of a row's cells for `column`. `muted` is the Hidden columns table's
+  copy: greyed, without colour for sign, and read-only - its Seen is a word,
+  not the toggle, which lives in the results.
+#}
+{% macro column_cell(column, row, muted=false) %}
+{% set key = column.key %}
+{% set tone = 'text-slate-400 dark:text-slate-500' if muted else '' %}
+{% if key == "name" %}
+<td data-column="name" class="max-w-xs truncate px-3 py-2 {{ tone }}" title="{{ row.name }}{% if row.industry %} — {{ row.industry }}{% endif %}">
+  {{ row.name }}
+  <span class="block truncate text-xs text-slate-400">{{ row.industry or "—" }} &middot; {{ row.stock_exchange_short_name }}</span>
+</td>
+{% elif key == "fiscal_date" %}
+<td data-column="fiscal_date" class="whitespace-nowrap px-3 py-2 text-right tabular-nums {{ tone or 'text-slate-500 dark:text-slate-400' }}">{{ row.fiscal_date }}</td>
+{% elif key == "market_cap" %}
+{% set currency = row.statement_currency %}
+{% if row.market_cap is none or currency == 'USD' %}
+  {% set detail = none %}
+{% elif row.market_cap_usd is none %}
+  {% set detail = "No " ~ currency ~ " to USD rate for " ~ row.fiscal_date ~ " — " ~ currency ~ " " ~ (row.market_cap | format_number) %}
+{% else %}
+  {% set detail = currency ~ " " ~ (row.market_cap | format_number) ~ " at " ~ rate_words(currency, row.usd_rate) ~ ", the rate on " ~ row.fiscal_date %}
+{% endif %}
+<td data-column="market_cap"{% if detail %} title="{{ detail }}"{% endif %}
+    class="whitespace-nowrap px-3 py-2 text-right tabular-nums {{ tone or ('text-slate-400 dark:text-slate-500' if row.market_cap_usd is none) }}">{{ row.market_cap_usd | format_number }}</td>
+{% elif key == "revenue" %}
+<td data-column="revenue" class="whitespace-nowrap px-3 py-2 text-right tabular-nums {{ tone }}">{{ row.revenue | format_number }}</td>
+{% elif key == "operating_income" %}
+<td data-column="operating_income" class="whitespace-nowrap px-3 py-2 text-right tabular-nums {{ tone or ('text-rose-600 dark:text-rose-400' if row.operating_income is not none and row.operating_income < 0) }}">{{ row.operating_income | format_number }}</td>
+{% elif key == "pe_ratio" %}
+<td data-column="pe_ratio" class="whitespace-nowrap px-3 py-2 text-right tabular-nums {{ tone }}">{{ row.pe_ratio | format_ratio }}</td>
+{% elif key == "ev_oi" %}
+<td data-column="ev_oi" class="whitespace-nowrap px-3 py-2 text-right tabular-nums {{ tone }}">{{ row.ev_oi | format_ratio }}</td>
+{% elif key == "roce" %}
+<td data-column="roce" class="whitespace-nowrap px-3 py-2 text-right tabular-nums {{ tone }}">{{ row.roce | format_ratio }}{% if row.roce is not none %}%{% endif %}</td>
+{% elif key == "net_profit_margin" %}
+<td data-column="net_profit_margin" class="whitespace-nowrap px-3 py-2 text-right tabular-nums {{ tone }}">{{ row.net_profit_margin | format_ratio }}{% if row.net_profit_margin is not none %}%{% endif %}</td>
+{% elif key == "shares_buyback_cagr_5y" %}
+<td data-column="shares_buyback_cagr_5y" class="whitespace-nowrap px-3 py-2 text-right tabular-nums {{ tone or ('text-emerald-600 dark:text-emerald-400' if row.shares_buyback_cagr_5y is not none and row.shares_buyback_cagr_5y < 0) }}">
+  {{ row.shares_buyback_cagr_5y | format_ratio }}{% if row.shares_buyback_cagr_5y is not none %}%{% endif %}
+</td>
+{% elif key == "statement_currency" %}
+<td data-column="statement_currency" class="whitespace-nowrap px-3 py-2 text-right font-mono text-xs {{ tone }}">{{ row.statement_currency }}</td>
+{% elif key == "seen" %}
+<td data-column="seen" class="whitespace-nowrap px-3 py-2 text-right {{ tone }}">
+  {% if muted %}{{ "Seen" if row.seen else "—" }}{% else %}{% include "partials/seen_toggle.html" %}{% endif %}
+</td>
+{% endif %}
+{% endmacro %}
+
+{% macro ticker_cell(row) %}
+<td class="whitespace-nowrap px-3 py-2 font-mono text-xs font-semibold">
+  {# To the company's annual Consolidated Analysis, whichever period the screen is on. #}
+  <a href="{{ url_for('consolidated_analysis_page') }}?{{ {'ticker': row.ticker, 'period': 'annual'} | urlencode }}"
+     class="text-brand-600 hover:underline dark:text-brand-400">{{ row.ticker }}</a>
+</td>
 {% endmacro %}
 
 {% block content %}
@@ -34,6 +131,8 @@
     <h1 class="text-2xl font-semibold tracking-tight">Company Screener</h1>
     {% call m.info_tip(width="w-80") %}
     Filter companies on their most recent fiscal period. Results are shareable &mdash; the URL holds every filter.
+    Market caps are in US dollars, each at its currency's rate on the fiscal date, so they sort and filter on one scale.
+    Drag a column's header to move it; the eye under it hides it, below the results under Hidden columns.
     {% endcall %}
   </div>
 </div>
@@ -70,10 +169,59 @@
         <label for="stock_exchange" class="field-label">Stock exchange <span class="font-normal text-slate-400">(comma separated)</span></label>
         <input id="stock_exchange" name="stock_exchange" value="{{ stock_exchange_raw }}" placeholder="NASDAQ, NYSE" class="field-input">
       </div>
+      {#
+        Industry: a box that finds one from the letters typed, out of every
+        industry a stored company is filed under (static/js/industry-search.js).
+        The form sends the hidden field - the industry picked, exactly as
+        stored, or nothing for Any - never what is half-typed in the box. One
+        asked for in the address that no company has is listed too, so the box
+        never reads Any while the results are filtered.
+      #}
+      {% set industry_options = industries if not filters.industry or filters.industry in industries | map(attribute=0)
+                                else [(filters.industry, 0)] + industries %}
+      <div class="relative" x-data='industrySearch({{ industry_options | tojson }}, {{ (filters.industry or "") | tojson }})'
+           @click.outside="open && settle()">
+        <label for="industry" class="field-label">Industry</label>
+        <input type="hidden" name="industry" value="{{ filters.industry or '' }}" x-ref="value">
+        <div class="relative">
+          <input id="industry" type="text" value="{{ filters.industry or '' }}" x-model="query" x-ref="box"
+                 placeholder="Any &mdash; type to search" autocomplete="off" spellcheck="false"
+                 role="combobox" aria-autocomplete="list" aria-controls="industry-options" aria-expanded="false"
+                 :aria-expanded="open" :aria-activedescendant="highlighted >= 0 ? 'industry-option-' + highlighted : null"
+                 @mousedown="pressing = document.activeElement !== $el" @mouseup="pressing && $event.preventDefault(); pressing = false"
+                 @focus="show()" @click="open || show()" @input="filter()"
+                 @keydown.arrow-down.prevent="move(1)" @keydown.arrow-up.prevent="move(-1)"
+                 @keydown.enter="choose($event)" @keydown.escape="open && ($event.stopPropagation(), cancel())"
+                 @keydown.tab="settle()"
+                 class="field-input pr-8">
+          <button type="button" x-show="query || selected"{% if not filters.industry %} style="display: none"{% endif %}
+                  @click="clear()" aria-label="Any industry"
+                  class="group/tip absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200">
+            {{ m.icon("x-mark", "h-4 w-4") }}
+            {{ m.hover_tip("Any industry", side="top") }}
+          </button>
+        </div>
+        <ul id="industry-options" role="listbox" aria-label="Industries" x-ref="list" x-show="open" x-cloak
+            class="absolute z-30 mt-1 max-h-72 w-96 min-w-full max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl bg-white py-1 shadow-lg ring-1 ring-slate-200 dark:bg-slate-800 dark:ring-slate-600">
+          <template x-for="(match, index) in matches" :key="match.name">
+            <li role="option" :id="'industry-option-' + index" :data-index="index" :aria-selected="index === highlighted"
+                @mousedown.prevent @click="pick(match.name)" @mouseenter="highlighted = index"
+                :class="index === highlighted ? 'bg-brand-50 dark:bg-slate-700' : ''"
+                class="flex cursor-pointer items-baseline justify-between gap-3 px-3 py-1.5 text-sm">
+              <span class="truncate text-slate-700 dark:text-slate-200">
+                <template x-for="part in match.parts"><span :class="part.hit && 'font-semibold text-brand-600 dark:text-brand-300'" x-text="part.text"></span></template>
+                <span x-show="match.name === selected" class="ml-1 inline-flex align-middle text-brand-600 dark:text-brand-300">{{ m.icon("check", "h-3.5 w-3.5") }}</span>
+              </span>
+              <span class="shrink-0 text-xs tabular-nums text-slate-400" x-text="match.count.toLocaleString()"></span>
+            </li>
+          </template>
+          <li x-show="!matches.length" class="px-3 py-2 text-sm text-slate-400">No industry matches &ldquo;<span x-text="query.trim()"></span>&rdquo;</li>
+        </ul>
+      </div>
 
       {{ range_row("PE ratio", "pe_ratio_min", "pe_ratio_max", filters.pe_ratio_min, filters.pe_ratio_max) }}
       {{ range_row("EV / Operating Income", "ev_oi_min", "ev_oi_max", filters.ev_oi_min, filters.ev_oi_max) }}
-      {{ range_row("Market cap", "market_cap_min", "market_cap_max", filters.market_cap_min, filters.market_cap_max, step="1") }}
+      {{ range_row("Market cap (USD)", "market_cap_min", "market_cap_max", filters.market_cap_min, filters.market_cap_max, step="1") }}
       {{ range_row("ROCE (%)", "roce_min", "roce_max", filters.roce_min, filters.roce_max) }}
       {{ range_row("Net profit margin (%)", "net_profit_margin_min", "net_profit_margin_max", filters.net_profit_margin_min, filters.net_profit_margin_max) }}
       {{ range_row("Fiscal year", "fiscal_year_min", "fiscal_year_max", filters.fiscal_year_min, filters.fiscal_year_max, step="1", placeholder_min="from", placeholder_max="to") }}
@@ -132,59 +280,56 @@
 {% endif %}
 
 {% if rows is not none %}
+{#
+  The results' columns go in the order they are dragged into, and any of them
+  but Ticker can be hidden into the Hidden columns table below
+  (static/js/screener-columns.js). Both tables carry every column; which are
+  on show is down to the stylesheet here, keyed to the hidden columns listed
+  on each table - so hiding one is an attribute changing, not 50 rows of cells
+  re-rendering.
+#}
+<div x-data='screenerColumns({{ hidden_columns | tojson }}, {{ columns_customized | tojson }}, {
+       "order": {{ url_for("screener_column_order_save") | string | tojson }},
+       "visibility": {{ url_for("screener_column_visibility_save") | string | tojson }},
+       "reset": {{ url_for("screener_columns_reset") | string | tojson }}
+     })'>
 <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
   <p class="text-sm text-slate-600 dark:text-slate-300">
     <span class="font-semibold">{{ total | format_number }}</span> compan{{ "y" if total == 1 else "ies" }} matched
     {% if total_pages > 1 %}<span class="text-slate-400">&middot; page {{ page }} of {{ total_pages }}</span>{% endif %}
   </p>
+  {% if rows %}
+  <button type="button" @click="reset()" x-show="customized"{% if not columns_customized %} style="display: none"{% endif %}
+          class="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-sm font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-700/60 dark:hover:text-slate-100">
+    {{ m.icon("rotate-ccw", "h-4 w-4") }} Reset columns
+  </button>
+  {% endif %}
 </div>
 
 {% if not rows %}
 <div class="card p-6 text-sm text-slate-500 dark:text-slate-400">No companies match these filters.</div>
 {% else %}
+<style>
+{% for column in columns %}
+  [data-hide~="{{ column.key }}"] [data-column="{{ column.key }}"],
+  [data-listed]:not([data-listed~="{{ column.key }}"]) [data-column="{{ column.key }}"] { display: none; }
+{% endfor %}
+</style>
 <div class="card overflow-hidden">
   <div class="overflow-x-auto">
-    <table class="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-700">
+    <table data-columns-table data-hide="{{ hidden_columns | join(' ') }}" :data-hide="hidden.join(' ')"
+           class="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-700">
       <thead class="bg-slate-50 dark:bg-slate-800/60">
-        <tr>
-          {{ sort_header("Ticker", "ticker", "left") }}
-          {{ sort_header("Company", "name", "left") }}
-          {{ sort_header("Fiscal date", "fiscal_date") }}
-          {{ sort_header("Market cap", "market_cap") }}
-          {{ sort_header("Revenue", "revenue") }}
-          {{ sort_header("Op. income", "operating_income") }}
-          {{ sort_header("PE", "pe_ratio") }}
-          {{ sort_header("EV/OI", "ev_oi") }}
-          {{ sort_header("ROCE", "roce") }}
-          {{ sort_header("Net margin", "net_profit_margin") }}
-          {{ sort_header("5y share CAGR", "shares_buyback_cagr_5y") }}
-          <th scope="col" class="px-3 py-2.5 text-right font-medium text-slate-500 dark:text-slate-400">Seen</th>
+        <tr class="group/head">
+          <th scope="col" class="whitespace-nowrap px-3 pb-1 pt-2.5 align-top text-left font-medium text-slate-500 dark:text-slate-400">{{ sort_link_for(pinned_column) }}</th>
+          {% for column in columns %}{{ column_header(column) }}{% endfor %}
         </tr>
       </thead>
       <tbody class="divide-y divide-slate-100 dark:divide-slate-700/60">
         {% for row in rows %}
         <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30">
-          <td class="whitespace-nowrap px-3 py-2 font-mono text-xs font-semibold">
-            <a href="{{ url_for('metrics_detail_page', company_id=row.company_id) }}" class="text-brand-600 hover:underline dark:text-brand-400">{{ row.ticker }}</a>
-          </td>
-          <td class="max-w-xs truncate px-3 py-2" title="{{ row.name }}{% if row.industry %} — {{ row.industry }}{% endif %}">
-            {{ row.name }}
-            <span class="block truncate text-xs text-slate-400">{{ row.industry or "—" }} &middot; {{ row.stock_exchange_short_name }}</span>
-          </td>
-          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-slate-500 dark:text-slate-400">{{ row.fiscal_date }}</td>
-          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ row.market_cap | format_number }}</td>
-          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ row.revenue | format_number }}</td>
-          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums {{ 'text-rose-600 dark:text-rose-400' if row.operating_income is not none and row.operating_income < 0 }}">{{ row.operating_income | format_number }}</td>
-          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ row.pe_ratio | format_ratio }}</td>
-          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ row.ev_oi | format_ratio }}</td>
-          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ row.roce | format_ratio }}{% if row.roce is not none %}%{% endif %}</td>
-          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ row.net_profit_margin | format_ratio }}{% if row.net_profit_margin is not none %}%{% endif %}</td>
-          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums {{ 'text-emerald-600 dark:text-emerald-400' if row.shares_buyback_cagr_5y is not none and row.shares_buyback_cagr_5y < 0 }}">
-            {{ row.shares_buyback_cagr_5y | format_ratio }}{% if row.shares_buyback_cagr_5y is not none %}%{% endif %}
-          </td>
-          <td class="whitespace-nowrap px-3 py-2 text-right">
-            {% include "partials/seen_toggle.html" %}
-          </td>
+          {{ ticker_cell(row) }}
+          {% for column in columns %}{{ column_cell(column, row) }}{% endfor %}
         </tr>
         {% endfor %}
       </tbody>
@@ -192,18 +337,94 @@
   </div>
 </div>
 
+{#
+  The hidden columns, folded away under one line until opened: each beside
+  the tickers with its figures greyed, and a box on its header to tick it
+  back into the results. A column ticked back stays listed - ticked - while
+  the table is open, so a tick by mistake is undone where it was made.
+#}
+<div data-hidden-columns class="card mt-4 overflow-hidden" x-data="{ open: false, revealed: [] }" x-show="open || hidden.length"{% if not hidden_columns %} style="display: none"{% endif %}>
+  <button type="button" @click="open = !open; if (!open) revealed = []" :aria-expanded="open" aria-expanded="false"
+          class="flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-left text-sm font-semibold text-slate-500 transition-colors hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100">
+    {{ m.icon("eye-off", "h-4 w-4") }}
+    <span>Hidden columns</span>
+    <span class="rounded-full bg-slate-100 px-1.5 text-xs tabular-nums text-slate-600 dark:bg-slate-700 dark:text-slate-300"
+          x-text="hidden.length">{{ hidden_columns | length }}</span>
+    <span class="inline-flex transition-transform" :class="open && 'rotate-180'">{{ m.icon("chevron-down", "h-4 w-4") }}</span>
+  </button>
+  <div x-show="open" style="display: none" class="overflow-x-auto border-t border-slate-200 dark:border-slate-700">
+    {# As wide as its columns: two of them spread across the card would sit a screen apart. #}
+    <table data-columns-table data-listed="{{ hidden_columns | join(' ') }}" :data-listed="[...hidden, ...revealed].join(' ')"
+           class="divide-y divide-slate-200 text-sm dark:divide-slate-700">
+      <thead class="bg-slate-50 dark:bg-slate-800/60">
+        <tr>
+          <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-left font-medium text-slate-500 dark:text-slate-400">{{ pinned_column.label }}</th>
+          {% for column in columns %}
+          <th scope="col" data-column="{{ column.key }}" class="whitespace-nowrap px-3 py-2.5 text-{{ column.align }} font-medium text-slate-500 dark:text-slate-400">
+            <label class="inline-flex cursor-pointer items-center gap-2">
+              <input type="checkbox" :checked="!isHidden('{{ column.key }}')" aria-label="Show {{ column.label }} in the results"
+                     @change="if ($event.target.checked && !revealed.includes('{{ column.key }}')) revealed.push('{{ column.key }}'); setHidden('{{ column.key }}', !$event.target.checked)"
+                     class="h-4 w-4 cursor-pointer accent-brand-600">
+              {{ column.label }}
+            </label>
+          </th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100 dark:divide-slate-700/60">
+        {% for row in rows %}
+        <tr>
+          {{ ticker_cell(row) }}
+          {% for column in columns %}{{ column_cell(column, row, muted=true) }}{% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{#
+  Pages: the arrows a page at a time, a link to the first and last pages and
+  to the two either side of this one, and a box to jump to any page - a plain
+  GET carrying every filter and the sort along with it.
+#}
 {% if total_pages > 1 %}
-<nav class="mt-4 flex items-center justify-center gap-2">
-  <a class="group/tip relative btn-icon {{ 'pointer-events-none opacity-40' if page <= 1 }}" href="?{{ page_link(page - 1) }}" aria-label="Previous page">
-    {{ m.icon("arrow-left", "h-5 w-5") }}{{ m.hover_tip("Previous page", side="top") }}
-  </a>
-  <span class="text-sm tabular-nums text-slate-500 dark:text-slate-400">{{ page }} / {{ total_pages }}</span>
-  <a class="group/tip relative btn-icon {{ 'pointer-events-none opacity-40' if page >= total_pages }}" href="?{{ page_link(page + 1) }}" aria-label="Next page">
-    {{ m.icon("arrow-right", "h-5 w-5") }}{{ m.hover_tip("Next page", side="top") }}
-  </a>
+<nav aria-label="Pages" class="mt-4 flex flex-wrap items-center justify-center gap-x-6 gap-y-3">
+  <div class="flex items-center gap-1">
+    <a class="group/tip relative btn-icon {{ 'pointer-events-none opacity-40' if page <= 1 }}" href="?{{ page_link(page - 1) }}" aria-label="Previous page">
+      {{ m.icon("arrow-left", "h-5 w-5") }}{{ m.hover_tip("Previous page", side="top") }}
+    </a>
+    {% for number in page_numbers %}
+    {% if number is none %}
+    <span class="px-1 text-sm text-slate-400 dark:text-slate-500" aria-hidden="true">&hellip;</span>
+    {% elif number == page %}
+    <span aria-current="page"
+          class="inline-flex h-9 min-w-9 items-center justify-center rounded-lg bg-brand-600 px-2 text-sm font-semibold tabular-nums text-white">{{ number }}</span>
+    {% else %}
+    <a href="?{{ page_link(number) }}" aria-label="Page {{ number }}"
+       class="inline-flex h-9 min-w-9 items-center justify-center rounded-lg px-2 text-sm font-medium tabular-nums text-slate-600 transition-colors hover:bg-slate-100 hover:text-brand-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 dark:text-slate-300 dark:hover:bg-slate-700/60 dark:hover:text-brand-300">{{ number }}</a>
+    {% endif %}
+    {% endfor %}
+    <a class="group/tip relative btn-icon {{ 'pointer-events-none opacity-40' if page >= total_pages }}" href="?{{ page_link(page + 1) }}" aria-label="Next page">
+      {{ m.icon("arrow-right", "h-5 w-5") }}{{ m.hover_tip("Next page", side="top") }}
+    </a>
+  </div>
+  <form method="get" action="{{ url_for('screener_page') }}" class="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
+    {% for key, value in page_jump_fields %}
+    <input type="hidden" name="{{ key }}" value="{{ value }}">
+    {% endfor %}
+    <input type="hidden" name="searched" value="true">
+    <label for="page-jump">Go to page</label>
+    <input id="page-jump" type="number" name="page" min="1" max="{{ total_pages }}" step="1" value="{{ page }}" required
+           @focus="$el.select()"
+           class="field-input w-20 py-1.5 text-center tabular-nums">
+    <span class="tabular-nums">of {{ total_pages | format_number }}</span>
+    <button type="submit" class="btn-secondary px-3 py-1.5">Go</button>
+  </form>
 </nav>
 {% endif %}
 {% endif %}
+</div>
 
 {% elif not error %}
 <div class="card flex items-center gap-3 p-6 text-sm text-slate-500 dark:text-slate-400">
@@ -211,4 +432,9 @@
   <span>Set your filters above and hit Search.</span>
 </div>
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/screener-columns.js"></script>
+<script src="/static/js/industry-search.js"></script>
 {% endblock %}

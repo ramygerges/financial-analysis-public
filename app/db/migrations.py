@@ -246,6 +246,7 @@ PROBES = {
     "011_add_analysis_verdict.sql": lambda i: _has_column(i, "analyses", "verdict"),
     "012_add_analysis_eli5_thesis.sql": lambda i: _has_column(i, "analyses", "thesis_eli5"),
     "013_add_consolidated_row_visibility.sql": lambda i: _has_tables(i, "consolidated_row_visibility"),
+    "014_add_screener_columns.sql": lambda i: _has_tables(i, "screener_column_order", "screener_column_visibility"),
 }
 
 
