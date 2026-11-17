@@ -20,7 +20,14 @@ from pathlib import Path
 import pytest
 
 from app.services.fmp_parsing import parse_balance_sheet, parse_cash_flow_statement, parse_income_statement
-from app.services.yahoo_client import BALANCE_FIELDS, CASH_FLOW_FIELDS, INCOME_FIELDS, _derive_missing, _prefix
+from app.services.yahoo_client import (
+    _OTHER_CURRENT_PREFIX,
+    BALANCE_FIELDS,
+    CASH_FLOW_FIELDS,
+    INCOME_FIELDS,
+    _derive_missing,
+    _prefix,
+)
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "yahoo_lever_style_1346hk.json").read_text())
 FMP_INCOME = {row["date"]: row for row in FIXTURE["fmp_income"]}
@@ -130,6 +137,20 @@ class TestDerivedFields:
         row = {"cashAndCashEquivalents": 100.0}
         _derive_missing(row)
         assert row["cashAndShortTermInvestments"] == 100.0
+
+    def test_itemised_other_current_assets_are_summed(self):
+        """GM.MI FY2025: tax and other receivables, the 2,443,893 that left current assets short."""
+        row = {
+            f"{_OTHER_CURRENT_PREFIX}TaxesReceivable": 1_669_003.0,
+            f"{_OTHER_CURRENT_PREFIX}OtherReceivables": 774_890.0,
+        }
+        _derive_missing(row)
+        assert row == {"otherCurrentAssets": 2_443_893.0}
+
+    def test_no_itemised_other_current_assets_leaves_the_field_unset(self):
+        row = {"cashAndCashEquivalents": 100.0}
+        _derive_missing(row)
+        assert "otherCurrentAssets" not in row
 
     def test_free_cash_flow_falls_back_to_ocf_less_capex(self):
         row = {"operatingCashFlow": 100.0, "capitalExpenditure": -30.0}

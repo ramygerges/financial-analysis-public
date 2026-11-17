@@ -43,6 +43,10 @@ FALLBACK_BY_SUFFIX = {
     "KQ": (DART,),           # KOSDAQ - FMP carries 448 of ~1,700 listings
     "KS": (DART,),           # KOSPI
     "HK": (HKEX, YAHOO),     # Hong Kong
+    # Borsa Italiana. Unlike Hong Kong this one IS a coverage gap: FMP has no
+    # profile or statements at all for some Euronext Growth Milan listings -
+    # GM.MI (Gentili Mosconi) among them - while Yahoo serves four years.
+    "MI": (YAHOO,),
 }
 
 # Retained for `suggestion_for`, and derived from the map above so the two can't

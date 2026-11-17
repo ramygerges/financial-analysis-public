@@ -97,6 +97,27 @@ BALANCE_FIELDS = {
     "LongTermDebt": "longTermDebt",
 }
 
+# Current assets Yahoo itemises that none of the mapped components above covers.
+# They are SUMMED into `otherCurrentAssets`, which is where FMP puts them; left
+# out, GM.MI's current assets reconciled 5-11% short every year - exactly its
+# tax and other receivables. Each is a leaf: AccountsReceivable is their sibling
+# under Receivables, and neither Receivables nor CurrentAssets, the totals they
+# roll into, is summed alongside them.
+OTHER_CURRENT_ASSET_FIELDS = (
+    "OtherReceivables",
+    "TaxesReceivable",
+    "NotesReceivable",
+    "LoansReceivable",
+    "AccruedInterestReceivable",
+    "DuefromRelatedPartiesCurrent",
+    "PrepaidAssets",
+    "AssetsHeldForSaleCurrent",
+    "HedgingAssetsCurrent",
+    "OtherCurrentAssets",
+)
+# Held under this prefix until `_derive_missing` sums them, and never stored.
+_OTHER_CURRENT_PREFIX = "_otherCurrent:"
+
 CASH_FLOW_FIELDS = {
     "OperatingCashFlow": "operatingCashFlow",
     "FreeCashFlow": "freeCashFlow",
@@ -245,7 +266,12 @@ class YahooClient:
             return self._statements[key]
 
         prefix = _prefix(period)
-        wanted = {**INCOME_FIELDS, **BALANCE_FIELDS, **CASH_FLOW_FIELDS}
+        wanted = {
+            **INCOME_FIELDS,
+            **BALANCE_FIELDS,
+            **CASH_FLOW_FIELDS,
+            **{field: f"{_OTHER_CURRENT_PREFIX}{field}" for field in OTHER_CURRENT_ASSET_FIELDS},
+        }
         payload = await self._get(
             f"{TIMESERIES_URL}/{ticker}",
             {
@@ -519,7 +545,13 @@ class YahooClient:
         return derived_metrics.market_cap_from_price(close * rate, shares)
 
 
-_DERIVED_KEYS = {"grossProfitRatio", "operatingIncomeRatio", "netIncomeRatio", "cashAndShortTermInvestments"}
+_DERIVED_KEYS = {
+    "grossProfitRatio",
+    "operatingIncomeRatio",
+    "netIncomeRatio",
+    "cashAndShortTermInvestments",
+    "otherCurrentAssets",
+}
 
 
 def _parse_date(value) -> Date | None:
@@ -545,6 +577,10 @@ def _derive_missing(row: dict) -> None:
         row["cashAndShortTermInvestments"] = (row.get("cashAndCashEquivalents") or 0) + (
             row.get("shortTermInvestments") or 0
         )
+
+    others = [row.pop(key) for key in [k for k in row if k.startswith(_OTHER_CURRENT_PREFIX)]]
+    if others:
+        row["otherCurrentAssets"] = sum(others)
 
     if row.get("goodwill") is not None:
         row["goodwillAndIntangibleAssets"] = row["goodwill"]
