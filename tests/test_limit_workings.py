@@ -1,0 +1,424 @@
+"""
+How Consolidated Analysis' limit prices, and the percentages under them, were
+worked out - the workings a cell opens when the pointer rests on it.
+
+The fixtures' figures, as in test_price_gaps.py: operating cash flow 28M, D&A
+5M, capex 6M, 10M diluted shares, operating income 30M, market cap 600M and
+enterprise value 650M - limit prices of 18.00, 21.00 and 19.38. What matters
+most is that the steps end on the figure the table shows, and the percentage
+on the one under it, so most of these hold the workings to the table.
+"""
+
+import random
+from datetime import date
+
+import pytest
+
+from app.services.consolidated_analysis import (
+    LIMIT_PRICE_COLUMNS,
+    _format_large_number,
+    LimitPrice,
+    StatementBundle,
+    calculate_row,
+    limit_prices,
+)
+from app.services.limit_workings import (
+    NOT_A_PRICE,
+    Step,
+    against_todays_price,
+    against_year_end_close,
+    build_limit_workings,
+    limit_workings,
+)
+from app.services.price_gap import Close, PriceBasis, describe
+from tests.fixtures.sample_data import (
+    make_balance_sheet,
+    make_cash_flow_statement,
+    make_financial_metrics,
+    make_income_statement,
+)
+
+COMPANY_ID = 1
+DAY = date(2024, 12, 31)
+
+
+def bundle(income=None, cashflow=None, metrics=None, balance=None, *, without=()):
+    """
+    The fixtures' figures, in CNY, less any statement named in `without`. Their
+    balance sheet has cash and equivalents of 30M and no debt.
+    """
+    return StatementBundle(
+        income_statement=None if "income" in without else make_income_statement(COMPANY_ID, DAY, **{"currency": "CNY", **(income or {})}),
+        balance_sheet=None if "balance" in without else make_balance_sheet(COMPANY_ID, DAY, **(balance or {})),
+        cash_flow=None if "cashflow" in without else make_cash_flow_statement(COMPANY_ID, DAY, **{"currency": "CNY", **(cashflow or {})}),
+        financial_metrics=None if "metrics" in without else make_financial_metrics(COMPANY_ID, DAY, **(metrics or {})),
+    )
+
+
+def lines(workings):
+    return [(step.op, step.label, step.value) for step in workings.steps]
+
+
+def step(workings, label):
+    """The first step with this label."""
+    return next(found for found in workings.steps if found.label == label)
+
+
+# ------------------------------------------------------------ the limit price
+
+
+class TestTheLimitPrice:
+    def test_fcf_is_eight_years_of_free_cash_flow_per_share(self):
+        fcf = limit_workings(bundle())["Limit Price FCF DAxCapex"]
+        assert (fcf.metric, fcf.date) == ("Limit Price FCF DAxCapex", "2024-12-31")
+        assert lines(fcf) == [
+            ("", "Operating cash flow", "28.00M"),
+            ("−", "Average of D&A and capex", "5.50M"),
+            ("=", "Free cash flow", "22.50M"),
+            ("×", "Years", "8"),
+            ("÷", "Diluted shares", "10.00M"),
+            ("=", "Limit price", "CNY 18.00"),
+        ]
+        # Capex is negative in the statement: both are taken as they are spent.
+        assert fcf.steps[1].note == "(D&A 5.00M + capex 6.00M) ÷ 2"
+        assert fcf.missing == fcf.footnote == ""
+
+    def test_oi_mcap_scales_the_price_to_seven_times_operating_income(self):
+        mcap = limit_workings(bundle())["Limit Price OI MCAP"]
+        assert lines(mcap) == [
+            ("", "Market cap", "600.00M"),
+            ("÷", "Diluted shares", "10.00M"),
+            ("=", "Price", "60.00"),
+            ("×", "Target MC/OI", "7×"),
+            ("÷", "MC/OI", "20.00×"),
+            ("=", "Limit price", "CNY 21.00"),
+        ]
+        assert mcap.steps[4].note == "Market cap 600.00M ÷ operating income 30.00M"
+        assert mcap.summary == "The price at which market cap would be seven times operating income."
+
+    def test_oi_ev_builds_the_enterprise_value_then_scales_the_price_by_seven_over_ev_to_oi(self):
+        """600M market cap, 80M of debt and 30M of cash: the 650M enterprise value stored."""
+        ev = limit_workings(bundle(balance={"total_debt": 80_000_000}))["Limit Price OI EV"]
+        assert lines(ev) == [
+            ("", "Market cap", "600.00M"),
+            ("+", "Total debt", "80.00M"),
+            ("−", "Cash & equivalents", "30.00M"),
+            ("=", "Enterprise value", "650.00M"),
+            ("÷", "Operating income", "30.00M"),
+            ("=", "EV/OI", "21.67×"),
+            ("", "Market cap", "600.00M"),
+            ("÷", "Diluted shares", "10.00M"),
+            ("=", "Price", "60.00"),
+            ("×", "Target EV/OI", "7×"),
+            ("÷", "EV/OI", "21.67×"),
+            ("=", "Limit price", "CNY 19.38"),
+        ]
+        assert ev.summary == "The price at which enterprise value would be seven times operating income."
+
+    def test_an_enterprise_value_that_is_not_the_sum_of_its_lines_says_by_how_much(self):
+        """About 3% of FMP's: it still ends on the stored figure, the one the formula divides by."""
+        ev = limit_workings(bundle(balance={"total_debt": 90_000_000}))["Limit Price OI EV"]
+        assert lines(ev)[:5] == [
+            ("", "Market cap", "600.00M"),
+            ("+", "Total debt", "90.00M"),
+            ("−", "Cash & equivalents", "30.00M"),
+            ("−", "Other", "10.00M"),
+            ("=", "Enterprise value", "650.00M"),
+        ]
+        assert ev.steps[3].note == "In the reported enterprise value, beyond the balance sheet's debt and cash"
+        assert ev.steps[-1].value == "CNY 19.38"
+
+    def test_a_difference_too_small_to_show_is_left_out(self):
+        """As ABEV's 2021 is, 62K on 157.85B either way: here 2K on 650.00M."""
+        ev = limit_workings(bundle(balance={"total_debt": 80_002_000}))["Limit Price OI EV"]
+        assert [label for _, label, _ in lines(ev)[:4]] == ["Market cap", "Total debt", "Cash & equivalents", "Enterprise value"]
+
+    def test_a_balance_sheet_with_only_net_debt_adds_that(self):
+        net_cash = limit_workings(bundle(balance={"net_debt": -20_000_000}, metrics={"enterprise_value": 580_000_000}))
+        assert lines(net_cash["Limit Price OI EV"])[:3] == [
+            ("", "Market cap", "600.00M"),
+            ("−", "Net cash", "20.00M"),
+            ("=", "Enterprise value", "580.00M"),
+        ]
+        net_debt = limit_workings(bundle(balance={"net_debt": 50_000_000}))
+        assert lines(net_debt["Limit Price OI EV"])[1] == ("+", "Net debt", "50.00M")
+
+    def test_with_nothing_to_build_it_from_it_is_shown_as_reported(self):
+        no_debt = limit_workings(bundle())["Limit Price OI EV"]
+        assert no_debt.steps[0] == Step(
+            "", "Enterprise value", "650.00M", "As reported: this date has no debt on its balance sheet to build it from"
+        )
+        assert lines(no_debt)[1:3] == [("÷", "Operating income", "30.00M"), ("=", "EV/OI", "21.67×")]
+        no_balance_sheet = limit_workings(bundle(without=("balance",)))["Limit Price OI EV"]
+        assert no_balance_sheet.steps[0].note == "As reported: this date has no balance sheet to build it from"
+
+    def test_each_ends_in_the_currency_its_money_was_reported_in(self):
+        workings = limit_workings(bundle(income={"currency": "HKD"}))
+        assert workings["Limit Price FCF DAxCapex"].steps[-1].value == "CNY 18.00"
+        assert workings["Limit Price OI MCAP"].steps[-1].value == "HKD 21.00"
+
+    def test_the_steps_end_on_the_tables_own_figure_whatever_the_inputs(self):
+        """Across zeros, negatives and gaps: the figure the cell shows, or no steps where it says N/A."""
+        rng = random.Random(20261116)
+
+        def maybe(value):
+            return rng.choice([value, None, 0, -value])
+
+        for _ in range(400):
+            case = StatementBundle(
+                income_statement=make_income_statement(
+                    COMPANY_ID,
+                    DAY,
+                    operating_income=maybe(rng.randint(1, 10**9)),
+                    weighted_average_shs_out_dil=rng.choice([None, 0, 1, 10**7]),
+                )
+                if rng.random() > 0.15
+                else None,
+                cash_flow=make_cash_flow_statement(
+                    COMPANY_ID,
+                    DAY,
+                    operating_cash_flow=maybe(rng.randint(1, 10**9)),
+                    depreciation_and_amortization=maybe(rng.randint(1, 10**8)),
+                    capital_expenditure=maybe(-rng.randint(1, 10**8)),
+                )
+                if rng.random() > 0.15
+                else None,
+                financial_metrics=make_financial_metrics(
+                    COMPANY_ID,
+                    DAY,
+                    market_cap=maybe(rng.randint(1, 10**11)),
+                    enterprise_value=maybe(rng.randint(1, 10**11)),
+                )
+                if rng.random() > 0.15
+                else None,
+            )
+            if not any([case.income_statement, case.cash_flow, case.financial_metrics]):
+                continue
+            multiplier = rng.choice([None, 2.5])
+            row = calculate_row(case, [], multiplier)
+            workings = limit_workings(case, multiplier)
+            for column in LIMIT_PRICE_COLUMNS:
+                explained = workings[column]
+                if row[column] == "N/A":
+                    assert explained.steps == () and explained.missing.startswith("Not worked out"), (column, case)
+                else:
+                    assert explained.steps[-1].value.split(" ")[-1] == row[column], (column, case)
+                    assert explained.missing == ""
+
+    def test_the_price_on_the_way_is_the_tables_price_row(self):
+        case = bundle(metrics={"market_cap": 612_345_678})
+        assert step(limit_workings(case)["Limit Price OI EV"], "Price").value == calculate_row(case, [], None)["Price"]
+
+    def test_with_a_multiplier_the_money_is_multiplied_and_the_percentage_said_to_be_as_reported(self):
+        workings = limit_workings(bundle(), 2.0)
+        fcf = workings["Limit Price FCF DAxCapex"]
+        assert lines(fcf)[0] == ("", "Operating cash flow", "56.00M")
+        # Shares are a count: not multiplied. The figure has no currency: the multiplier made it another.
+        assert lines(fcf)[-2:] == [("÷", "Diluted shares", "10.00M"), ("=", "Limit price", "36.00")]
+        assert fcf.footnote == (
+            "Money figures are ×2, the currency multiplier, as in the rest of the table."
+            " The percentage is measured on the limit price as reported, CNY 18.00."
+        )
+        # A ratio of two money figures is the same either way.
+        assert step(workings["Limit Price OI EV"], "EV/OI").value == "21.67×"
+
+    def test_with_a_multiplier_the_enterprise_value_is_built_from_multiplied_figures(self):
+        ev = limit_workings(bundle(balance={"total_debt": 80_000_000}), 2.0)["Limit Price OI EV"]
+        assert [value for _, _, value in lines(ev)[:4]] == ["1.20B", "160.00M", "60.00M", "1.30B"]
+
+    def test_the_enterprise_value_and_its_multiple_are_the_tables_own(self):
+        """The sum ends on the table's Enterprise Value and EV/OI, whatever the balance sheet holds."""
+        rng = random.Random(20261118)
+        for _ in range(300):
+            market_cap = rng.randint(10**6, 10**11)
+            balance = {
+                "total_debt": rng.choice([None, 0, rng.randint(1, 10**10)]),
+                "net_debt": rng.choice([None, rng.randint(-10**10, 10**10)]),
+                "cash_and_cash_equivalents": rng.choice([None, rng.randint(0, 10**10)]),
+            }
+            debt, cash = balance["total_debt"], balance["cash_and_cash_equivalents"]
+            # Mostly the sum of its lines, as FMP's are; sometimes not.
+            consistent = market_cap + debt - (cash or 0) if debt is not None else market_cap + (balance["net_debt"] or 0)
+            enterprise_value = rng.choice([consistent, consistent, rng.randint(1, 10**11)])
+            if enterprise_value <= 0:
+                continue
+            case = bundle(metrics={"market_cap": market_cap, "enterprise_value": enterprise_value}, balance=balance)
+            multiplier = rng.choice([None, 0.5])
+            row = calculate_row(case, [], multiplier)
+            ev = limit_workings(case, multiplier)["Limit Price OI EV"]
+            assert step(ev, "Enterprise value").value == row["Enterprise Value"], (balance, enterprise_value)
+            assert step(ev, "EV/OI").value == row["EV/OI <= 7"] + "×"
+            # An "Other" line exactly when there are lines to build from and they
+            # don't come to it - as far as the figures shown can tell.
+            built_up = debt is not None or balance["net_debt"] is not None
+            shown = [_format_large_number(amount * (multiplier or 1)) for amount in (consistent, enterprise_value)]
+            assert ("Other" in [found.label for found in ev.steps]) == (built_up and shown[0] != shown[1])
+
+    def test_a_quarter_is_eight_quarters_and_has_no_percentage_to_mention(self):
+        workings = limit_workings(bundle(), 2.0, period="quarter")
+        fcf = workings["Limit Price FCF DAxCapex"]
+        assert fcf.summary.startswith("Eight quarters of free cash flow")
+        assert ("×", "Quarters", "8") in lines(fcf)
+        assert "percentage" not in fcf.footnote
+
+    @pytest.mark.parametrize(
+        "case, column, missing",
+        [
+            (bundle(without=("cashflow",)), "Limit Price FCF DAxCapex", "cash flow statement"),
+            # A DART filer's cash flow statement, which does not itemise D&A.
+            (bundle(cashflow={"depreciation_and_amortization": None}), "Limit Price FCF DAxCapex", "D&A"),
+            (bundle(cashflow={"operating_cash_flow": None}, income={"weighted_average_shs_out_dil": None}),
+             "Limit Price FCF DAxCapex", "operating cash flow or diluted share count"),
+            (bundle(without=("metrics",)), "Limit Price OI MCAP", "market cap"),
+            (bundle(without=("metrics",)), "Limit Price OI EV", "market cap or enterprise value"),
+            (bundle(metrics={"enterprise_value": 0}), "Limit Price OI EV", "enterprise value"),
+            (bundle(income={"operating_income": None}, metrics={"market_cap": None}),
+             "Limit Price OI MCAP", "market cap or operating income"),
+            (bundle(without=("income",)), "Limit Price OI EV", "diluted share count or operating income"),
+        ],
+    )
+    def test_without_a_figure_it_says_which_is_missing(self, case, column, missing):
+        explained = limit_workings(case)[column]
+        assert explained.steps == ()
+        assert explained.missing == f"Not worked out: this date has no {missing}."
+
+    def test_three_names_are_listed_with_commas(self):
+        explained = limit_workings(bundle(without=("income", "metrics")))["Limit Price OI EV"]
+        assert explained.missing == "Not worked out: this date has no market cap, diluted share count, operating income or enterprise value."
+
+    def test_build_covers_the_dates_the_table_shows(self):
+        days = [date(year, 12, 31) for year in (2022, 2023, 2024)]
+        workings = build_limit_workings(
+            [make_income_statement(COMPANY_ID, day) for day in days],
+            [],
+            [make_cash_flow_statement(COMPANY_ID, day) for day in days[1:]],
+            [],
+            from_date=date(2023, 1, 1),
+        )
+        assert list(workings) == ["2023-12-31", "2024-12-31"]
+        assert set(workings["2023-12-31"]) == set(LIMIT_PRICE_COLUMNS)
+
+    def test_as_data_is_plain_for_the_page(self):
+        data = limit_workings(bundle())["Limit Price OI MCAP"].as_data()
+        assert data["steps"][0] == {"op": "", "label": "Market cap", "value": "600.00M", "note": ""}
+        assert set(data) == {"metric", "date", "summary", "steps", "missing", "footnote"}
+
+
+# ------------------------------------------------------------- the percentage
+
+TODAY = date(2026, 9, 21)
+POP_MART = PriceBasis(price=16.0, currency="HKD", latest=16.0, latest_date=TODAY, rates={"CNY": 0.9})
+
+
+class TestThePercentage:
+    def test_todays_price_is_brought_into_the_limit_prices_currency_and_measured(self):
+        explained = against_todays_price(LimitPrice(18.0, "CNY"), POP_MART)
+        assert explained.heading == "Against today's price"
+        assert explained.steps == (
+            Step("", "Today's price", "HKD 16.00", "Yahoo's latest, 21 Sep 2026"),
+            Step("×", "HKD to CNY", "0.9", "Yahoo's latest rate"),
+            Step("=", "In CNY", "CNY 14.40"),
+            Step("=", "Below the limit price", "20.0%", "(18.00 − 14.40) ÷ 18.00"),
+        )
+        assert (explained.verdict, explained.undervalued) == ("20% undervalued", True)
+
+    def test_a_typed_price_is_yours_and_one_above_the_limit_is_overvalued(self):
+        basis = PriceBasis(price=24.0, currency="HKD", typed=True, latest=16.0, latest_date=TODAY, rates={"CNY": 0.9})
+        explained = against_todays_price(LimitPrice(18.0, "CNY"), basis)
+        assert explained.heading == "Against your price"
+        assert explained.steps[0] == Step("", "Your price", "HKD 24.00")
+        assert explained.steps[-1] == Step("=", "Above the limit price", "20.0%", "(18.00 − 21.60) ÷ 18.00")
+        assert (explained.verdict, explained.undervalued) == ("20% overvalued", False)
+
+    def test_a_price_typed_in_the_limit_prices_currency_is_shown_as_typed(self):
+        """CNY 21.60 typed is held as HKD 24.00 at 0.9 - but shown as the CNY 21.60 it was."""
+        basis = PriceBasis(price=24.0, currency="HKD", typed=True, latest=16.0, latest_date=TODAY, rates={"CNY": 0.9})
+        explained = against_todays_price(LimitPrice(18.0, "CNY"), basis, typed_currency="CNY")
+        assert explained.steps == (
+            Step("", "Your price", "CNY 21.60"),
+            Step("=", "Above the limit price", "20.0%", "(18.00 − 21.60) ÷ 18.00"),
+        )
+        # A limit price in another currency still takes it the long way.
+        other = against_todays_price(LimitPrice(18.0, "USD"), PriceBasis(
+            price=24.0, currency="HKD", typed=True, rates={"CNY": 0.9, "USD": 0.13}), typed_currency="CNY")
+        assert other.steps[0] == Step("", "Your price", "HKD 24.00")
+
+    def test_one_currency_needs_no_conversion(self):
+        basis = PriceBasis(price=15.0, currency="USD", latest=15.0, latest_date=TODAY, rates={"USD": 1.0})
+        explained = against_todays_price(LimitPrice(18.0, "USD"), basis)
+        assert [step.label for step in explained.steps] == ["Today's price", "Below the limit price"]
+        assert explained.verdict == "17% undervalued"
+
+    def test_an_earlier_year_is_measured_against_its_close_at_that_days_rate(self):
+        close = Close(day=date(2023, 12, 29), price=12.0, currency="HKD", rates={"CNY": 0.95})
+        explained = against_year_end_close(LimitPrice(18.0, "CNY"), close)
+        assert explained.heading == "Against the year-end close"
+        assert explained.steps[:3] == (
+            Step("", "Close on 29 Dec 2023", "HKD 12.00"),
+            Step("×", "HKD to CNY", "0.95", "Yahoo's rate on 29 Dec 2023"),
+            Step("=", "In CNY", "CNY 11.40"),
+        )
+        assert explained.verdict == "37% undervalued"
+
+    def test_pence_are_made_pounds_before_anything_else(self):
+        close = Close(day=date(2023, 12, 29), price=1500.0, currency="GBp", rates={"USD": 1.25})
+        explained = against_year_end_close(LimitPrice(20.0, "USD"), close)
+        assert [(step.op, step.label, step.value) for step in explained.steps[:5]] == [
+            ("", "Close on 29 Dec 2023", "GBp 1,500.00"),
+            ("÷", "GBp per GBP", "100"),
+            ("=", "In GBP", "GBP 15.00"),
+            ("×", "GBP to USD", "1.25"),
+            ("=", "In USD", "USD 18.75"),
+        ]
+        assert explained.verdict == "6% undervalued"
+
+    def test_a_penny_price_keeps_four_figures(self):
+        basis = PriceBasis(price=1.33, currency="HKD", latest=1.33, latest_date=TODAY, rates={"USD": 0.1275})
+        explained = against_todays_price(LimitPrice(0.19123, "USD"), basis)
+        assert explained.steps[2].value == "USD 0.1696"
+        assert explained.steps[-1].note == "(0.1912 − 0.1696) ÷ 0.1912"
+
+    def test_without_a_rate_it_gets_as_far_as_it_can_and_says_why(self):
+        basis = PriceBasis(price=16.0, currency="HKD", latest=16.0, latest_date=TODAY, rates={"CNY": None})
+        explained = against_todays_price(LimitPrice(18.0, "CNY"), basis)
+        assert [step.label for step in explained.steps] == ["Today's price"]
+        assert explained.missing == "Yahoo has no HKD to CNY rate, so the price can't be brought into CNY."
+        assert explained.verdict == ""
+
+    def test_a_limit_price_of_zero_or_less_is_not_measured(self):
+        assert against_todays_price(LimitPrice(-4.0, "CNY"), POP_MART).missing == NOT_A_PRICE
+        assert against_year_end_close(LimitPrice(0.0, "CNY"), None).missing == NOT_A_PRICE
+
+    def test_without_a_limit_price_there_is_nothing_to_add(self):
+        """Its own workings already say what it lacked."""
+        assert against_todays_price(LimitPrice(None, "CNY"), POP_MART) is None
+        assert against_year_end_close(LimitPrice(None, "CNY"), None) is None
+
+    def test_without_a_price_it_says_why(self):
+        nothing = PriceBasis(price=None, currency="HKD")
+        assert against_todays_price(LimitPrice(18.0, "CNY"), nothing).missing == (
+            "Yahoo has no price for this stock. Type one in above the table."
+        )
+        refused = PriceBasis(price=None, currency="HKD", notice="A price has to be more than zero.")
+        assert against_todays_price(LimitPrice(18.0, "CNY"), refused).missing == "A price has to be more than zero."
+        assert against_year_end_close(LimitPrice(18.0, "CNY"), None).missing == (
+            "Yahoo has no close near this year end to measure it against."
+        )
+
+    def test_the_verdict_is_the_cells_whatever_the_price(self):
+        """The cell's percentage is PriceBasis.gap's - the workings must come to the same."""
+        rng = random.Random(20261117)
+        for _ in range(300):
+            currency = rng.choice(["HKD", "GBp", "CNY"])
+            basis = PriceBasis(
+                price=rng.uniform(0.01, 500),
+                currency=currency,
+                latest_date=TODAY,
+                rates={"CNY": rng.choice([None, rng.uniform(0.05, 10)]), "GBP": 1.0 if currency == "GBp" else 0.1},
+            )
+            limit = LimitPrice(rng.choice([None, rng.uniform(-50, 500)]), rng.choice(["CNY", "GBP"]))
+            explained = against_todays_price(limit, basis)
+            if limit.value is None:
+                assert explained is None
+            else:
+                assert explained.verdict == describe(basis.gap(limit.value, limit.currency)), (limit, basis)

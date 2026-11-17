@@ -35,6 +35,7 @@ from app.services.consolidated_analysis import (
     order_to_store,
     view_metrics,
 )
+from app.services.limit_workings import against_todays_price, against_year_end_close, build_limit_workings
 from app.templating import templates
 
 router = APIRouter()
@@ -111,6 +112,9 @@ def consolidated_analysis_page(
         "view_metrics": {name: list(view_metrics(name)) for name in VIEWS},
         "non_monetary_columns": NON_MONETARY_COLUMNS,
         "limit_columns": LIMIT_PRICE_COLUMNS,
+        # How each limit price was worked out, by fiscal date then column - the
+        # workings a limit price's cell opens when the pointer rests on it.
+        "limit_workings": {},
         "latest_fiscal_date": None,
         "statements_currency": None,
         # names the shared partials/fiscal_date_fields.html partial expects
@@ -136,6 +140,13 @@ def consolidated_analysis_page(
             statements = _load_statements(conn, company, context["period"])
             context["rows"] = build_consolidated_rows(
                 *statements, from_date=from_date, to_date=to_date, conversion_multiplier=conversion_multiplier
+            )
+            context["limit_workings"] = build_limit_workings(
+                *statements,
+                from_date=from_date,
+                to_date=to_date,
+                conversion_multiplier=conversion_multiplier,
+                period=context["period"],
             )
             context["statements_currency"] = _statements_currency(statements)
 
@@ -169,6 +180,9 @@ async def consolidated_price_gaps_fragment(
     rate: its figures were what the market had to go on then, and judging them
     by today's price would credit them with everything that came after.
 
+    Each slot also carries how its percentage was reached (limit_workings),
+    for the workings its cell opens when the pointer rests on it.
+
     Its own request, so the table never waits on Yahoo - the Compare Stocks
     arrangement - and a changed price recomputes these alone, not the page.
     Annual only: the limit prices multiply a year's cash flow or operating
@@ -198,6 +212,17 @@ async def consolidated_price_gaps_fragment(
         year_ends=[date.fromisoformat(day) for day in limit_prices if day != latest_date],
     )
     closes = {day.isoformat(): close for day, close in basis.closes.items()}
+    workings = {
+        day: {
+            column: (
+                against_todays_price(limit, basis, statements_currency if in_statements_currency else None)
+                if day == latest_date
+                else against_year_end_close(limit, closes.get(day))
+            )
+            for column, limit in prices.items()
+        }
+        for day, prices in limit_prices.items()
+    }
 
     context = {
         "basis": basis,
@@ -206,6 +231,7 @@ async def consolidated_price_gaps_fragment(
         "limit_columns": LIMIT_PRICE_COLUMNS,
         "latest_date": latest_date,
         "closes": closes,
+        "workings": workings,
         "statements_currency": statements_currency,
     }
     return templates.TemplateResponse(request, "partials/price_gaps.html", context)

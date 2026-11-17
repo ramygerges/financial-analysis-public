@@ -18,6 +18,7 @@ the network, and these put prices and rates in its place.
 """
 
 import html
+import json
 import re
 from datetime import date
 
@@ -119,6 +120,19 @@ def gaps_of(body: str) -> dict[str, str]:
     return {
         slot: re.sub(r"<[^>]+>", "", words).strip()
         for slot, words in re.findall(r'<span id="(gap-\d-[\d-]+)" hx-swap-oob="true"[^>]*>(.*?)</span>\s*(?=<span id="gap-|$)', body, re.S)
+    }
+
+
+def shown(body: str) -> str:
+    """The fragment less the workings each slot carries for its hover - what the page says without one."""
+    return re.sub(r" data-gap-workings='[^']*'", "", body)
+
+
+def workings_of(body: str) -> dict[str, dict | None]:
+    """{slot id -> the workings its percentage carries, or None} for every slot in a fragment."""
+    return {
+        slot: json.loads(found) if found else None
+        for slot, found in re.findall(r'<span id="(gap-\d-[\d-]+)" hx-swap-oob="true"[^>]*?(?: data-gap-workings=\'([^\']*)\')?>', body)
     }
 
 
@@ -260,7 +274,9 @@ class TestThePercentages:
         body = await self.fragment(client)
         assert self.year(gaps_of(body), "2023-12-31") == ["", "", ""]
         assert self.year(gaps_of(body), "2024-12-31") == ["20% undervalued", "31% undervalued", "26% undervalued"]
-        assert "no close near" not in body
+        assert "no close near" not in shown(body)
+        # Only the hover says why.
+        assert workings_of(body)["gap-0-2023-12-31"]["missing"] == "Yahoo has no close near this year end to measure it against."
 
     async def test_overvalued_is_red_and_undervalued_green(self, client, pop_mart, monkeypatch):
         serve(monkeypatch, {"9992.HK": (16.0, "HKD")}, {("HKD", "CNY"): 0.9})
@@ -283,8 +299,10 @@ class TestThePercentages:
         body = await self.fragment(client)
         assert len(gaps_of(body)) == 6 and set(gaps_of(body).values()) == {""}
         assert latest_price_event(body)["price"] is None
-        # Nothing to say about year ends for a stock Yahoo does not price at all.
-        assert "no close near" not in body
+        # Nothing to say about year ends for a stock Yahoo does not price at all -
+        # but the hover says why there is no percentage.
+        assert "no close near" not in shown(body)
+        assert workings_of(body)["gap-0-2024-12-31"]["missing"] == "Yahoo has no price for this stock. Type one in above the table."
 
     async def test_a_price_that_is_not_a_price_is_refused_and_the_earlier_years_stand(self, client, pop_mart, monkeypatch):
         serve_pop_mart(monkeypatch)
@@ -400,6 +418,111 @@ class TestThePercentages:
         async with client as ac:
             response = await ac.get("/consolidated-analysis/price-gaps", params={"ticker": "NOPE"})
         assert (response.status_code, response.text) == (200, "")
+
+
+# ---------------------------------------------------------------- the workings
+
+
+def limit_workings_of(body: str) -> dict[tuple[str, str], dict]:
+    """{(metric, fiscal date) -> the workings its cell carries} for every limit price on the page."""
+    found = {}
+    for raw in re.findall(r"data-limit-workings='([^']*)'", body):
+        workings = json.loads(raw)
+        found[(workings["metric"], workings["date"])] = workings
+    return found
+
+
+class TestTheWorkings:
+    """How each limit price, and its percentage, was reached - opened by resting the pointer on its cell."""
+
+    async def page(self, client, **params):
+        async with client as ac:
+            return (await ac.get("/consolidated-analysis", params={"ticker": "9992.HK", **params})).text
+
+    async def test_every_limit_price_cell_carries_how_it_was_worked_out(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch)
+        body = await self.page(client)
+        workings = limit_workings_of(body)
+        assert set(workings) == {(column, day) for column in ("Limit Price FCF DAxCapex", "Limit Price OI MCAP", "Limit Price OI EV")
+                                 for day in ("2023-12-31", "2024-12-31")}
+        # The fixtures' balance sheets carry no debt: their enterprise value is shown as reported.
+        assert [step["value"] for step in workings[("Limit Price OI EV", "2024-12-31")]["steps"]] == [
+            "650.00M", "30.00M", "21.67×", "600.00M", "10.00M", "60.00", "7×", "21.67×", "CNY 19.38",
+        ]
+        # The same cells' figures are still what click-to-compare reads.
+        assert re.search(r'<td data-value="19\.38" @click="select\(\'Limit Price OI EV\', \'2024-12-31\', \$el\.dataset\.value\)" data-limit-workings=', body)
+
+    async def test_only_the_tables_own_limit_cells_have_workings(self, client, pop_mart, monkeypatch):
+        """Not the other rows, and not the greyed copies under Hidden rows."""
+        serve(monkeypatch)
+        body = await self.page(client)
+        assert body.count("data-limit-workings=") == 6
+
+    async def test_the_figure_is_underlined_to_say_there_is_more_and_the_popover_is_on_the_page(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch)
+        body = await self.page(client)
+        assert '<span data-figure class="underline decoration-slate-300 decoration-dotted underline-offset-4 dark:decoration-slate-500">18.00</span>' in body
+        assert 'x-data="limitWorkings()"' in body and "/static/js/limit-workings.js" in body
+
+    async def test_a_limit_price_that_could_not_be_worked_out_says_why(self, client, conn, monkeypatch):
+        """A DART filer's cash flow statement has no D&A: N/A, not underlined, and the hover says what it lacked."""
+        serve(monkeypatch)
+        seed(conn, "9992.HK", trades_in="HKD", reports_in="CNY", depreciation_and_amortization=None)
+        body = await self.page(client)
+        fcf = limit_workings_of(body)[("Limit Price FCF DAxCapex", "2024-12-31")]
+        assert (fcf["steps"], fcf["missing"]) == ([], "Not worked out: this date has no D&A.")
+        assert ">N/A</span>" not in body
+
+    async def test_with_a_multiplier_it_says_what_the_percentage_is_measured_on(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch)
+        body = await self.page(client, conversion_multiplier="2")
+        fcf = limit_workings_of(body)[("Limit Price FCF DAxCapex", "2024-12-31")]
+        assert fcf["steps"][-1]["value"] == "36.00"
+        assert "as reported, CNY 18.00." in fcf["footnote"]
+
+    async def test_a_quarter_has_its_workings_but_no_percentage(self, client, conn, monkeypatch):
+        serve(monkeypatch)
+        seed(conn, "9992.HK", trades_in="HKD", reports_in="CNY", years=(date(2024, 6, 30),), period="quarter")
+        body = await self.page(client, period="quarter")
+        fcf = limit_workings_of(body)[("Limit Price FCF DAxCapex", "2024-06-30")]
+        assert {"op": "×", "label": "Quarters", "value": "8", "note": ""} in fcf["steps"]
+        assert 'id="gap-' not in body
+
+    async def test_each_percentage_carries_its_own_workings(self, client, pop_mart, monkeypatch):
+        serve_pop_mart(monkeypatch)
+        async with client as ac:
+            body = (await ac.get("/consolidated-analysis/price-gaps", params={"ticker": "9992.HK"})).text
+        workings = workings_of(body)
+        today = workings["gap-0-2024-12-31"]
+        assert (today["heading"], today["verdict"], today["undervalued"]) == ("Against today's price", "20% undervalued", True)
+        assert [step["value"] for step in today["steps"]] == ["HKD 16.00", "0.9", "CNY 14.40", "20.0%"]
+        close = workings["gap-2-2023-12-31"]
+        assert close["heading"] == "Against the year-end close"
+        assert [step["value"] for step in close["steps"]] == ["HKD 12.00", "0.95", "CNY 11.40", "41.2%"]
+        assert close["verdict"] == gaps_of(body)["gap-2-2023-12-31"] == "41% undervalued"
+
+    async def test_a_typed_price_is_shown_as_yours(self, client, pop_mart, monkeypatch):
+        serve_pop_mart(monkeypatch)
+        async with client as ac:
+            body = (await ac.get("/consolidated-analysis/price-gaps", params={"ticker": "9992.HK", "price": "24"})).text
+        mine = workings_of(body)["gap-0-2024-12-31"]
+        assert (mine["heading"], mine["steps"][0]["label"], mine["verdict"]) == ("Against your price", "Your price", "20% overvalued")
+
+    async def test_a_price_typed_in_the_statements_currency_is_shown_as_typed(self, client, pop_mart, monkeypatch):
+        serve_pop_mart(monkeypatch)
+        async with client as ac:
+            body = (await ac.get(
+                "/consolidated-analysis/price-gaps", params={"ticker": "9992.HK", "price": "21.6", "price_currency": "CNY"}
+            )).text
+        mine = workings_of(body)["gap-0-2024-12-31"]
+        assert [step["value"] for step in mine["steps"]] == ["CNY 21.60", "20.0%"]
+
+    async def test_a_negative_limit_price_says_it_is_not_a_price(self, client, conn, monkeypatch):
+        serve_pop_mart(monkeypatch)
+        seed(conn, "9992.HK", trades_in="HKD", reports_in="CNY", operating_cash_flow=-50_000_000)
+        async with client as ac:
+            body = (await ac.get("/consolidated-analysis/price-gaps", params={"ticker": "9992.HK"})).text
+        assert workings_of(body)["gap-0-2024-12-31"]["missing"] == "A limit price of zero or less is no price to measure against."
 
 
 # --------------------------------------------------------- View Metrics' DCF

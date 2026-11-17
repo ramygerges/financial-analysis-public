@@ -9,7 +9,8 @@
   Every computed metric per fiscal date, combining all four statement types &mdash; the statements&rsquo; own
   lines and the returns on their capital under <strong>Financials</strong>, and what the price is measured with
   under <strong>Valuation</strong>. Click two cells on a row to compare them, drag a row by its grip to move it,
-  and hide one with the eye beside its name; hidden rows wait at the bottom of the table.
+  and hide one with the eye beside its name; hidden rows wait at the bottom of the table. Rest the pointer on a
+  limit price to see how it was worked out.
   {% endcall %}
 </div>
 
@@ -262,6 +263,7 @@
     Each year&rsquo;s limit prices are measured against what the stock closed at on that year end &mdash; hover a
     percentage for the price. Today&rsquo;s price goes with the latest year, {{ latest_fiscal_date }}, outside these dates.
     {% endif %}
+    Rest the pointer on a limit price for how it, and its percentage, were worked out.
     {% endcall %}
   </span>
   <span class="flex items-center gap-1.5">
@@ -377,10 +379,18 @@
           {% for row in rows | reverse %}
           {# Click two cells on the same row to compare those two fiscal dates.
              The figure goes by `data-value` rather than the cell's text, which
-             for a limit price also holds its percentage. #}
+             for a limit price also holds its percentage.
+
+             A limit price also carries how it was worked out, which opens when
+             the pointer rests on it (static/js/limit-workings.js) - with the
+             percentage's own workings, which come with the percentage. Its
+             figure is underlined, dotted, to say there is more to see. #}
+          {% set explained = limit_workings[row["Fiscal Date"]][column] if column in limit_columns else none %}
           <td data-value="{{ row[column] }}" @click="select('{{ column | e }}', '{{ row["Fiscal Date"] }}', $el.dataset.value)"
+              {%- if explained %} data-limit-workings='{{ explained.as_data() | tojson }}'{% endif %}
               :class="isSelected('{{ column | e }}', '{{ row["Fiscal Date"] }}') ? 'ring-2 ring-inset ring-brand-600 bg-brand-50 dark:bg-slate-700' : ''"
-              class="cursor-pointer whitespace-nowrap border-slate-200 px-4 py-2.5 text-right tabular-nums in-[tr:not(:first-child)]:border-t dark:border-slate-700/70 hover:bg-slate-100 dark:hover:bg-slate-700/50 {{ 'text-slate-300 dark:text-slate-600' if row[column] == 'N/A' else 'text-slate-900 dark:text-slate-100' }}">{{ row[column] }}
+              class="cursor-pointer whitespace-nowrap border-slate-200 px-4 py-2.5 text-right tabular-nums in-[tr:not(:first-child)]:border-t dark:border-slate-700/70 hover:bg-slate-100 dark:hover:bg-slate-700/50 {{ 'text-slate-300 dark:text-slate-600' if row[column] == 'N/A' else 'text-slate-900 dark:text-slate-100' }}">
+            {%- if explained and row[column] != 'N/A' %}<span data-figure class="underline decoration-slate-300 decoration-dotted underline-offset-4 dark:decoration-slate-500">{{ row[column] }}</span>{% else %}{{ row[column] }}{% endif %}
             {%- if gap_slot is not none %}<span id="gap-{{ gap_slot }}-{{ row['Fiscal Date'] }}" class="block h-4 text-xs"></span>{% endif %}</td>
           {% endfor %}
         </tr>
@@ -430,6 +440,79 @@
 </div>
 </section>
 {% endfor %}
+
+{#
+  How the limit price under the pointer was worked out, and the percentage
+  under it (static/js/limit-workings.js) - each cell's own, from its
+  `data-limit-workings` and its percentage slot's `data-gap-workings`.
+
+  One for the whole table, fixed to the window rather than inside the cell:
+  the table scrolls in a clipped box, which would cut off anything sticking
+  out of it. It never takes the pointer, so clicks go through to the cells.
+
+  `workings_steps` lays out a list of steps from limit_workings.Step - the
+  operator, what the figure is, the figure, and how that was reached beneath.
+  The last step can look different: the limit price under a rule, the
+  percentage in the colour of its verdict. A step with no operator after the
+  first starts a sum of its own - the enterprise value's, then the price's -
+  and stands a little apart.
+#}
+{% macro workings_steps(steps, last_row="", last_value="''") -%}
+<template x-for="(step, index) in {{ steps }}" :key="index">
+  <div :class="[index === {{ steps }}.length - 1 ? '{{ last_row }}' : '', index > 0 && step.op === '' ? 'pt-2.5' : '']">
+    <div class="flex items-baseline gap-2">
+      <span class="w-3 shrink-0 text-center text-slate-400 dark:text-slate-500" x-text="step.op"></span>
+      <span class="min-w-0 flex-1" x-text="step.label"></span>
+      <span class="shrink-0 tabular-nums" x-text="step.value"
+            :class="(index === {{ steps }}.length - 1 && {{ last_value }}) || (step.op === '=' ? 'font-semibold text-slate-900 dark:text-slate-100' : 'text-slate-600 dark:text-slate-300')"></span>
+    </div>
+    <template x-if="step.note">
+      <p class="pl-5 text-[0.6875rem] leading-snug text-slate-500 dark:text-slate-400" x-text="step.note"></p>
+    </template>
+  </div>
+</template>
+{%- endmacro %}
+<div x-data="limitWorkings()">
+  <div x-ref="popover" x-show="open" x-cloak role="tooltip"
+       x-transition:enter="transition-opacity duration-150 ease-out" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100"
+       x-transition:leave="transition-opacity duration-100 ease-in" x-transition:leave-start="opacity-100" x-transition:leave-end="opacity-0"
+       :style="`top: ${top}px; left: ${left}px`"
+       class="pointer-events-none fixed left-0 top-0 z-50 w-[22rem] max-w-[calc(100vw-1rem)] rounded-xl bg-white text-xs text-slate-700 shadow-xl ring-1 ring-slate-900/10 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-600">
+    {# The point, at the figure it explains, on whichever edge faces it. #}
+    <span aria-hidden="true" :style="side === 'left' || side === 'right' ? `top: ${arrow}px` : `left: ${arrow}px`"
+          :class="{ below: '-top-1.5 border-l border-t', above: '-bottom-1.5 border-b border-r',
+                    left: '-right-1.5 border-r border-t', right: '-left-1.5 border-b border-l' }[side]"
+          class="absolute h-3 w-3 rotate-45 border-slate-900/10 bg-white dark:border-slate-600 dark:bg-slate-800"></span>
+    <template x-if="limit">
+      <div class="px-4 py-3">
+        <div class="flex items-baseline justify-between gap-3">
+          <span class="text-[0.8125rem] font-semibold text-slate-900 dark:text-slate-100" x-text="limit.metric"></span>
+          <span class="shrink-0 tabular-nums text-slate-400 dark:text-slate-500" x-text="limit.date"></span>
+        </div>
+        <p class="mt-0.5 leading-snug text-slate-500 dark:text-slate-400" x-text="limit.summary"></p>
+        <div x-show="limit.steps.length" class="mt-2.5 space-y-1">
+          {{ workings_steps("limit.steps", last_row="mt-1.5 border-t border-slate-200 pt-1.5 dark:border-slate-700") }}
+        </div>
+        <p x-show="limit.missing" class="mt-2.5 leading-snug text-amber-700 dark:text-amber-400" x-text="limit.missing"></p>
+        <p x-show="limit.footnote" class="mt-2.5 leading-snug text-slate-500 dark:text-slate-400" x-text="limit.footnote"></p>
+      </div>
+    </template>
+    <template x-if="gap">
+      <div class="border-t border-slate-200 px-4 py-3 dark:border-slate-700">
+        <div class="mb-2 flex items-center justify-between gap-3">
+          <span class="font-semibold text-slate-900 dark:text-slate-100" x-text="gap.heading"></span>
+          <span x-show="gap.verdict" x-text="gap.verdict"
+                :class="gap.undervalued ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-rose-50 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'"
+                class="shrink-0 rounded-md px-1.5 py-0.5 font-semibold"></span>
+        </div>
+        <div x-show="gap.steps.length" class="space-y-1">
+          {{ workings_steps("gap.steps", last_value="(gap.undervalued ? 'font-semibold text-emerald-600 dark:text-emerald-400' : 'font-semibold text-rose-600 dark:text-rose-400')") }}
+        </div>
+        <p x-show="gap.missing" class="mt-2 leading-snug text-amber-700 dark:text-amber-400" x-text="gap.missing"></p>
+      </div>
+    </template>
+  </div>
+</div>
 {% endif %}
 </div>
 </div>
@@ -447,4 +530,5 @@
 <script src="/static/js/latest-price.js"></script>
 <script src="/static/js/reorder.js"></script>
 <script src="/static/js/consolidated-view.js"></script>
+<script src="/static/js/limit-workings.js"></script>
 {% endblock %}
