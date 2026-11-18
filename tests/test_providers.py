@@ -139,6 +139,13 @@ class TestExchangeFallbacks:
         assert available_sources("1346.HK") == [FMP, HKEX, YAHOO]
         assert DART not in available_sources("1346.HK")
 
+    def test_milan_offers_yahoo_for_listings_fmp_lacks(self):
+        """FMP has no profile at all for GM.MI; Yahoo is the way in, and DART never is."""
+        from app.services.providers import YAHOO, available_sources
+
+        assert available_sources("GM.MI") == [FMP, YAHOO]
+        assert DART not in available_sources("GM.MI")
+
     def test_an_exchange_may_have_several_fallbacks(self):
         """Ordered best first, with FMP always ahead of all of them."""
         from app.services.providers import available_sources
