@@ -27,16 +27,18 @@ The {{ close.day.strftime("%-d %b %Y") }} close, {{ close.currency }} {{ close.p
 <span class="text-amber-700 dark:text-amber-400">Yahoo has no {{ basis.major_currency }} to {{ currency }} rate, so the limit prices in {{ currency }} can&rsquo;t be compared with it.</span>
 {%- endfor %}
 {%- endif %}
+{#- Each slot also carries how its percentage was reached - or why there is
+    none - for the workings its cell opens (static/js/limit-workings.js). #}
 {% for fiscal_date, prices in limit_prices.items() %}
 {%- set close = none if fiscal_date == latest_date else closes.get(fiscal_date) %}
 {%- for column in limit_columns %}
 {%- set limit = prices[column] %}
-{%- if fiscal_date == latest_date %}
-<span id="gap-{{ loop.index0 }}-{{ fiscal_date }}" hx-swap-oob="true" class="block h-4 text-xs">{{ m.gap_label(basis.gap(limit.value, limit.currency), "this limit price", "Your price" if basis.typed else "Today's price") }}</span>
-{%- elif close %}
-<span id="gap-{{ loop.index0 }}-{{ fiscal_date }}" hx-swap-oob="true" class="block h-4 text-xs">{{ m.gap_label(close.gap(limit.value, limit.currency), "this limit price", year_end_close(close, limit.currency)) }}</span>
-{%- else %}
-<span id="gap-{{ loop.index0 }}-{{ fiscal_date }}" hx-swap-oob="true" class="block h-4 text-xs"></span>
-{%- endif %}
+{%- set explained = workings[fiscal_date][column] %}
+<span id="gap-{{ loop.index0 }}-{{ fiscal_date }}" hx-swap-oob="true" class="block h-4 text-xs"
+      {%- if explained %} data-gap-workings='{{ explained.as_data() | tojson }}'{% endif %}>
+{%- if fiscal_date == latest_date %}{{ m.gap_label(basis.gap(limit.value, limit.currency), "this limit price", "Your price" if basis.typed else "Today's price") }}
+{%- elif close %}{{ m.gap_label(close.gap(limit.value, limit.currency), "this limit price", year_end_close(close, limit.currency)) }}
+{%- endif -%}
+</span>
 {%- endfor %}
 {%- endfor %}
