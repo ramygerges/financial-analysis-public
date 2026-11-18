@@ -8,6 +8,8 @@ Two halves, from the two requests the page already makes:
 - THE LIMIT PRICE, from the statements alone, rendered with the table: the
   formula's own inputs, one operation a line, down to the figure the cell
   shows. Money figures carry the currency multiplier, like every other row.
+  An interim period's is annualized - × 4 for a quarter, × 2 for a half - in
+  a line of its own, which says how the period's length was told.
 - THE PERCENTAGE, from the price it was measured against, rendered with the
   price box's fragment once Yahoo answers: that price, brought into the limit
   price's currency the way price_gap.convert brings it, and the gap itself.
@@ -23,6 +25,7 @@ from dataclasses import asdict, dataclass
 from app.services.consolidated_analysis import (
     LIMIT_PRICE_COLUMNS,
     LimitPrice,
+    PeriodLength,
     StatementBundle,
     _format_decimal,
     _format_large_number,
@@ -30,7 +33,9 @@ from app.services.consolidated_analysis import (
     _limit_price_oi_ev,
     _limit_price_oi_mcap,
     _v,
+    annualized,
     bundles_in_range,
+    on_a_years_flow,
     limit_prices,
     safe_multiply,
 )
@@ -40,6 +45,18 @@ from app.services.price_gap import MINOR_UNITS, Close, PriceBasis, convert, desc
 # operating income. Shown in the steps; the formulas have their own.
 FCF_PERIODS = 8
 OI_MULTIPLE = 7
+
+# An interim period by its months: what it is called, and what makes a year of it.
+INTERIM_NAMES = {3: "quarter", 6: "half year"}
+PER_YEAR_LABELS = {3: "Quarters a year", 6: "Halves a year"}
+# What an earlier period's percentage is measured against, by its months.
+PERIOD_ENDS = {12: "year end", 6: "half-year end", 3: "quarter end"}
+
+# Why an interim period's limit prices are N/A when it has every figure they need.
+NO_LENGTH = (
+    "Not worked out: there is no telling whether this is a quarter or a half year - none of the"
+    " company's reports is three or six months from another."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,14 +130,29 @@ def _limit_line(value: float, currency: str | None, multiplied: bool) -> Step:
     return Step("=", "Limit price", f"{currency} {figure}" if currency and not multiplied else figure)
 
 
-def _fcf_workings(bundle: StatementBundle, multiplier: float, multiplied: bool, periods: str) -> tuple:
+def _interim(length: PeriodLength) -> str | None:
+    """"quarter" or "half year" for an interim period of known length; None for a year, or no telling."""
+    return INTERIM_NAMES.get(length.months)
+
+
+def _per_year(length: PeriodLength) -> Step:
+    """The line that annualizes an interim period's figures, and how its length was told."""
+    return Step("×", PER_YEAR_LABELS[length.months], str(length.per_year), length.told_by)
+
+
+def _fcf_workings(bundle: StatementBundle, multiplier: float, multiplied: bool) -> tuple:
     """(summary, steps, missing) for Limit Price FCF DAxCapex."""
-    is_data, cf_data = bundle.income_statement, bundle.cash_flow
+    is_data, cf_data, length = bundle.income_statement, bundle.cash_flow, bundle.length
+    interim = _interim(length)
+    annual = f", a year's being the {interim}'s × {length.per_year}" if interim else ""
     summary = (
-        f"Eight {periods} of free cash flow per diluted share. Free cash flow here is"
+        f"Eight years of free cash flow per diluted share{annual}. Free cash flow here is"
         " operating cash flow less the average of D&A and capex."
     )
-    value = _limit_price_fcf_da_capex(cf_data, is_data, multiplier)
+    unscaled = _limit_price_fcf_da_capex(cf_data, is_data, multiplier)
+    value = annualized(unscaled, length)
+    if unscaled is not None and value is None:
+        return summary, (), NO_LENGTH
     if value is None:
         lacking = []
         if cf_data is None:
@@ -138,11 +170,18 @@ def _fcf_workings(bundle: StatementBundle, multiplier: float, multiplied: bool, 
     da = abs(safe_multiply(_v(cf_data, "depreciation_and_amortization"), multiplier))
     capex = abs(safe_multiply(_v(cf_data, "capital_expenditure") or 0, multiplier))
     average = (da + capex) / 2
+    free_cash_flow = operating - average
+    a_year = (
+        (_per_year(length), Step("=", "A year's free cash flow", _money(free_cash_flow * length.per_year)))
+        if interim
+        else ()
+    )
     steps = (
         Step("", "Operating cash flow", _money(operating)),
         Step("−", "Average of D&A and capex", _money(average), f"(D&A {_money(da)} + capex {_money(capex)}) ÷ 2"),
-        Step("=", "Free cash flow", _money(operating - average)),
-        Step("×", periods.capitalize(), str(FCF_PERIODS)),
+        Step("=", "Free cash flow", _money(free_cash_flow)),
+        *a_year,
+        Step("×", "Years", str(FCF_PERIODS)),
         Step("÷", "Diluted shares", _money(_v(is_data, "weighted_average_shs_out_dil"))),
         _limit_line(value, _v(cf_data, "currency"), multiplied),
     )
@@ -151,11 +190,15 @@ def _fcf_workings(bundle: StatementBundle, multiplier: float, multiplied: bool, 
 
 def _oi_workings(bundle: StatementBundle, multiplier: float, multiplied: bool, against_ev: bool) -> tuple:
     """(summary, steps, missing) for Limit Price OI EV, or with `against_ev` false OI MCAP."""
-    is_data, fm_data = bundle.income_statement, bundle.financial_metrics
+    is_data, fm_data, length = bundle.income_statement, bundle.financial_metrics, bundle.length
     measure, ratio = ("enterprise value", "EV/OI") if against_ev else ("market cap", "MC/OI")
-    summary = f"The price at which {measure} would be seven times operating income."
+    interim = _interim(length)
+    annual = f" a year's operating income: the {interim}'s × {length.per_year}" if interim else " operating income"
+    summary = f"The price at which {measure} would be seven times{annual}."
     formula = _limit_price_oi_ev if against_ev else _limit_price_oi_mcap
     value = formula(fm_data, is_data, multiplier)
+    if value is not None and length.per_year is None:
+        return summary, (), NO_LENGTH
     if value is None:
         lacking = [
             name
@@ -172,27 +215,42 @@ def _oi_workings(bundle: StatementBundle, multiplier: float, multiplied: bool, a
     market_cap = safe_multiply(_v(fm_data, "market_cap"), multiplier)
     shares = _v(is_data, "weighted_average_shs_out_dil")
     operating_income = safe_multiply(_v(is_data, "operating_income"), multiplier)
+    # An interim period's operating income is made a year's first, in a sum of
+    # its own, so the multiples on the way are of a year's - EV/OI as the
+    # table's row shows it, worked out the way the row is.
+    a_years = annualized(operating_income, length)
+    oi_label = "A year's operating income" if interim else "Operating income"
+    a_year = (
+        (
+            Step("", "Operating income", _money(operating_income)),
+            _per_year(length),
+            Step("=", oi_label, _money(a_years)),
+        )
+        if interim
+        else ()
+    )
     price = (
         Step("", "Market cap", _money(market_cap)),
         Step("÷", "Diluted shares", _money(shares)),
         Step("=", "Price", _format_decimal(market_cap / shares)),
         Step("×", f"Target {ratio}", f"{OI_MULTIPLE}×"),
     )
-    limit = _limit_line(value, _v(is_data, "currency"), multiplied)
+    limit = _limit_line(annualized(value, length), _v(is_data, "currency"), multiplied)
     if not against_ev:
         multiple = Step(
-            "÷", ratio, _multiple(market_cap / operating_income),
-            f"Market cap {_money(market_cap)} ÷ operating income {_money(operating_income)}",
+            "÷", ratio, _multiple(on_a_years_flow(market_cap / operating_income, length)),
+            f"Market cap {_money(market_cap)} ÷ {oi_label.lower()} {_money(a_years)}",
         )
-        return summary, (*price, multiple, limit), ""
+        return summary, (*a_year, *price, multiple, limit), ""
 
     # The enterprise value is worked out first, in a sum of its own, and its
     # multiple of operating income carried down into the price's.
     enterprise_value = safe_multiply(_v(fm_data, "enterprise_value"), multiplier)
-    multiple = _multiple(enterprise_value / operating_income)
+    multiple = _multiple(on_a_years_flow(enterprise_value / operating_income, length))
     steps = (
+        *a_year,
         *_enterprise_value_steps(bundle, multiplier),
-        Step("÷", "Operating income", _money(operating_income)),
+        Step("÷", oi_label, _money(a_years)),
         Step("=", "EV/OI", multiple),
         *price,
         Step("÷", "EV/OI", multiple),
@@ -250,20 +308,20 @@ def _enterprise_value_steps(bundle: StatementBundle, multiplier: float) -> tuple
     return tuple(steps)
 
 
-def limit_workings(
-    bundle: StatementBundle, conversion_multiplier: float | None = None, period: str = "annual"
-) -> dict[str, LimitWorkings]:
-    """A fiscal date's three limit prices, each as it was worked out, keyed by column."""
+def limit_workings(bundle: StatementBundle, conversion_multiplier: float | None = None) -> dict[str, LimitWorkings]:
+    """
+    A fiscal date's three limit prices, each as it was worked out, keyed by
+    column - an interim one annualized by the length `bundles_in_range` gave it.
+    """
     multiplied = conversion_multiplier is not None
     multiplier = 1.0 if conversion_multiplier is None else float(conversion_multiplier)
-    periods = "years" if period == "annual" else "quarters"
     fiscal_date = (
         (bundle.income_statement or bundle.balance_sheet or bundle.cash_flow or bundle.financial_metrics)
         .fiscal_date.strftime("%Y-%m-%d")
     )
     reported = limit_prices(bundle)
     worked = {
-        "Limit Price FCF DAxCapex": _fcf_workings(bundle, multiplier, multiplied, periods),
+        "Limit Price FCF DAxCapex": _fcf_workings(bundle, multiplier, multiplied),
         "Limit Price OI MCAP": _oi_workings(bundle, multiplier, multiplied, against_ev=False),
         "Limit Price OI EV": _oi_workings(bundle, multiplier, multiplied, against_ev=True),
     }
@@ -275,7 +333,7 @@ def limit_workings(
         if multiplied and steps:
             footnote = f"Money figures are ×{multiplier:g}, the currency multiplier, as in the rest of the table."
             limit = reported[column]
-            if period == "annual" and limit.value is not None and limit.value > 0:
+            if limit.value is not None and limit.value > 0:
                 as_reported = f"{limit.currency} {_price(limit.value)}" if limit.currency else _price(limit.value)
                 footnote += f" The percentage is measured on the limit price as reported, {as_reported}."
         result[column] = LimitWorkings(column, fiscal_date, summary, steps, missing, footnote)
@@ -290,12 +348,11 @@ def build_limit_workings(
     from_date=None,
     to_date=None,
     conversion_multiplier: float | None = None,
-    period: str = "annual",
 ) -> dict[str, dict[str, LimitWorkings]]:
     """{fiscal date as the table shows it -> its limit prices' workings}, for the dates the table shows."""
     workings = {}
     for bundle in bundles_in_range(income_statements, balance_sheets, cash_flows, financial_metrics, from_date, to_date):
-        explained = limit_workings(bundle, conversion_multiplier, period)
+        explained = limit_workings(bundle, conversion_multiplier)
         workings[next(iter(explained.values())).date] = explained
     return workings
 
@@ -396,16 +453,18 @@ def against_todays_price(limit: LimitPrice, basis: PriceBasis, typed_currency: s
 
 def against_year_end_close(limit: LimitPrice, close: Close | None) -> GapWorkings | None:
     """
-    An earlier year's percentage: against what the stock closed at on that
-    year end, at that day's rate. None without a limit price.
+    An earlier period's percentage: against what the stock closed at on that
+    year end - or quarter or half-year end - at that day's rate. None without
+    a limit price.
     """
     if limit.value is None:
         return None
-    heading = "Against the year-end close"
+    period_end = PERIOD_ENDS[limit.length.months]
+    heading = f"Against the {period_end.replace(' ', '-')} close"
     if limit.value <= 0:
         return GapWorkings(heading, missing=NOT_A_PRICE)
     if close is None:
-        return GapWorkings(heading, missing="Yahoo has no close near this year end to measure it against.")
+        return GapWorkings(heading, missing=f"Yahoo has no close near this {period_end} to measure it against.")
     day = f"{close.day:%-d %b %Y}"
     first = Step("", f"Close on {day}", _quoted(close.price, close.currency))
     return _measured(limit, close.price, close.currency, close.rates, heading, first, f"Yahoo's rate on {day}")

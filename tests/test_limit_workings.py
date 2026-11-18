@@ -18,11 +18,13 @@ from app.services.consolidated_analysis import (
     LIMIT_PRICE_COLUMNS,
     _format_large_number,
     LimitPrice,
+    PeriodLength,
     StatementBundle,
     calculate_row,
     limit_prices,
 )
 from app.services.limit_workings import (
+    NO_LENGTH,
     NOT_A_PRICE,
     Step,
     against_todays_price,
@@ -254,12 +256,6 @@ class TestTheLimitPrice:
             shown = [_format_large_number(amount * (multiplier or 1)) for amount in (consistent, enterprise_value)]
             assert ("Other" in [found.label for found in ev.steps]) == (built_up and shown[0] != shown[1])
 
-    def test_a_quarter_is_eight_quarters_and_has_no_percentage_to_mention(self):
-        workings = limit_workings(bundle(), 2.0, period="quarter")
-        fcf = workings["Limit Price FCF DAxCapex"]
-        assert fcf.summary.startswith("Eight quarters of free cash flow")
-        assert ("×", "Quarters", "8") in lines(fcf)
-        assert "percentage" not in fcf.footnote
 
     @pytest.mark.parametrize(
         "case, column, missing",
@@ -302,6 +298,98 @@ class TestTheLimitPrice:
         data = limit_workings(bundle())["Limit Price OI MCAP"].as_data()
         assert data["steps"][0] == {"op": "", "label": "Market cap", "value": "600.00M", "note": ""}
         assert set(data) == {"metric", "date", "summary", "steps", "missing", "footnote"}
+
+
+# ------------------------------------------------- an interim period's, annualized
+
+QUARTER = PeriodLength(3, "Three months after the report before it, 30 Sep 2024")
+HALF = PeriodLength(6, "Six months after the report before it, 30 Jun 2024")
+
+
+def interim(length, **statements):
+    """The fixtures' bundle as an interim period of `length`."""
+    explained = bundle(**statements)
+    explained.length = length
+    return explained
+
+
+class TestAnInterimPeriod:
+    def test_a_quarters_free_cash_flow_is_made_a_years_before_the_eight_years(self):
+        fcf = limit_workings(interim(QUARTER))["Limit Price FCF DAxCapex"]
+        assert fcf.summary.startswith("Eight years of free cash flow per diluted share, a year's being the quarter's × 4.")
+        assert lines(fcf) == [
+            ("", "Operating cash flow", "28.00M"),
+            ("−", "Average of D&A and capex", "5.50M"),
+            ("=", "Free cash flow", "22.50M"),
+            ("×", "Quarters a year", "4"),
+            ("=", "A year's free cash flow", "90.00M"),
+            ("×", "Years", "8"),
+            ("÷", "Diluted shares", "10.00M"),
+            ("=", "Limit price", "CNY 72.00"),
+        ]
+        # How the quarter was told, under the line that relies on it.
+        assert step(fcf, "Quarters a year").note == "Three months after the report before it, 30 Sep 2024"
+
+    def test_a_halfs_operating_income_is_made_a_years_before_the_multiple(self):
+        """The MC/OI on the way is of a year's operating income, as the table's multiples are."""
+        mcap = limit_workings(interim(HALF))["Limit Price OI MCAP"]
+        assert mcap.summary == "The price at which market cap would be seven times a year's operating income: the half year's × 2."
+        assert lines(mcap) == [
+            ("", "Operating income", "30.00M"),
+            ("×", "Halves a year", "2"),
+            ("=", "A year's operating income", "60.00M"),
+            ("", "Market cap", "600.00M"),
+            ("÷", "Diluted shares", "10.00M"),
+            ("=", "Price", "60.00"),
+            ("×", "Target MC/OI", "7×"),
+            ("÷", "MC/OI", "10.00×"),
+            ("=", "Limit price", "CNY 42.00"),
+        ]
+        assert step(mcap, "MC/OI").note == "Market cap 600.00M ÷ a year's operating income 60.00M"
+
+    def test_the_ev_price_divides_the_enterprise_value_by_a_years_operating_income(self):
+        ev = limit_workings(interim(QUARTER))["Limit Price OI EV"]
+        assert lines(ev)[:3] == [
+            ("", "Operating income", "30.00M"),
+            ("×", "Quarters a year", "4"),
+            ("=", "A year's operating income", "120.00M"),
+        ]
+        assert ("÷", "A year's operating income", "120.00M") in lines(ev)
+        assert lines(ev)[-2:] == [("÷", "EV/OI", "5.42×"), ("=", "Limit price", "CNY 77.54")]
+
+    @pytest.mark.parametrize("length", [QUARTER, HALF, PeriodLength()])
+    @pytest.mark.parametrize("multiplier", [None, 2.0])
+    def test_the_steps_end_on_the_tables_own_figure(self, length, multiplier):
+        explained = interim(length)
+        row = calculate_row(explained, [], multiplier)
+        workings = limit_workings(explained, multiplier)
+        for column in LIMIT_PRICE_COLUMNS:
+            assert workings[column].steps[-1].value.split()[-1] == row[column]
+        assert step(workings["Limit Price OI EV"], "EV/OI").value == row["EV/OI <= 7"] + "×"
+
+    def test_with_a_multiplier_the_percentage_is_said_to_be_on_the_annualized_limit_as_reported(self):
+        fcf = limit_workings(interim(QUARTER), 2.0)["Limit Price FCF DAxCapex"]
+        assert fcf.steps[-1].value == "144.00"
+        assert "as reported, CNY 72.00." in fcf.footnote
+
+    def test_with_no_telling_how_long_the_period_is_it_is_not_worked_out(self):
+        for explained in limit_workings(interim(PeriodLength(None))).values():
+            assert explained.steps == ()
+            assert explained.missing == NO_LENGTH
+
+    def test_a_missing_figure_is_said_before_the_length_is(self):
+        explained = limit_workings(interim(PeriodLength(None), without=("cashflow",)))["Limit Price FCF DAxCapex"]
+        assert explained.missing == "Not worked out: this date has no cash flow statement."
+
+    def test_an_earlier_periods_percentage_is_against_its_own_period_end(self):
+        close = Close(day=date(2024, 9, 30), price=12.0, currency="HKD", rates={"CNY": 0.95})
+        quarter = against_year_end_close(LimitPrice(72.0, "CNY", QUARTER), close)
+        assert quarter.heading == "Against the quarter-end close"
+        assert quarter.steps[0] == Step("", "Close on 30 Sep 2024", "HKD 12.00")
+        assert against_year_end_close(LimitPrice(42.0, "CNY", HALF), close).heading == "Against the half-year-end close"
+        assert against_year_end_close(LimitPrice(42.0, "CNY", HALF), None).missing == (
+            "Yahoo has no close near this half-year end to measure it against."
+        )
 
 
 # ------------------------------------------------------------- the percentage

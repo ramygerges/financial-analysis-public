@@ -45,6 +45,11 @@ YEARS = (date(2023, 12, 31), date(2024, 12, 31))
 TODAY = date(2026, 9, 21)
 LAST_2023_CLOSE = date(2023, 12, 29)
 
+# Two quarters of Pop Mart's: their limit prices are annualized, CNY 72.00,
+# 84.00 and 77.54, and the September quarter is measured against its own close.
+QUARTERS = (date(2024, 9, 30), date(2024, 12, 31))
+LAST_Q3_CLOSE = date(2024, 9, 30)
+
 # Pop Mart's prices, served whole: today's, and 2023's year-end close.
 POP_MART_PRICES = {"9992.HK": (16.0, "HKD")}
 POP_MART_YEAR_ENDS = {"9992.HK": {LAST_2023_CLOSE: 12.0}}
@@ -58,13 +63,22 @@ def client(conn):
     fastapi_app.dependency_overrides.clear()
 
 
-def seed(conn, ticker, *, trades_in, reports_in, years=YEARS, period="annual", **cash_flow):
-    """A company quoted in `trades_in` whose statements are in `reports_in`."""
+def seed(conn, ticker, *, trades_in, reports_in, years=YEARS, period="annual", shares=None, **cash_flow):
+    """
+    A company quoted in `trades_in` whose statements are in `reports_in` - with
+    `shares`, {fiscal date: diluted share count} in place of the fixtures' 10M.
+    """
     company = companies.fetch_from_ticker(conn, ticker) or companies.insert(
         conn, make_company(ticker=ticker, currency=trades_in, stock_exchange_short_name="HKSE_FAKE")
     )
     income_statements.bulk_insert_new(
-        conn, [make_income_statement(company.id, day, period, currency=reports_in) for day in years]
+        conn,
+        [
+            make_income_statement(
+                company.id, day, period, currency=reports_in, **({"weighted_average_shs_out_dil": shares[day]} if shares else {})
+            )
+            for day in years
+        ],
     )
     balance_sheets.bulk_insert_new(conn, [make_balance_sheet(company.id, day, period, currency=reports_in) for day in years])
     cash_flow_statements.bulk_insert_new(
@@ -134,6 +148,14 @@ def workings_of(body: str) -> dict[str, dict | None]:
         slot: json.loads(found) if found else None
         for slot, found in re.findall(r'<span id="(gap-\d-[\d-]+)" hx-swap-oob="true"[^>]*?(?: data-gap-workings=\'([^\']*)\')?>', body)
     }
+
+
+def market_cap_of(body: str) -> tuple[str, str | None]:
+    """(what the market cap slot beside the price box says, its hover) in a fragment."""
+    found = re.search(r'<span id="market-cap" hx-swap-oob="true"([^>]*)>((?:[^<]*<span[^>]*>[^<]*</span>)?)</span>', body)
+    assert found, "no market cap slot in the response"
+    hover = re.search(r' title="([^"]*)"', found.group(1))
+    return re.sub(r"<[^>]+>", "", found.group(2)).strip(), html.unescape(hover.group(1)) if hover else None
 
 
 def latest_price_event(body: str) -> dict:
@@ -206,13 +228,31 @@ class TestThePage:
         assert 'show(\'statements\')' not in body
         assert re.search(r'<input type="hidden" name="price_currency" value="USD" :value="currency">', body)
 
-    async def test_quarterly_figures_are_not_compared_and_the_page_says_why(self, client, conn, monkeypatch):
+    async def test_quarterly_figures_are_compared_too_and_the_page_says_they_are_annualized(self, client, conn, monkeypatch):
         serve(monkeypatch)
-        seed(conn, "9992.HK", trades_in="HKD", reports_in="CNY", years=(date(2024, 6, 30),), period="quarter")
+        seed(conn, "9992.HK", trades_in="HKD", reports_in="CNY", years=QUARTERS, period="quarter")
         body = (await self.page(client, period="quarter")).text
-        assert "price-gaps" not in body
-        assert 'id="gap-' not in body
-        assert "compared with today&rsquo;s price on annual figures only" in body
+        assert 'hx-get="http://test/consolidated-analysis/price-gaps"' in body
+        assert '<input type="hidden" name="period" value="quarter">' in body
+        slots = re.findall(r'<span id="(gap-\d-[\d-]+)" class="block h-4 text-xs"></span>', body)
+        assert sorted(slots) == sorted(f"gap-{i}-{day}" for i in range(3) for day in ("2024-09-30", "2024-12-31"))
+        assert "Today&rsquo;s price is measured against the latest period&rsquo;s limit prices, 2024-12-31." in body
+        assert "Annualized: a quarter&rsquo;s cash flow and operating income &times;&nbsp;4, a half year&rsquo;s &times;&nbsp;2" in body
+        # And over Financials, which of its rows are.
+        assert "Each period&rsquo;s own figures, but for the returns on capital: annualized" in body
+
+    async def test_yearly_figures_say_nothing_of_annualizing(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch)
+        assert "annualized" not in (await self.page(client)).text
+
+    async def test_beside_the_box_is_a_slot_for_its_market_cap_not_yahoos_date(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch)
+        body = (await self.page(client)).text
+        assert '<span id="market-cap" class="text-xs text-slate-500 dark:text-slate-400"></span>' in body
+        assert "`Yahoo's latest, ${latest && latest.date}`" not in body
+        # Still said while it is on its way, or when there is none.
+        assert "Fetching Yahoo&rsquo;s latest price&hellip;" in body
+        assert "Yahoo has no price for this stock &mdash; type one in." in body
 
 
 # ------------------------------------------------------------- the percentages
@@ -242,6 +282,31 @@ class TestThePercentages:
         assert self.year(gaps_of(body), "2023-12-31") == ["37% undervalued", "46% undervalued", "41% undervalued"]
         # Hovering names the close, and what it came to in the statements' currency.
         assert 'title="The 29 Dec 2023 close, HKD 12.00 or CNY 11.40, is 37% below this limit price"' in body
+
+    async def test_a_quarters_annualized_limit_prices_are_measured_like_a_years(self, client, conn, monkeypatch):
+        """
+        CNY 72.00, 84.00 and 77.54: today's HKD 16.00 at 0.9 is CNY 14.40, and the
+        September quarter's close, HKD 12.00 at 0.95, CNY 11.40. Unannualized they
+        would be 20% undervalued at best, and the rest overvalued.
+        """
+        seed(conn, "9992.HK", trades_in="HKD", reports_in="CNY", years=QUARTERS, period="quarter")
+        serve(monkeypatch, POP_MART_PRICES, {("HKD", "CNY"): {LAST_Q3_CLOSE: 0.95, TODAY: 0.9}}, {"9992.HK": {LAST_Q3_CLOSE: 12.0}})
+        body = await self.fragment(client, period="quarter")
+        gaps = gaps_of(body)
+        assert self.year(gaps, "2024-12-31") == ["80% undervalued", "83% undervalued", "81% undervalued"]
+        assert self.year(gaps, "2024-09-30") == ["84% undervalued", "86% undervalued", "85% undervalued"]
+        earlier = workings_of(body)["gap-0-2024-09-30"]
+        assert earlier["heading"] == "Against the quarter-end close"
+        assert earlier["steps"][-1]["note"] == "(72.00 − 11.40) ÷ 72.00"
+
+    async def test_without_a_period_the_percentages_are_the_years(self, client, conn, monkeypatch):
+        """A page loaded before the box sent its period asks for these: annual, as it always did."""
+        seed(conn, "9992.HK", trades_in="HKD", reports_in="CNY")
+        seed(conn, "9992.HK", trades_in="HKD", reports_in="CNY", years=QUARTERS, period="quarter")
+        serve_pop_mart(monkeypatch)
+        gaps = gaps_of(await self.fragment(client))
+        assert self.year(gaps, "2024-12-31") == ["20% undervalued", "31% undervalued", "26% undervalued"]
+        assert "gap-0-2024-09-30" not in gaps
 
     async def test_the_price_box_is_told_yahoos_price_as_it_would_be_typed_in_both_currencies(self, client, pop_mart, monkeypatch):
         serve(monkeypatch, {"9992.HK": (155.10000610351562, "HKD")}, {("HKD", "CNY"): 0.9})
@@ -413,6 +478,70 @@ class TestThePercentages:
         assert "as traded" not in body
         assert (latest_price_event(body)["statements_price"], latest_price_event(body)["rate"]) == ("18", 0.01)
 
+    # ------------------------------------------------ the market cap beside the box
+
+    async def test_the_market_cap_is_todays_price_times_the_latest_diluted_shares_in_the_statements_currency(
+        self, client, pop_mart, monkeypatch
+    ):
+        """HKD 16.00 at 0.9 is CNY 14.40; times the fixtures' 10M diluted shares, CNY 144M."""
+        serve_pop_mart(monkeypatch)
+        words, hover = market_cap_of(await self.fragment(client, price_currency="CNY"))
+        assert words == "Market cap CNY 144.00M"
+        assert hover == "Today's price × 10.00M shares, the diluted weighted average for 2024-12-31"
+
+    async def test_shown_in_the_trading_currency_the_market_cap_is_in_it_too(self, client, pop_mart, monkeypatch):
+        serve_pop_mart(monkeypatch)
+        assert market_cap_of(await self.fragment(client, price_currency="HKD"))[0] == "Market cap HKD 160.00M"
+
+    async def test_a_typed_price_makes_its_own_market_cap(self, client, pop_mart, monkeypatch):
+        serve_pop_mart(monkeypatch)
+        async with client as ac:
+            in_hkd, in_cny = [
+                (await ac.get("/consolidated-analysis/price-gaps", params={"ticker": "9992.HK", **params})).text
+                for params in ({"price": "24", "price_currency": "HKD"}, {"price": "21.6", "price_currency": "CNY"})
+            ]
+        words, hover = market_cap_of(in_hkd)
+        assert words == "Market cap HKD 240.00M"
+        assert hover.startswith("Your price × 10.00M shares")
+        # Typed in the statements' currency, it stays in it.
+        assert market_cap_of(in_cny)[0] == "Market cap CNY 216.00M"
+
+    async def test_the_shares_are_the_latest_periods_whichever_dates_are_on_show(self, client, conn, monkeypatch):
+        """2024's 12M shares at CNY 14.40, though only 2023 - with 8M - is on show."""
+        serve_pop_mart(monkeypatch)
+        seed(conn, "9992.HK", trades_in="HKD", reports_in="CNY", shares={YEARS[0]: 8_000_000, YEARS[1]: 12_000_000})
+        words, hover = market_cap_of(await self.fragment(client, price_currency="CNY", to_date="2023-12-31"))
+        assert words == "Market cap CNY 172.80M"
+        assert hover.endswith("the diluted weighted average for 2024-12-31")
+
+    async def test_a_london_market_cap_is_in_pounds_not_pence(self, client, conn, monkeypatch):
+        """GBp 2,000 is GBP 20.00 a share: GBP 200M, not 20 billion pence."""
+        serve(monkeypatch, {"ADM.L": (2000.0, "GBp")})
+        seed(conn, "ADM.L", trades_in="GBp", reports_in="GBP")
+        async with client as ac:
+            for currency in ("GBp", "GBP"):
+                body = (await ac.get("/consolidated-analysis/price-gaps", params={"ticker": "ADM.L", "price_currency": currency})).text
+                assert market_cap_of(body)[0] == "Market cap GBP 200.00M"
+
+    async def test_without_a_rate_the_market_cap_falls_back_to_the_trading_currency(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch, POP_MART_PRICES, year_ends=POP_MART_YEAR_ENDS)
+        assert market_cap_of(await self.fragment(client, price_currency="CNY"))[0] == "Market cap HKD 160.00M"
+
+    async def test_without_a_price_the_slot_is_emptied(self, client, pop_mart, monkeypatch):
+        serve(monkeypatch)
+        assert market_cap_of(await self.fragment(client)) == ("", None)
+
+    async def test_a_price_that_is_not_a_price_has_no_market_cap(self, client, pop_mart, monkeypatch):
+        serve_pop_mart(monkeypatch)
+        assert market_cap_of(await self.fragment(client, price="0")) == ("", None)
+
+    async def test_without_a_share_count_the_slot_is_emptied(self, client, conn, monkeypatch):
+        serve(monkeypatch, {"NOSH": (15.0, "USD")})
+        seed(conn, "NOSH", trades_in="USD", reports_in="USD", shares={day: 0 for day in YEARS})
+        async with client as ac:
+            body = (await ac.get("/consolidated-analysis/price-gaps", params={"ticker": "NOSH"})).text
+        assert market_cap_of(body) == ("", None)
+
     async def test_an_unknown_ticker_answers_with_nothing(self, client, monkeypatch):
         serve(monkeypatch)
         async with client as ac:
@@ -480,13 +609,15 @@ class TestTheWorkings:
         assert fcf["steps"][-1]["value"] == "36.00"
         assert "as reported, CNY 18.00." in fcf["footnote"]
 
-    async def test_a_quarter_has_its_workings_but_no_percentage(self, client, conn, monkeypatch):
+    async def test_a_quarters_workings_say_it_was_annualized_and_why(self, client, conn, monkeypatch):
         serve(monkeypatch)
-        seed(conn, "9992.HK", trades_in="HKD", reports_in="CNY", years=(date(2024, 6, 30),), period="quarter")
+        seed(conn, "9992.HK", trades_in="HKD", reports_in="CNY", years=QUARTERS, period="quarter")
         body = await self.page(client, period="quarter")
-        fcf = limit_workings_of(body)[("Limit Price FCF DAxCapex", "2024-06-30")]
-        assert {"op": "×", "label": "Quarters", "value": "8", "note": ""} in fcf["steps"]
-        assert 'id="gap-' not in body
+        fcf = limit_workings_of(body)[("Limit Price FCF DAxCapex", "2024-12-31")]
+        assert {
+            "op": "×", "label": "Quarters a year", "value": "4", "note": "Three months after the report before it, 30 Sep 2024"
+        } in fcf["steps"]
+        assert fcf["steps"][-1] == {"op": "=", "label": "Limit price", "value": "CNY 72.00", "note": ""}
 
     async def test_each_percentage_carries_its_own_workings(self, client, pop_mart, monkeypatch):
         serve_pop_mart(monkeypatch)
@@ -601,6 +732,8 @@ class TestTheValuation:
         assert 'id="price" name="price"' in body and "latestPrice(" in body
         assert 'hx-trigger="intersect once, change, input changed delay:400ms"' in body
         assert asked == []
+        # Here the box still says whose price it is, and from when.
+        assert "`Yahoo's latest, ${latest && latest.date}`" in body
 
     # ------------------------------------- the box's price in the values' currency
 

@@ -22,12 +22,18 @@ from app.services.consolidated_analysis import (
     NON_MONETARY_COLUMNS,
     ROW_METRICS,
     LimitPrice,
+    PeriodLength,
     StatementBundle,
     build_consolidated_rows,
     arrange_rows,
+    bundles_in_range,
     build_limit_prices,
+    _format_large_number,
+    _v,
     calculate_row,
+    interim_lengths,
     limit_prices,
+    safe_multiply,
 )
 from tests.fixtures.sample_data import (
     make_balance_sheet,
@@ -70,10 +76,37 @@ DEPRECIATION_DEPENDENT_COLUMNS = {
 }
 
 
+# And one fix: the legacy MC/FCF limit market cap applied the currency
+# multiplier twice - to the free cash flow, then to eight times it - so with a
+# multiplier of 1.25 it read 1.25 times too high. Without a multiplier the two
+# agree. The legacy figure is replaced by the fixed one before comparing.
+MC_FCF = "Limit Market Cap MC/FCF"
+
+
+def fixed_mc_fcf(bundle: StatementBundle, multiplier) -> str:
+    """Eight times the table's free cash flow, multiplied by the currency multiplier once."""
+    cf = bundle.cash_flow
+    if cf is None or _v(cf, "operating_cash_flow") is None or _v(cf, "depreciation_and_amortization") is None:
+        return "N/A"
+    average = (abs(_v(cf, "depreciation_and_amortization")) + abs(_v(cf, "capital_expenditure") or 0)) / 2
+    fcf = safe_multiply(_v(cf, "operating_cash_flow") - average, 1.0 if multiplier is None else multiplier)
+    return _format_large_number(fcf * 8 if fcf else None)
+
+
+def legacy_row(bundle: StatementBundle, previous, multiplier) -> dict:
+    """The legacy function's row, with its double-multiplied MC/FCF limit fixed."""
+    row = legacy_calculate(bundle_to_legacy_dict(bundle), previous, multiplier)
+    # A missing D&A is the other divergence, above: legacy read it as zero.
+    if multiplier in (None, 1.0) and getattr(bundle.cash_flow, "depreciation_and_amortization", None) is not None:
+        assert row[MC_FCF] == fixed_mc_fcf(bundle, multiplier), "without a multiplier the fix changes nothing"
+    row[MC_FCF] = fixed_mc_fcf(bundle, multiplier)
+    return row
+
+
 def assert_matches_legacy(bundle: StatementBundle, previous=None, multiplier=None):
     previous = previous or []
     new_result = calculate_row(bundle, previous, multiplier)
-    legacy_result = legacy_calculate(bundle_to_legacy_dict(bundle), previous, multiplier)
+    legacy_result = legacy_row(bundle, previous, multiplier)
 
     depreciation = getattr(bundle.cash_flow, "depreciation_and_amortization", None)
     if depreciation is not None:
@@ -263,7 +296,7 @@ def test_matches_legacy_for_multi_year_growth_rate_chains():
             financial_metrics=make_financial_metrics(COMPANY_ID, date(year, 12, 31)),
         )
         new_rows.append(calculate_row(bundle, new_rows, 1.15))
-        legacy_rows.append(legacy_calculate(bundle_to_legacy_dict(bundle), legacy_rows, 1.15))
+        legacy_rows.append(legacy_row(bundle, legacy_rows, 1.15))
 
     assert new_rows == legacy_rows
 
@@ -557,6 +590,169 @@ def test_build_limit_prices_covers_the_same_dates_as_the_table():
     everything = build_limit_prices(incomes, [], flows, [])
     assert everything["2021-12-31"]["Limit Price FCF DAxCapex"] == LimitPrice(None, None)
     assert everything["2022-12-31"]["Limit Price FCF DAxCapex"] == LimitPrice(pytest.approx(18.0), "USD")
+
+
+# --------------------------------------------------------------------------
+# An interim period's limit prices, annualized
+# --------------------------------------------------------------------------
+#
+# The fixtures' limit prices are 18.00, 21.00 and 19.38 (21 × 600M / 650M) on a
+# year's figures: a quarter's are four times those, a half's twice.
+
+QUARTER_ENDS = [date(2024, 3, 31), date(2024, 6, 30), date(2024, 9, 30), date(2024, 12, 31)]
+HALF_ENDS = [date(2023, 6, 30), date(2023, 12, 31), date(2024, 6, 30), date(2024, 12, 31)]
+
+
+def months_of(fiscal_dates):
+    return {day: length.months for day, length in interim_lengths(fiscal_dates).items()}
+
+
+def interim_statements(days):
+    """The fixtures' four statements for each of `days`, stored as interim reports."""
+    return (
+        [make_income_statement(COMPANY_ID, day, "quarter") for day in days],
+        [make_balance_sheet(COMPANY_ID, day, "quarter") for day in days],
+        [make_cash_flow_statement(COMPANY_ID, day, "quarter") for day in days],
+        [make_financial_metrics(COMPANY_ID, day, "quarter") for day in days],
+    )
+
+
+def test_reports_three_months_apart_are_quarters_and_six_apart_halves():
+    assert set(months_of(QUARTER_ENDS).values()) == {3}
+    assert set(months_of(HALF_ENDS).values()) == {6}
+    lengths = interim_lengths(QUARTER_ENDS)
+    assert lengths[date(2024, 9, 30)].told_by == "Three months after the report before it, 30 Jun 2024"
+    assert lengths[date(2024, 9, 30)].per_year == 4
+
+
+def test_the_first_report_is_told_by_the_one_after_it():
+    first = interim_lengths(HALF_ENDS)[date(2023, 6, 30)]
+    assert (first.months, first.told_by) == (6, "Six months before the report after it, 31 Dec 2023: it is the first stored")
+
+
+def test_after_reports_missing_between_it_is_told_by_the_one_after():
+    """SHEIN's: Q1 and Q2 of 2025 and of 2026, nine months between them."""
+    days = [date(2025, 3, 31), date(2025, 6, 30), date(2026, 3, 31), date(2026, 6, 30)]
+    after_gap = interim_lengths(days)[date(2026, 3, 31)]
+    assert after_gap.months == 3
+    assert after_gap.told_by == "Three months before the report after it, 30 Jun 2026: the one before it is 274 days back"
+
+
+def test_a_company_that_moved_from_halves_to_quarters_is_told_report_by_report():
+    days = [date(2019, 6, 30), date(2019, 12, 31), date(2020, 3, 31), date(2020, 6, 30)]
+    assert months_of(days) == {
+        date(2019, 6, 30): 6,
+        date(2019, 12, 31): 6,
+        date(2020, 3, 31): 3,
+        date(2020, 6, 30): 3,
+    }
+
+
+def test_a_52_week_years_12_and_14_week_quarters_are_quarters():
+    days = [date(2023, 12, 30), date(2024, 3, 23), date(2024, 6, 29)]  # 84 and 98 days
+    assert set(months_of(days).values()) == {3}
+
+
+def test_with_neither_neighbour_a_quarter_or_half_away_it_is_the_companys_usual():
+    days = [*QUARTER_ENDS, date(2025, 12, 31), date(2026, 12, 31)]
+    lonely = interim_lengths(days)[date(2025, 12, 31)]
+    assert (lonely.months, lonely.told_by) == (
+        3, "No report a quarter or a half either side of it; most of the company's are three months apart"
+    )
+
+
+def test_with_no_two_reports_a_quarter_or_half_apart_there_is_no_telling():
+    assert months_of([date(2024, 12, 31)]) == {date(2024, 12, 31): None}
+    assert months_of([date(2022, 12, 31), date(2024, 3, 31)]) == {date(2022, 12, 31): None, date(2024, 3, 31): None}
+
+
+def test_the_first_date_on_show_is_told_by_the_report_before_it():
+    """From 2024-06-30: shown alone, a half; the March quarter before it says it is a quarter."""
+    bundles = bundles_in_range(*interim_statements([date(2024, 3, 31), date(2024, 6, 30)]), date(2024, 6, 1), None)
+    assert [bundle.length.months for bundle in bundles] == [3]
+
+
+def test_annual_figures_are_a_year_whatever_their_spacing():
+    days = [date(2024, 6, 30), date(2024, 12, 31)]  # a fiscal year moved
+    bundles = bundles_in_range([make_income_statement(COMPANY_ID, day) for day in days], [], [], [], None, None)
+    assert [bundle.length for bundle in bundles] == [PeriodLength(), PeriodLength()]
+
+
+@pytest.mark.parametrize("days, per_year", [(QUARTER_ENDS, 4), (HALF_ENDS, 2)])
+def test_an_interim_periods_limit_prices_are_a_years(days, per_year):
+    rows = build_consolidated_rows(*interim_statements(days))
+    prices = build_limit_prices(*interim_statements(days))
+    for row in rows:
+        assert [row[column] for column in LIMIT_PRICE_COLUMNS] == [
+            f"{18.0 * per_year:.2f}", f"{21.0 * per_year:.2f}", f"{21.0 * 600 / 650 * per_year:.2f}"
+        ]
+        limits = prices[row["Fiscal Date"]]
+        assert limits["Limit Price OI MCAP"].value == pytest.approx(21.0 * per_year)
+        assert limits["Limit Price OI MCAP"].length.per_year == per_year
+
+
+# What a quarter's figures change: the limit prices, the limit market caps, the
+# two multiples of a flow and the returns on capital - and nothing else.
+ANNUALIZED = {
+    **{column: None for column in LIMIT_PRICE_COLUMNS},
+    "Limit Market Cap MC/OI": ("210.00M", "840.00M"),
+    "Limit Market Cap EV/OI": ("193.85M", "775.38M"),
+    "Limit Market Cap MC/FCF": ("180.00M", "720.00M"),
+    "MCAP/FCF <= 8": ("26.67", "6.67"),
+    "EV/OI <= 7": ("21.67", "5.42"),
+    # 30M of operating income and 22.5M of free cash flow over 130M of capital
+    # employed, or 90M without its 40M of cash.
+    "ROCE": ("23.08%", "92.31%"),
+    "ROCE (ex cash)": ("33.33%", "133.33%"),
+    "FCFROCE D&A & capex": ("17.31%", "69.23%"),
+    "FCFROCE D&A & capex (ex cash)": ("25.00%", "100.00%"),
+}
+
+
+def test_the_limit_market_caps_and_returns_are_a_years_and_the_multiples_of_a_years_flow():
+    """
+    Operating income of 30M a quarter, 22.5M of free cash flow, a 600M market
+    cap and 650M enterprise value: the caps and returns × 4, the multiples ÷ 4.
+    Treated as a year's, the same figures fail both screens.
+    """
+    quarter = build_consolidated_rows(*interim_statements(QUARTER_ENDS))[-1]
+    as_a_year = calculate_row(full_bundle(), [])
+    for column, figures in ANNUALIZED.items():
+        if figures:
+            assert (as_a_year[column], quarter[column]) == figures, column
+
+
+def test_nothing_else_is_annualized():
+    annual = calculate_row(StatementBundle(*(statements[0] for statements in interim_statements([FISCAL_DATE]))), [])
+    # The first quarter: with none before it, it has no growth rates to differ by either.
+    quarter = build_consolidated_rows(*interim_statements(QUARTER_ENDS))[0]
+    assert {column for column in COLUMN_ORDER if annual[column] != quarter[column]} == {"Fiscal Date", *ANNUALIZED}
+
+
+def test_a_halfs_returns_are_doubled_over_the_same_capital():
+    half = build_consolidated_rows(*interim_statements(HALF_ENDS))[-1]
+    assert (half["ROCE"], half["FCFROCE D&A & capex (ex cash)"], half["Cap Empl"]) == ("46.15%", "50.00%", "130.00M")
+
+
+def test_a_limit_market_cap_is_its_limit_price_times_the_shares_again():
+    """True of a year's figures, and now of a quarter's: 72.00 × 10M shares is 720M; 84.00 × 10M, 840M."""
+    quarter = build_consolidated_rows(*interim_statements(QUARTER_ENDS))[-1]
+    assert (quarter["Limit Price FCF DAxCapex"], quarter["Limit Market Cap MC/FCF"]) == ("72.00", "720.00M")
+    assert (quarter["Limit Price OI MCAP"], quarter["Limit Market Cap MC/OI"]) == ("84.00", "840.00M")
+
+
+def test_the_mc_fcf_limit_takes_the_currency_multiplier_once():
+    """22.5M of free cash flow × 2 is 45M; eight times that is 360M - not the legacy 720M."""
+    row = calculate_row(full_bundle(), [], 2.0)
+    assert row["Limit Market Cap MC/FCF"] == "360.00M"
+    # Its limit price, 36.00 × 10M shares, agrees.
+    assert row["Limit Price FCF DAxCapex"] == "36.00"
+
+
+def test_an_interim_period_of_no_telling_length_has_no_limit_figures():
+    rows = build_consolidated_rows(*interim_statements([date(2024, 12, 31)]))
+    assert [rows[0][column] for column in ANNUALIZED] == ["N/A"] * len(ANNUALIZED)
+    assert {limit.value for limit in build_limit_prices(*interim_statements([date(2024, 12, 31)]))["2024-12-31"].values()} == {None}
 
 
 # --------------------------------------------------------------------------

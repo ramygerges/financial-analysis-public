@@ -15,6 +15,7 @@ possible to unit test every formula and edge case below without a database.
 See tests/test_consolidated_analysis.py.
 """
 
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date as Date
 
@@ -291,6 +292,26 @@ def group_of(order: list[str]) -> RowGroup | None:
     return next((group for group in ROW_GROUPS if sorted(order) == sorted(group.metrics)), None)
 
 
+@dataclass(frozen=True, slots=True)
+class PeriodLength:
+    """
+    How many months a fiscal date's figures cover - 12 for a year, 6 for a half,
+    3 for a quarter, None when there is no telling - and, for an interim
+    period, how that was told, for its limit prices' workings.
+    """
+
+    months: int | None = 12
+    told_by: str = ""
+
+    @property
+    def per_year(self) -> int | None:
+        """How many of these periods make a year: 4 quarters, 2 halves, 1 year."""
+        return 12 // self.months if self.months else None
+
+
+A_YEAR = PeriodLength()
+
+
 @dataclass
 class StatementBundle:
     """Whatever's available for one fiscal date - any of the 4 may be missing."""
@@ -299,6 +320,8 @@ class StatementBundle:
     balance_sheet: BalanceSheet | None = None
     cash_flow: CashFlowStatement | None = None
     financial_metrics: FinancialMetrics | None = None
+    # A year unless bundles_in_range says otherwise, for an interim period.
+    length: PeriodLength = A_YEAR
 
 
 def safe_multiply(value, multiplier):
@@ -393,6 +416,30 @@ def _limit_price_oi_ev(fm_data, is_data, conversion_multiplier: float) -> float 
     )
 
 
+def annualized(figure: float | None, length: PeriodLength) -> float | None:
+    """
+    A limit price or limit market cap worked out from one period's figures, as
+    if the year were that period over and over: a quarter's × 4, a half's × 2,
+    a year's as it is. Each formula is a multiple of one flow - free cash flow,
+    or operating income - so scaling the figure scales that flow. None when
+    there is no telling how long the period is.
+    """
+    if figure is None or length.per_year is None:
+        return None
+    return figure if length.per_year == 1 else figure * length.per_year
+
+
+def on_a_years_flow(multiple: float | None, length: PeriodLength) -> float | None:
+    """
+    A multiple of one period's flow - EV/OI, MCAP/FCF - as the multiple of a
+    year's: a quarter's ÷ 4, a half's ÷ 2, a year's as it is. The value it is
+    a multiple of is a single day's, so only the flow is scaled.
+    """
+    if multiple is None or length.per_year is None:
+        return None
+    return multiple if length.per_year == 1 else multiple / length.per_year
+
+
 def _capital_employed(bs_data: BalanceSheet | None, conversion_multiplier: float) -> float | None:
     """Assets - current liabilities; None if either is missing or the result is zero
     (both callers divide by this, so zero must behave like "unavailable", not a
@@ -467,31 +514,49 @@ def calculate_row(
             if _v(fm_data, "market_cap") and _v(is_data, "weighted_average_shs_out_dil")
             else None
         ),
-        "Limit Price FCF DAxCapex": _format_decimal(_limit_price_fcf_da_capex(cf_data, is_data, conversion_multiplier)),
-        "Limit Price OI MCAP": _format_decimal(_limit_price_oi_mcap(fm_data, is_data, conversion_multiplier)),
-        "Limit Price OI EV": _format_decimal(_limit_price_oi_ev(fm_data, is_data, conversion_multiplier)),
+        "Limit Price FCF DAxCapex": _format_decimal(annualized(_limit_price_fcf_da_capex(cf_data, is_data, conversion_multiplier), bundle.length)),
+        "Limit Price OI MCAP": _format_decimal(annualized(_limit_price_oi_mcap(fm_data, is_data, conversion_multiplier), bundle.length)),
+        "Limit Price OI EV": _format_decimal(annualized(_limit_price_oi_ev(fm_data, is_data, conversion_multiplier), bundle.length)),
+        # The limit market caps and the multiples below are annualized like the
+        # limit prices: each is a multiple of one period's flow, against a
+        # market cap or enterprise value that is a single day's, not a period's.
         "Limit Market Cap MC/OI": _format_large_number(
-            safe_multiply(_v(is_data, "operating_income") * 7, conversion_multiplier) if _v(is_data, "operating_income") else None
+            annualized(
+                safe_multiply(_v(is_data, "operating_income") * 7, conversion_multiplier) if _v(is_data, "operating_income") else None,
+                bundle.length,
+            )
         ),
         "Limit Market Cap EV/OI": _format_large_number(
-            safe_multiply(_v(fm_data, "market_cap"), conversion_multiplier)
-            * (7 / (safe_multiply(_v(fm_data, "enterprise_value"), conversion_multiplier) / safe_multiply(_v(is_data, "operating_income"), conversion_multiplier)))
-            if _v(fm_data, "market_cap")
-            and _v(is_data, "weighted_average_shs_out_dil")
-            and _v(is_data, "operating_income")
-            and safe_multiply(_v(fm_data, "enterprise_value"), conversion_multiplier) not in (None, 0)
-            else None
+            annualized(
+                safe_multiply(_v(fm_data, "market_cap"), conversion_multiplier)
+                * (7 / (safe_multiply(_v(fm_data, "enterprise_value"), conversion_multiplier) / safe_multiply(_v(is_data, "operating_income"), conversion_multiplier)))
+                if _v(fm_data, "market_cap")
+                and _v(is_data, "weighted_average_shs_out_dil")
+                and _v(is_data, "operating_income")
+                and safe_multiply(_v(fm_data, "enterprise_value"), conversion_multiplier) not in (None, 0)
+                else None,
+                bundle.length,
+            )
         ),
-        "Limit Market Cap MC/FCF": _format_large_number(safe_multiply(fcf_da_capex * 8, conversion_multiplier) if fcf_da_capex else None),
+        # fcf_da_capex already carries the currency multiplier. The legacy code
+        # applied it a second time here, so with ×1.25 this row read 1.25 times
+        # too high; without a multiplier the two agree.
+        "Limit Market Cap MC/FCF": _format_large_number(annualized(fcf_da_capex * 8 if fcf_da_capex else None, bundle.length)),
         "MCAP/FCF <= 8": _format_decimal(
-            safe_multiply(_v(fm_data, "market_cap"), conversion_multiplier) / fcf_da_capex
-            if _v(fm_data, "market_cap") and fcf_da_capex
-            else None
+            on_a_years_flow(
+                safe_multiply(_v(fm_data, "market_cap"), conversion_multiplier) / fcf_da_capex
+                if _v(fm_data, "market_cap") and fcf_da_capex
+                else None,
+                bundle.length,
+            )
         ),
         "EV/OI <= 7": _format_decimal(
-            safe_multiply(_v(fm_data, "enterprise_value"), conversion_multiplier) / safe_multiply(_v(is_data, "operating_income"), conversion_multiplier)
-            if _v(fm_data, "enterprise_value") and _v(is_data, "operating_income")
-            else None
+            on_a_years_flow(
+                safe_multiply(_v(fm_data, "enterprise_value"), conversion_multiplier) / safe_multiply(_v(is_data, "operating_income"), conversion_multiplier)
+                if _v(fm_data, "enterprise_value") and _v(is_data, "operating_income")
+                else None,
+                bundle.length,
+            )
         ),
         "Market Cap": _format_large_number(safe_multiply(_v(fm_data, "market_cap"), conversion_multiplier)),
         "Enterprise Value": _format_large_number(safe_multiply(_v(fm_data, "enterprise_value"), conversion_multiplier)),
@@ -501,22 +566,28 @@ def calculate_row(
         "Revenue Growth Rate": f"{revenue_growth_rate:.2f}%" if revenue_growth_rate is not None else "N/A",
         "ROE": f"{_v(fm_data, 'return_on_equity') * 100:.2f}%" if _v(fm_data, "return_on_equity") is not None else "N/A",
         "ROA": f"{_v(fm_data, 'return_on_tangible_assets') * 100:.2f}%" if _v(fm_data, "return_on_tangible_assets") is not None else "N/A",
+        # The returns on capital are a year's: one period's operating income or
+        # free cash flow, annualized like the limit prices, over the capital
+        # employed on its fiscal date - a balance, not earned over the period.
         "ROCE": (
-            _format_percentage(safe_multiply(_v(is_data, "operating_income"), conversion_multiplier) / _capital_employed(bs_data, conversion_multiplier) * 100)
+            _format_percentage(annualized(safe_multiply(_v(is_data, "operating_income"), conversion_multiplier) / _capital_employed(bs_data, conversion_multiplier) * 100, bundle.length))
             if _v(is_data, "operating_income") is not None and _capital_employed(bs_data, conversion_multiplier) is not None
             else "N/A"
         ),
         "ROCE (ex cash)": (
             _format_percentage(
-                safe_multiply(_v(is_data, "operating_income"), conversion_multiplier)
-                / (
-                    (
-                        safe_multiply(_v(bs_data, "total_assets"), conversion_multiplier)
-                        - safe_multiply(_v(bs_data, "cash_and_short_term_investments") or 0, conversion_multiplier)
+                annualized(
+                    safe_multiply(_v(is_data, "operating_income"), conversion_multiplier)
+                    / (
+                        (
+                            safe_multiply(_v(bs_data, "total_assets"), conversion_multiplier)
+                            - safe_multiply(_v(bs_data, "cash_and_short_term_investments") or 0, conversion_multiplier)
+                        )
+                        - safe_multiply(_v(bs_data, "total_current_liabilities"), conversion_multiplier)
                     )
-                    - safe_multiply(_v(bs_data, "total_current_liabilities"), conversion_multiplier)
+                    * 100,
+                    bundle.length,
                 )
-                * 100
             )
             if _v(is_data, "operating_income") is not None
             and _v(bs_data, "total_assets") is not None
@@ -531,16 +602,19 @@ def calculate_row(
         ),
         "FCFROCE D&A & capex": (
             _format_percentage(
-                (
-                    safe_multiply(_v(cf_data, "operating_cash_flow"), conversion_multiplier)
-                    - (
-                        abs(safe_multiply(_v(cf_data, "depreciation_and_amortization") or 0, conversion_multiplier))
-                        + abs(safe_multiply(_v(cf_data, "capital_expenditure") or 0, conversion_multiplier))
+                annualized(
+                    (
+                        safe_multiply(_v(cf_data, "operating_cash_flow"), conversion_multiplier)
+                        - (
+                            abs(safe_multiply(_v(cf_data, "depreciation_and_amortization") or 0, conversion_multiplier))
+                            + abs(safe_multiply(_v(cf_data, "capital_expenditure") or 0, conversion_multiplier))
+                        )
+                        / 2
                     )
-                    / 2
+                    / _capital_employed(bs_data, conversion_multiplier)
+                    * 100,
+                    bundle.length,
                 )
-                / _capital_employed(bs_data, conversion_multiplier)
-                * 100
             )
             if _v(cf_data, "operating_cash_flow")
             and _v(cf_data, "depreciation_and_amortization") is not None
@@ -549,22 +623,25 @@ def calculate_row(
         ),
         "FCFROCE D&A & capex (ex cash)": (
             _format_percentage(
-                (
-                    safe_multiply(_v(cf_data, "operating_cash_flow"), conversion_multiplier)
-                    - (
-                        abs(safe_multiply(_v(cf_data, "depreciation_and_amortization") or 0, conversion_multiplier))
-                        + abs(safe_multiply(_v(cf_data, "capital_expenditure") or 0, conversion_multiplier))
-                    )
-                    / 2
-                )
-                / (
+                annualized(
                     (
-                        safe_multiply(_v(bs_data, "total_assets"), conversion_multiplier)
-                        - safe_multiply(_v(bs_data, "cash_and_short_term_investments") or 0, conversion_multiplier)
+                        safe_multiply(_v(cf_data, "operating_cash_flow"), conversion_multiplier)
+                        - (
+                            abs(safe_multiply(_v(cf_data, "depreciation_and_amortization") or 0, conversion_multiplier))
+                            + abs(safe_multiply(_v(cf_data, "capital_expenditure") or 0, conversion_multiplier))
+                        )
+                        / 2
                     )
-                    - safe_multiply(_v(bs_data, "total_current_liabilities"), conversion_multiplier)
+                    / (
+                        (
+                            safe_multiply(_v(bs_data, "total_assets"), conversion_multiplier)
+                            - safe_multiply(_v(bs_data, "cash_and_short_term_investments") or 0, conversion_multiplier)
+                        )
+                        - safe_multiply(_v(bs_data, "total_current_liabilities"), conversion_multiplier)
+                    )
+                    * 100,
+                    bundle.length,
                 )
-                * 100
             )
             if _v(cf_data, "operating_cash_flow")
             and _v(cf_data, "depreciation_and_amortization") is not None
@@ -658,6 +735,73 @@ def calculate_row(
     return result
 
 
+# ---------------------------------------------------------- interim periods
+#
+# Every interim report is stored as a "quarter", and not every one is: most
+# Hong Kong companies report halves. Which it is the statements don't say, so
+# it is told from the dates - a report three months after the one before it
+# covers a quarter, six months after it a half.
+
+# 89 to 92 days, and a 52/53-week year's 12- and 14-week quarters.
+QUARTER_DAYS = range(80, 104)
+# 181 to 184 days, and 26- or 27-week halves.
+HALF_DAYS = range(170, 196)
+_MONTHS_IN_WORDS = {3: "three", 6: "six"}
+
+
+def _months_apart(earlier: Date, later: Date) -> int | None:
+    """3 or 6 when two fiscal dates are a quarter or a half apart; None for anything else."""
+    days = (later - earlier).days
+    return 3 if days in QUARTER_DAYS else 6 if days in HALF_DAYS else None
+
+
+def interim_lengths(fiscal_dates) -> dict[Date, PeriodLength]:
+    """
+    How many months each of a company's interim reports covers, by fiscal date.
+    Pass every date it has, not only those on show: the first on show is told
+    by the one before it.
+
+    By the report before it, first - a period runs from the last one's end to
+    its own. Where there is none before it, or it is further back than a half -
+    reports missing between, or a fiscal year moved - by the report after it.
+    Failing both, by how far apart the company's reports mostly are; and with
+    no two of them a quarter or a half apart, there is no telling.
+
+    A quarter whose predecessor is missing from the data reads as a half, six
+    months after the one before. Dates cannot tell the two apart - across the
+    stored companies such gaps among quarters are as often one as the other -
+    so the gap is taken as it is, and the workings say what it was.
+    """
+    days = sorted(set(fiscal_dates))
+    apart = [_months_apart(earlier, later) for earlier, later in zip(days, days[1:])]
+    counted = Counter(months for months in apart if months)
+    usual = counted.most_common(1)[0][0] if counted else None
+
+    lengths = {}
+    for index, day in enumerate(days):
+        before = days[index - 1] if index > 0 else None
+        after = days[index + 1] if index + 1 < len(days) else None
+        since = apart[index - 1] if before else None
+        until = apart[index] if after else None
+        if since:
+            lengths[day] = PeriodLength(since, f"{_MONTHS_IN_WORDS[since].capitalize()} months after the report before it, {before:%-d %b %Y}")
+        elif until:
+            why = "it is the first stored" if before is None else f"the one before it is {(day - before).days} days back"
+            lengths[day] = PeriodLength(
+                until, f"{_MONTHS_IN_WORDS[until].capitalize()} months before the report after it, {after:%-d %b %Y}: {why}"
+            )
+        elif usual:
+            lengths[day] = PeriodLength(usual, f"No report a quarter or a half either side of it; most of the company's are {_MONTHS_IN_WORDS[usual]} months apart")
+        else:
+            lengths[day] = PeriodLength(None)
+    return lengths
+
+
+def _is_interim(bundle: StatementBundle) -> bool:
+    statement = bundle.income_statement or bundle.balance_sheet or bundle.cash_flow or bundle.financial_metrics
+    return statement.period != "annual"
+
+
 def bundles_in_range(
     income_statements: list[IncomeStatement],
     balance_sheets: list[BalanceSheet],
@@ -666,7 +810,11 @@ def bundles_in_range(
     from_date: Date | None,
     to_date: Date | None,
 ) -> list[StatementBundle]:
-    """One bundle per fiscal date in ANY of the 4 inputs, ascending, within the range."""
+    """
+    One bundle per fiscal date in ANY of the 4 inputs, ascending, within the
+    range - each interim one with how long a period it covers, told from every
+    date in the inputs, in the range or not.
+    """
     data_by_date: dict[Date, StatementBundle] = {}
 
     def bundle_for(fiscal_date: Date) -> StatementBundle:
@@ -680,6 +828,10 @@ def bundles_in_range(
         bundle_for(statement.fiscal_date).cash_flow = statement
     for statement in financial_metrics:
         bundle_for(statement.fiscal_date).financial_metrics = statement
+
+    interim = [fiscal_date for fiscal_date, bundle in data_by_date.items() if _is_interim(bundle)]
+    for fiscal_date, length in interim_lengths(interim).items():
+        data_by_date[fiscal_date].length = length
 
     return [
         data_by_date[fiscal_date]
@@ -718,16 +870,24 @@ def build_consolidated_rows(
 # precision. They are also in the currency each figure was REPORTED in, with no
 # currency multiplier: a price quoted in another currency is converted to meet
 # them, and the multiplier would cancel out of the comparison anyway.
+#
+# An interim period's are annualized, as the table's are: a quarter's cash flow
+# or operating income is a quarter of what the formulas multiply, and compared
+# as it is every stock would look four times as dear.
 
 LIMIT_PRICE_COLUMNS = ("Limit Price FCF DAxCapex", "Limit Price OI MCAP", "Limit Price OI EV")
 
 
 @dataclass(frozen=True, slots=True)
 class LimitPrice:
-    """One limit price at full precision, in the currency of the statement its money came from."""
+    """
+    One limit price at full precision, in the currency of the statement its
+    money came from - annualized, from an interim period of `length`.
+    """
 
     value: float | None
     currency: str | None
+    length: PeriodLength = A_YEAR
 
 
 def limit_prices(bundle: StatementBundle) -> dict[str, LimitPrice]:
@@ -738,11 +898,15 @@ def limit_prices(bundle: StatementBundle) -> dict[str, LimitPrice]:
     data, and a price converted into the wrong one would be wrong by the rate.
     """
     is_data, cf_data, fm_data = bundle.income_statement, bundle.cash_flow, bundle.financial_metrics
-    income_currency = _v(is_data, "currency")
+    income_currency, length = _v(is_data, "currency"), bundle.length
+
+    def limit(value, currency):
+        return LimitPrice(annualized(value, length), currency, length)
+
     return {
-        "Limit Price FCF DAxCapex": LimitPrice(_limit_price_fcf_da_capex(cf_data, is_data, 1.0), _v(cf_data, "currency")),
-        "Limit Price OI MCAP": LimitPrice(_limit_price_oi_mcap(fm_data, is_data, 1.0), income_currency),
-        "Limit Price OI EV": LimitPrice(_limit_price_oi_ev(fm_data, is_data, 1.0), income_currency),
+        "Limit Price FCF DAxCapex": limit(_limit_price_fcf_da_capex(cf_data, is_data, 1.0), _v(cf_data, "currency")),
+        "Limit Price OI MCAP": limit(_limit_price_oi_mcap(fm_data, is_data, 1.0), income_currency),
+        "Limit Price OI EV": limit(_limit_price_oi_ev(fm_data, is_data, 1.0), income_currency),
     }
 
 
@@ -761,3 +925,40 @@ def build_limit_prices(
         .fiscal_date.strftime("%Y-%m-%d"): limit_prices(bundle)
         for bundle in bundles
     }
+
+
+# ------------------------------------------------------- today's market cap
+#
+# Beside the price box: what the company is worth at the box's price. The
+# price times the diluted share count the limit prices divide by - so it meets
+# the Limit Market Cap rows the way the price meets the limit prices - in the
+# currency the box shows the price in.
+
+
+@dataclass(frozen=True, slots=True)
+class MarketCap:
+    """A price, in `currency`, times `shares` - the diluted weighted average for the period ending `fiscal_date`."""
+
+    value: float
+    currency: str | None
+    shares: float
+    fiscal_date: Date
+
+
+def todays_market_cap(price: float | None, currency: str | None, income_statements: list[IncomeStatement]) -> MarketCap | None:
+    """
+    `price`, in `currency`, as a market cap: times the diluted share count of
+    the latest income statement that has one. None without a price, or without
+    any share count to multiply it by.
+    """
+    if price is None:
+        return None
+    latest = max(
+        (statement for statement in income_statements if statement.weighted_average_shs_out_dil),
+        key=lambda statement: statement.fiscal_date,
+        default=None,
+    )
+    if latest is None:
+        return None
+    shares = latest.weighted_average_shs_out_dil
+    return MarketCap(price * shares, currency, shares, latest.fiscal_date)
