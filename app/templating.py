@@ -4,6 +4,7 @@ from urllib.parse import urlencode
 from fastapi.templating import Jinja2Templates
 
 from app.services import markdown, price_gap
+from app.services.consolidated_analysis import _format_large_number
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -75,6 +76,8 @@ templates.env.filters["format_ratio"] = format_ratio
 templates.env.filters["format_percent"] = format_percent
 templates.env.filters["format_field"] = format_field
 templates.env.filters["format_price"] = format_price
+# 1.23B, as Consolidated Analysis shows its money figures.
+templates.env.filters["large_number"] = _format_large_number
 templates.env.filters["describe_gap"] = price_gap.describe
 templates.env.filters["plain_number"] = price_gap.plain_number
 templates.env.filters["rounded_price"] = price_gap.rounded_price

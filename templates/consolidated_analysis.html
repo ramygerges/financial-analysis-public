@@ -230,12 +230,18 @@
   with the price - so the box is never re-rendered while it is being typed in,
   and the table never waits on Yahoo.
 
-  Only the latest year is measured against it; each earlier year against the
-  stock's close on its own year end, which the fragment fetches alongside.
+  Right beside the box, filled in out of band by the same request, the market
+  cap at its price, in the currency the box shows. It takes the place of the
+  line View Metrics has there, that the price is Yahoo's latest and from when:
+  the workings a limit price opens still say so.
 
-  Annual only: the limit prices multiply a year's cash flow or operating income.
+  Only the latest period is measured against it; each earlier one against the
+  stock's close on its own fiscal date, which the fragment fetches alongside.
+
+  Quarterly too: an interim period's limit prices are annualized, so they meet
+  the price as a year's would.
 #}
-{% if period == 'annual' %}
+{% set unit = "year" if period == 'annual' else "period" %}
 {#
   The box shows its price in the currency the limit prices are in, when the
   stock trades in another, and switches to that one - `price_currency` is
@@ -250,6 +256,7 @@
       hx-sync="this:replace"
       @submit.prevent>
   <input type="hidden" name="ticker" value="{{ company.ticker }}">
+  <input type="hidden" name="period" value="{{ period }}">
   <input type="hidden" name="from_date" value="{{ from_date or '' }}">
   <input type="hidden" name="to_date" value="{{ to_date or '' }}">
   <input type="hidden" name="price_currency" value="{{ statements_currency if switchable else (company.currency or '') }}" :value="currency">
@@ -257,11 +264,15 @@
     <label for="price" class="font-semibold text-slate-900 dark:text-slate-200">Today&rsquo;s price</label>
     {% call m.info_tip("How the limit prices are measured", width="w-80", size="h-4 w-4") %}
     {% if rows[-1]["Fiscal Date"] == latest_fiscal_date %}
-    Today&rsquo;s price is measured against the latest year&rsquo;s limit prices, {{ latest_fiscal_date }}. Each earlier
-    year&rsquo;s are measured against what the stock closed at on that year end &mdash; hover a percentage for the price.
+    Today&rsquo;s price is measured against the latest {{ unit }}&rsquo;s limit prices, {{ latest_fiscal_date }}. Each earlier
+    {{ unit }}&rsquo;s are measured against what the stock closed at on that {{ unit }} end &mdash; hover a percentage for the price.
     {% else %}
-    Each year&rsquo;s limit prices are measured against what the stock closed at on that year end &mdash; hover a
-    percentage for the price. Today&rsquo;s price goes with the latest year, {{ latest_fiscal_date }}, outside these dates.
+    Each {{ unit }}&rsquo;s limit prices are measured against what the stock closed at on that {{ unit }} end &mdash; hover a
+    percentage for the price. Today&rsquo;s price goes with the latest {{ unit }}, {{ latest_fiscal_date }}, outside these dates.
+    {% endif %}
+    {% if period != 'annual' %}
+    A quarter&rsquo;s limit prices are annualized, its cash flow and operating income &times;&nbsp;4 &mdash; a half
+    year&rsquo;s &times;&nbsp;2 &mdash; so they meet the price as a year&rsquo;s would.
     {% endif %}
     Rest the pointer on a limit price for how it, and its percentage, were worked out.
     {% endcall %}
@@ -272,19 +283,29 @@
     <span x-show="!canSwitch" {% if switchable %}x-cloak{% endif %} class="text-slate-500 dark:text-slate-400" x-text="currency">{{ company.currency }}</span>
     {% if switchable %}{{ m.price_currency_switch(statements_currency, company.currency, "the limit prices") }}{% endif %}
   </span>
-  {{ m.price_status() }}
+  <span id="market-cap" class="text-xs text-slate-500 dark:text-slate-400"></span>
+  {{ m.price_status(say_latest=False) }}
   <span id="price-basis" class="text-xs text-slate-500 dark:text-slate-400"></span>
 </form>
-{% endif %}
 {% for name, groups in views.items() %}
 {% set view_hidden = view_metrics[name] | select("in", hidden_rows) | list %}
 <section id="view-{{ name }}" role="tabpanel" aria-labelledby="tab-{{ name }}" data-view="{{ name }}"
          x-show="view === '{{ name }}'"{% if name != view %} x-cloak{% endif %}>
-{% if name == "valuation" and period != 'annual' %}
+{#
+  Quarterly figures are each period's own, but for what is measured against
+  a year: those are annualized, and each view says which of its rows are.
+#}
+{% if period != 'annual' %}
 <p class="mb-2 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
   {{ m.icon("info-circle", "h-4 w-4 shrink-0") }}
-  <span>The limit prices are compared with today&rsquo;s price on annual figures only &mdash; they multiply a year&rsquo;s
-  cash flow or operating income, and a quarter&rsquo;s is a fraction of that.</span>
+  {% if name == "valuation" %}
+  <span>Annualized: a quarter&rsquo;s cash flow and operating income &times;&nbsp;4, a half year&rsquo;s &times;&nbsp;2,
+  told by how far each report is from the one before &mdash; so the limit prices and limit market caps are a
+  year&rsquo;s, and EV/OI and MCAP/FCF are multiples of a year&rsquo;s.</span>
+  {% else %}
+  <span>Each period&rsquo;s own figures, but for the returns on capital: annualized, a quarter&rsquo;s operating income
+  and free cash flow &times;&nbsp;4 and a half year&rsquo;s &times;&nbsp;2, over the capital employed on its date.</span>
+  {% endif %}
 </p>
 {% endif %}
 
@@ -350,7 +371,7 @@
         {# A limit price's cell has a slot under the figure for its percentage,
            which the price box's request fills in by id. A line tall whether
            filled or not, so the rows stay put when the percentages arrive. #}
-        {% set gap_slot = limit_columns.index(column) if period == 'annual' and column in limit_columns else none %}
+        {% set gap_slot = limit_columns.index(column) if column in limit_columns else none %}
         <tr data-order-id="{{ column }}" @pointerdown="grab($el, $event)" x-show="!isHidden('{{ column | e }}')"{% if column in hidden_rows %} style="display: none"{% endif %}
             class="group/row relative cursor-grab hover:bg-slate-50 dark:hover:bg-slate-700/30">
           <th scope="row" class="sticky left-0 z-10 whitespace-nowrap border-slate-200 bg-white py-2.5 pl-1.5 pr-3 text-left font-medium text-slate-900 group-hover/row:bg-slate-50 in-[tr:not(:first-child)]:border-t dark:border-slate-700/70 dark:bg-slate-800 dark:text-slate-200 dark:group-hover/row:bg-slate-700">

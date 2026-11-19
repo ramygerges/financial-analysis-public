@@ -9,17 +9,23 @@
   the price comes to in the other currency is left unsaid - the box's own
   switch shows it.
 
-  The latest year's are measured against today's price, the box's; each earlier
-  year's against the stock's close on that year end, which the hover text names.
+  The latest period's are measured against today's price, the box's; each
+  earlier period's against the stock's close on its fiscal date - a year end,
+  or a quarter's or half's - which the hover text names.
 
   Every cell's slot comes back, filled or empty, so no percentage worked out
-  from an earlier price can outlive it.
+  from an earlier price can outlive it - and so does the market cap's, beside
+  the box: the market cap at its price, in the currency it shows.
 #}
 {% macro year_end_close(close, currency) -%}
 The {{ close.day.strftime("%-d %b %Y") }} close, {{ close.currency }} {{ close.price | format_price }}
 {%- if currency != close.currency %} or {{ currency }} {{ close.in_currency(currency) | format_price }}{% endif %},
 {%- endmacro %}
 {{ m.latest_price_event(basis, statements_currency) }}
+<span id="market-cap" hx-swap-oob="true" class="text-xs text-slate-500 dark:text-slate-400"
+      {%- if market_cap %} title="{{ "Your" if basis.typed else "Today's" }} price × {{ market_cap.shares | large_number }} shares, the diluted weighted average for {{ market_cap.fiscal_date }}"{% endif %}>
+{%- if market_cap %}Market cap <span class="font-medium tabular-nums text-slate-900 dark:text-slate-200">{{ market_cap.currency }} {{ market_cap.value | large_number }}</span>{% endif -%}
+</span>
 {%- if basis.notice %}
 <span class="text-amber-700 dark:text-amber-400">{{ basis.notice }}</span>
 {%- elif basis.price is not none %}

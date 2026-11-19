@@ -514,12 +514,16 @@
 {#
   What the price box holds (static/js/latest-price.js): Yahoo's latest price
   and the day it is from, or a price typed in, with a way back to Yahoo's. Has
-  to sit inside the box's `latestPrice` component.
+  to sit inside the box's `latestPrice` component. Without `say_latest`,
+  Yahoo's latest goes unremarked - Consolidated Analysis has its market cap
+  there instead.
 #}
-{% macro price_status() -%}
+{% macro price_status(say_latest=True) -%}
 <span class="text-xs text-slate-500 dark:text-slate-400" aria-live="polite">
   <span x-show="status === 'loading'">Fetching Yahoo&rsquo;s latest price&hellip;</span>
+  {%- if say_latest %}
   <span x-show="status === 'latest'" x-cloak x-text="`Yahoo's latest, ${latest && latest.date}`"></span>
+  {%- endif %}
   <span x-show="status === 'typed'" x-cloak>
     {#- x-if inserts the element alone, not the whitespace around it: the space is inside. #}
     Your price<template x-if="latest">

@@ -33,6 +33,7 @@ from app.services.consolidated_analysis import (
     group_of,
     hidden_rows,
     order_to_store,
+    todays_market_cap,
     view_metrics,
 )
 from app.services.limit_workings import against_todays_price, against_year_end_close, build_limit_workings
@@ -142,11 +143,7 @@ def consolidated_analysis_page(
                 *statements, from_date=from_date, to_date=to_date, conversion_multiplier=conversion_multiplier
             )
             context["limit_workings"] = build_limit_workings(
-                *statements,
-                from_date=from_date,
-                to_date=to_date,
-                conversion_multiplier=conversion_multiplier,
-                period=context["period"],
+                *statements, from_date=from_date, to_date=to_date, conversion_multiplier=conversion_multiplier
             )
             context["statements_currency"] = _statements_currency(statements)
 
@@ -157,6 +154,7 @@ def consolidated_analysis_page(
 async def consolidated_price_gaps_fragment(
     request: Request,
     ticker: str = Query(default=""),
+    period: str = Query(default="annual"),
     from_date: OptionalDate = None,
     to_date: OptionalDate = None,
     price: OptionalFloat = None,
@@ -164,40 +162,45 @@ async def consolidated_price_gaps_fragment(
     conn=Depends(get_connection),
 ):
     """
-    How far the price is below or above each annual limit price, for the price
-    box above the table: Yahoo's latest price for the box, anything wrong with
-    the price beside it, and each percentage out of band into its cell
+    How far the price is below or above each limit price, for the price box
+    above the table: Yahoo's latest price for the box, anything wrong with the
+    price beside it, and each percentage out of band into its cell
     (partials/price_gaps.html).
 
     The box shows its price in the currency the limit prices are in, or the one
     the stock trades in - `price_currency` says which, and so which one a typed
     `price` is in. Anything but the statements' currency is the trading one.
 
-    The latest year's limit prices are compared with today's price - `price`
+    The latest period's limit prices are compared with today's price - `price`
     when one is typed into the box, in the currency the stock trades in, and
-    Yahoo's latest otherwise. Each earlier year's are compared with what the
-    stock closed at on that year's fiscal year end, converted at that day's
+    Yahoo's latest otherwise. Each earlier period's are compared with what the
+    stock closed at on that period's fiscal date, converted at that day's
     rate: its figures were what the market had to go on then, and judging them
     by today's price would credit them with everything that came after.
 
     Each slot also carries how its percentage was reached (limit_workings),
     for the workings its cell opens when the pointer rests on it.
 
+    Beside the box, out of band too, the market cap at its price: in the
+    currency the box shows - the statements', or the one the stock trades in,
+    in its major unit, pounds rather than pence.
+
     Its own request, so the table never waits on Yahoo - the Compare Stocks
     arrangement - and a changed price recomputes these alone, not the page.
-    Annual only: the limit prices multiply a year's cash flow or operating
-    income, and a quarter's would make every stock look four times as dear.
+    Quarterly figures' limit prices are annualized (build_limit_prices), so a
+    quarter's or a half's meet the price on the same footing as a year's.
     """
     company = companies.fetch_from_ticker(conn, ticker.strip().upper()) if ticker.strip() else None
     if company is None:
         return HTMLResponse("")
 
-    statements = _load_statements(conn, company, "annual")
+    period = period if period in ("annual", "quarter") else "annual"
+    statements = _load_statements(conn, company, period)
     limit_prices = build_limit_prices(*statements, from_date=from_date, to_date=to_date)
     currencies = sorted(
         {limit.currency for prices in limit_prices.values() for limit in prices.values() if limit.value is not None and limit.currency}
     )
-    # The company's latest year, whichever dates are on show: it alone is
+    # The company's latest period, whichever dates are on show: it alone is
     # compared with today's price.
     latest = max((statement.fiscal_date for group in statements for statement in group), default=None)
     latest_date = latest.isoformat() if latest else None
@@ -224,8 +227,17 @@ async def consolidated_price_gaps_fragment(
         for day, prices in limit_prices.items()
     }
 
+    # The currency the box shows its price in: the statements', unless it is
+    # showing the trading one - or has to, without a rate into the statements'.
+    shown = (
+        statements_currency
+        if in_statements_currency and basis.in_currency(statements_currency) is not None
+        else basis.major_currency
+    )
+
     context = {
         "basis": basis,
+        "market_cap": todays_market_cap(basis.in_currency(shown), shown, statements[0]),
         "currencies": currencies,
         "limit_prices": limit_prices,
         "limit_columns": LIMIT_PRICE_COLUMNS,

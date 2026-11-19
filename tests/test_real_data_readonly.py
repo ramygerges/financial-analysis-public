@@ -29,7 +29,7 @@ from app.db.repositories import (
 )
 from app.db.repositories.screener import ScreenerFilters
 from app.db.tables import metadata
-from app.services.consolidated_analysis import build_consolidated_rows
+from app.services.consolidated_analysis import LIMIT_PRICE_COLUMNS, build_consolidated_rows, bundles_in_range
 from tests.reference.legacy_consolidated import calculate_financial_metrics as legacy_calculate
 from tests.reference.legacy_screener import filter_companies as legacy_filter
 
@@ -83,6 +83,59 @@ def _sample_company_ids(conn, limit: int) -> list[int]:
     return [rows[i * step] for i in range(limit)]
 
 
+
+# The rewritten engine's deliberate changes from the legacy one, each checked
+# against the legacy figure it was derived from, to the rounding of the shown
+# figures - and taken out of the row-for-row comparison that follows:
+# - an interim period's limit prices, limit market caps and returns on capital
+#   are a year's, × 4 for a quarter and × 2 for a half, and its EV/OI and
+#   MCAP/FCF are of a year's flow, ÷ 4 or ÷ 2;
+# - the MC/FCF limit market cap takes the currency multiplier once, where the
+#   legacy code applied it twice.
+ANNUALIZED_PRICES = (*LIMIT_PRICE_COLUMNS,)
+ANNUALIZED_CAPS = ("Limit Market Cap MC/OI", "Limit Market Cap EV/OI", "Limit Market Cap MC/FCF")
+OF_A_YEARS_FLOW = ("MCAP/FCF <= 8", "EV/OI <= 7")
+ANNUALIZED_RETURNS = ("ROCE", "ROCE (ex cash)", "FCFROCE D&A & capex", "FCFROCE D&A & capex (ex cash)")
+_SCALES = {"T": 1e12, "B": 1e9, "M": 1e6, "K": 1e3}
+DEPRECIATION_DEPENDENT = {
+    "Limit Price FCF DAxCapex",
+    "Limit Market Cap MC/FCF",
+    "MCAP/FCF <= 8",
+    "FCFROCE D&A & capex",
+    "FCFROCE D&A & capex (ex cash)",
+}
+
+
+def _large(text: str) -> float:
+    """ "1.23B" -> 1.23e9, as _format_large_number wrote it."""
+    if text[-1] in _SCALES:
+        return float(text[:-1]) * _SCALES[text[-1]]
+    return float(text.replace(",", ""))
+
+
+def _check_deliberate_changes(new: dict, legacy: dict, length, multiplier, where: str) -> None:
+    per_year, rate = length.per_year, multiplier or 1.0
+    for column in (*ANNUALIZED_PRICES, *ANNUALIZED_CAPS, *OF_A_YEARS_FLOW, *ANNUALIZED_RETURNS):
+        twice_multiplied = column == "Limit Market Cap MC/FCF" and rate != 1.0
+        if per_year == 1 and not twice_multiplied:
+            continue  # unchanged: compared exactly, with the rest of the row
+        shown, original = new.pop(column), legacy.pop(column)
+        if shown == "N/A" and new["D&A"] == "N/A" and column in DEPRECIATION_DEPENDENT:
+            continue  # legacy read a missing D&A as zero; the D&A row itself still differs below
+        if original == "N/A" or per_year is None:
+            assert shown == "N/A", f"{column} for {where}: {shown} where legacy has {original}"
+            continue
+        if column in OF_A_YEARS_FLOW:
+            expected, tolerance = float(original) / per_year, 0.0051 + 0.005 / per_year
+            assert abs(float(shown) - expected) <= tolerance, f"{column} for {where}: {shown} vs {original}"
+        elif column in ANNUALIZED_PRICES or column in ANNUALIZED_RETURNS:
+            expected, tolerance = float(original.rstrip("%")) * per_year, 0.005 * per_year + 0.0051
+            assert abs(float(shown.rstrip("%")) - expected) <= tolerance, f"{column} for {where}: {shown} vs {original}"
+        else:
+            expected = _large(original) * per_year / (rate if column == "Limit Market Cap MC/FCF" else 1.0)
+            assert abs(_large(shown) - expected) <= 0.011 * abs(expected) + per_year + 1, f"{column} for {where}: {shown} vs {original}"
+
+
 @pytest.mark.parametrize("period", ["annual", "quarter"])
 def test_rewritten_engine_matches_legacy_on_real_companies(real_conn, period):
     company_ids = _sample_company_ids(real_conn, SAMPLE_COMPANY_LIMIT)
@@ -115,6 +168,9 @@ def test_rewritten_engine_matches_legacy_on_real_companies(real_conn, period):
             for fiscal_date in sorted(by_date):
                 legacy_rows.append(legacy_calculate(by_date[fiscal_date], legacy_rows, multiplier))
 
+            lengths = [bundle.length for bundle in bundles_in_range(income, balance, cash_flow, metrics, None, None)]
+            for new, legacy, length in zip(new_rows, legacy_rows, lengths):
+                _check_deliberate_changes(new, legacy, length, multiplier, f"company_id={company_id} on {new['Fiscal Date']}")
             assert new_rows == legacy_rows, f"mismatch for company_id={company_id} period={period}"
             compared_rows += len(new_rows)
 
