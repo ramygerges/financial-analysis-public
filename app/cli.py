@@ -144,7 +144,7 @@ def screen(
     pe_max: float = typer.Option(None),
     roce_min: float = typer.Option(None),
     market_cap_min: int = typer.Option(None, help="Minimum market cap, in US dollars"),
-    net_cash: bool = typer.Option(False, "--net-cash", help="Only market cap < net cash"),
+    net_cash: bool = typer.Option(False, "--net-cash", help="Only market cap < net cash: cash & short-term investments less short- and long-term debt"),
     buybacks: bool = typer.Option(False, "--buybacks", help="Only share count shrinking >=5%/yr"),
     industry: str = typer.Option(None, help='Only this industry, e.g. "Software - Application"'),
     sort_by: str = typer.Option("market_cap"),

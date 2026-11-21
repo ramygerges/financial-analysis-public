@@ -11,6 +11,8 @@ concatenation).
 Each row is a company's LATEST fiscal date for the chosen period, joined
 across income statement + balance sheet + financial metrics, plus four
 derived columns (ROCE, EV/OI, net profit margin, 5-year share buyback CAGR).
+EV/OI is on the investor's own enterprise value, Consolidated Analysis' Ramy
+Enterprise Value, not FMP's.
 
 The market cap is also given in US dollars (`market_cap_usd`), and it is that
 figure the market cap sort and the market cap range go by, so companies that
@@ -231,10 +233,27 @@ def _build_query(filters: ScreenerFilters, usd_rates: UsdRates | None = None):
         else_=sa.null(),
     ).label("roce")
 
+    # The investor's own enterprise value, as Consolidated Analysis has it:
+    # market cap less net cash - cash & short-term investments less short- and
+    # long-term debt, a missing figure 0 as its row shows it. No figure without
+    # a market cap, which alone would pass for one with no cash or debt.
+    ramy_enterprise_value = sa.case(
+        (
+            sa.and_(fm.c.market_cap.is_not(None), fm.c.market_cap != 0),
+            fm.c.market_cap
+            - (
+                sa.func.coalesce(bs.c.cash_and_short_term_investments, 0)
+                - sa.func.coalesce(bs.c.short_term_debt, 0)
+                - sa.func.coalesce(bs.c.long_term_debt, 0)
+            ),
+        ),
+        else_=sa.null(),
+    )
+
     ev_oi = sa.case(
         (
-            sa.and_(fm.c.enterprise_value.is_not(None), i.c.operating_income.is_not(None), i.c.operating_income > 0),
-            fm.c.enterprise_value / i.c.operating_income,
+            sa.and_(ramy_enterprise_value.is_not(None), i.c.operating_income.is_not(None), i.c.operating_income > 0),
+            ramy_enterprise_value / i.c.operating_income,
         ),
         else_=sa.null(),
     ).label("ev_oi")
@@ -294,9 +313,9 @@ def _build_query(filters: ScreenerFilters, usd_rates: UsdRates | None = None):
         conditions.append(fm.c.pe_ratio <= filters.pe_ratio_max)
 
     if filters.ev_oi_min is not None:
-        conditions.append(fm.c.enterprise_value / sa.func.nullif(i.c.operating_income, 0) >= filters.ev_oi_min)
+        conditions.append(ramy_enterprise_value / sa.func.nullif(i.c.operating_income, 0) >= filters.ev_oi_min)
     if filters.ev_oi_max is not None:
-        conditions.append(fm.c.enterprise_value / sa.func.nullif(i.c.operating_income, 0) <= filters.ev_oi_max)
+        conditions.append(ramy_enterprise_value / sa.func.nullif(i.c.operating_income, 0) <= filters.ev_oi_max)
 
     if filters.stock_exchanges:
         conditions.append(c.c.stock_exchange_short_name.in_(filters.stock_exchanges))
@@ -340,7 +359,14 @@ def _build_query(filters: ScreenerFilters, usd_rates: UsdRates | None = None):
             )
         )
 
-    net_cash = bs.c.cash_and_short_term_investments - sa.func.coalesce(bs.c.long_term_debt, 0)
+    # Net cash as Consolidated Analysis' Ramy Enterprise Value has it: cash &
+    # short-term investments less debt, short-term and long-term - borrowing,
+    # not every current liability.
+    net_cash = (
+        bs.c.cash_and_short_term_investments
+        - sa.func.coalesce(bs.c.short_term_debt, 0)
+        - sa.func.coalesce(bs.c.long_term_debt, 0)
+    )
     if filters.market_cap_less_than_net_cash == "true":
         conditions.append(fm.c.market_cap < net_cash)
         conditions.append(bs.c.cash_and_short_term_investments.is_not(None))
@@ -421,6 +447,7 @@ def _build_query(filters: ScreenerFilters, usd_rates: UsdRates | None = None):
             usd_rate.label("usd_rate"),
             market_cap_usd,
             fm.c.enterprise_value,
+            ramy_enterprise_value.label("ramy_enterprise_value"),
             roce,
             ev_oi,
             net_profit_margin,

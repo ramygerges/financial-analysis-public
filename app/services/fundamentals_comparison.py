@@ -60,6 +60,7 @@ from app.services.consolidated_analysis import (
     _format_decimal,
     _format_large_number,
     _format_percentage,
+    _ramy_enterprise_value,
     _v,
 )
 
@@ -247,11 +248,18 @@ METRICS: tuple[Metric, ...] = (
     Metric("working_capital", "Working Capital", "Balance sheet", lambda b: _difference(b, "total_current_assets", "total_current_liabilities")),
     Metric("current_liab", "Current Liab", "Balance sheet", lambda b: _when(b.balance_sheet, lambda s: s.total_current_liabilities)),
     Metric("long_term_debt", "Long Term Debt", "Balance sheet", lambda b: _or_zero(b.balance_sheet, "long_term_debt")),
+    Metric("short_term_debt", "Short Term Debt", "Balance sheet", lambda b: _or_zero(b.balance_sheet, "short_term_debt")),
     Metric("total_liab", "Total Liab", "Balance sheet", lambda b: _when(b.balance_sheet, lambda s: s.total_liabilities)),
     Metric("retained_earnings", "Retained Earnings", "Balance sheet", lambda b: _or_zero(b.balance_sheet, "retained_earnings")),
     Metric("goodwill", "Goodwill", "Balance sheet", lambda b: _or_zero(b.balance_sheet, "goodwill")),
     Metric("market_cap", "Market Cap", "Market and per share", lambda b: _when(b.financial_metrics, lambda s: s.market_cap)),
     Metric("enterprise_value", "Enterprise Value", "Market and per share", lambda b: _when(b.financial_metrics, lambda s: s.enterprise_value)),
+    Metric(
+        "ramy_enterprise_value",
+        "Ramy Enterprise Value",
+        "Market and per share",
+        lambda b: _ramy_enterprise_value(b.financial_metrics, b.balance_sheet, 1.0),
+    ),
     Metric("price", "Price", "Market and per share", _price, per_share=True),
     Metric(
         "tangible_book_per_share",
@@ -282,7 +290,7 @@ METRICS: tuple[Metric, ...] = (
         "ev_oi",
         "EV/OI <= 7",
         "Valuation",
-        lambda b: _quotient(_v(b.financial_metrics, "enterprise_value"), _v(b.income_statement, "operating_income")),
+        lambda b: _quotient(_ramy_enterprise_value(b.financial_metrics, b.balance_sheet, 1.0), _v(b.income_statement, "operating_income")),
     ),
     _multiple("mcap_fcf", "MCAP/FCF <= 8", "Valuation", lambda b: _quotient(_v(b.financial_metrics, "market_cap"), _fcf_da_capex(b.cash_flow))),
     _percent("fcf_yield", "FCF Yield", "Valuation", lambda b: _fraction(b.financial_metrics, "free_cash_flow_yield")),

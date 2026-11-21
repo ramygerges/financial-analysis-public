@@ -58,6 +58,7 @@ COLUMN_ORDER = [
     "EV/OI <= 7",
     "Market Cap",
     "Enterprise Value",
+    "Ramy Enterprise Value",
     "Revenue",
     "Gross Profit Ratio",
     "Operating Income Ratio",
@@ -87,6 +88,7 @@ COLUMN_ORDER = [
     "Cash & Equivalents",
     "Current Liab",
     "Long Term Debt",
+    "Short Term Debt",
     "Total Liab",
     "Dividend Paid",
     "Operating Cash Flow",
@@ -159,6 +161,7 @@ VIEWS: dict[str, tuple[RowGroup, ...]] = {
                 "Total Liab",
                 "Current Liab",
                 "Long Term Debt",
+                "Short Term Debt",
                 "Working Capital",
                 "Cap Empl",
                 "Retained Earnings",
@@ -209,6 +212,7 @@ VIEWS: dict[str, tuple[RowGroup, ...]] = {
                 "EV/OI <= 7",
                 "Market Cap",
                 "Enterprise Value",
+                "Ramy Enterprise Value",
                 "Tangible Book Per Share",
                 "Net Cash per Share",
                 "FCF Yield",
@@ -402,27 +406,72 @@ def _limit_price_oi_mcap(fm_data, is_data, conversion_multiplier: float) -> floa
     )
 
 
-def _limit_price_oi_ev(fm_data, is_data, conversion_multiplier: float) -> float | None:
-    """The price at which enterprise value would be seven times operating income."""
-    if not (
-        _v(fm_data, "market_cap")
-        and _v(is_data, "weighted_average_shs_out_dil")
-        and _v(is_data, "operating_income")
-        and safe_multiply(_v(fm_data, "enterprise_value"), conversion_multiplier) not in (None, 0)
-    ):
+def _net_cash(bs_data: BalanceSheet) -> int:
+    """
+    Cash & short-term investments less debt, short-term and long-term - the
+    table's Cash & Invest, Short Term Debt and Long Term Debt rows, a missing
+    figure the 0 its row shows. Debt is borrowing, not every current
+    liability: payables and the like are left out.
+    """
+    debt = (_v(bs_data, "short_term_debt") or 0) + (_v(bs_data, "long_term_debt") or 0)
+    return (_v(bs_data, "cash_and_short_term_investments") or 0) - debt
+
+
+def _ramy_enterprise_value(fm_data, bs_data, conversion_multiplier: float) -> float | None:
+    """
+    The investor's own enterprise value: market cap less net cash, net cash
+    being cash & short-term investments less debt, short-term and long-term -
+    the table's own Market Cap, Cash & Invest, Short Term Debt and Long Term
+    Debt rows, so it reconciles with them. Debt is borrowing, not every
+    current liability: payables and the like are left out. FMP's, the
+    Enterprise Value row, takes off cash & equivalents alone, leaving
+    short-term investments in.
+
+    A balance, like the market cap it starts from, so an interim period's is
+    not annualized. None without a market cap or a balance sheet: market cap
+    alone would pass for an enterprise value with no cash or debt.
+    """
+    if not _v(fm_data, "market_cap") or bs_data is None:
         return None
-    return (safe_multiply(_v(fm_data, "market_cap"), conversion_multiplier) / _v(is_data, "weighted_average_shs_out_dil")) * (
-        7 / (safe_multiply(_v(fm_data, "enterprise_value"), conversion_multiplier) / safe_multiply(_v(is_data, "operating_income"), conversion_multiplier))
-    )
+    return safe_multiply(_v(fm_data, "market_cap") - _net_cash(bs_data), conversion_multiplier)
+
+
+def _limit_market_cap_oi_ev(bs_data, is_data, conversion_multiplier: float, length: PeriodLength) -> float | None:
+    """
+    The market cap at which the Ramy enterprise value - market cap less net
+    cash - would be seven times a year's operating income: seven times it,
+    plus net cash. An interim period's operating income is made a year's
+    first; net cash is a balance on the day, so it is not annualized. None
+    without operating income or a balance sheet, or with no telling how long
+    the period is.
+    """
+    operating_income = _v(is_data, "operating_income")
+    if not operating_income or bs_data is None or length.per_year is None:
+        return None
+    return safe_multiply(7 * operating_income * length.per_year + _net_cash(bs_data), conversion_multiplier)
+
+
+def _limit_price_oi_ev(bs_data, is_data, conversion_multiplier: float, length: PeriodLength) -> float | None:
+    """
+    The price at which the Ramy enterprise value would be seven times a year's
+    operating income: that market cap, over diluted shares. It does not
+    depend on today's market cap - only on operating income and net cash - so
+    a company holding more net cash than it is worth still has one.
+    """
+    market_cap = _limit_market_cap_oi_ev(bs_data, is_data, conversion_multiplier, length)
+    shares = _v(is_data, "weighted_average_shs_out_dil")
+    return market_cap / shares if market_cap is not None and shares else None
 
 
 def annualized(figure: float | None, length: PeriodLength) -> float | None:
     """
     A limit price or limit market cap worked out from one period's figures, as
     if the year were that period over and over: a quarter's × 4, a half's × 2,
-    a year's as it is. Each formula is a multiple of one flow - free cash flow,
-    or operating income - so scaling the figure scales that flow. None when
-    there is no telling how long the period is.
+    a year's as it is. Each formula it is used on is a multiple of one flow -
+    free cash flow, or operating income - so scaling the figure scales that
+    flow. Not the EV ones, which add net cash to seven times a year's
+    operating income and annualize that alone (`_limit_market_cap_oi_ev`).
+    None when there is no telling how long the period is.
     """
     if figure is None or length.per_year is None:
         return None
@@ -504,6 +553,9 @@ def calculate_row(
     else:
         fcf_da_capex = None
 
+    # The investor's own enterprise value, which the EV limits and EV/OI are measured on.
+    ramy_enterprise_value = _ramy_enterprise_value(fm_data, bs_data, conversion_multiplier)
+
     result = {
         "Fiscal Date": fiscal_date.strftime("%Y-%m-%d"),
         "_revenue_raw": safe_multiply(_v(is_data, "revenue"), conversion_multiplier),
@@ -516,7 +568,7 @@ def calculate_row(
         ),
         "Limit Price FCF DAxCapex": _format_decimal(annualized(_limit_price_fcf_da_capex(cf_data, is_data, conversion_multiplier), bundle.length)),
         "Limit Price OI MCAP": _format_decimal(annualized(_limit_price_oi_mcap(fm_data, is_data, conversion_multiplier), bundle.length)),
-        "Limit Price OI EV": _format_decimal(annualized(_limit_price_oi_ev(fm_data, is_data, conversion_multiplier), bundle.length)),
+        "Limit Price OI EV": _format_decimal(_limit_price_oi_ev(bs_data, is_data, conversion_multiplier, bundle.length)),
         # The limit market caps and the multiples below are annualized like the
         # limit prices: each is a multiple of one period's flow, against a
         # market cap or enterprise value that is a single day's, not a period's.
@@ -526,18 +578,9 @@ def calculate_row(
                 bundle.length,
             )
         ),
-        "Limit Market Cap EV/OI": _format_large_number(
-            annualized(
-                safe_multiply(_v(fm_data, "market_cap"), conversion_multiplier)
-                * (7 / (safe_multiply(_v(fm_data, "enterprise_value"), conversion_multiplier) / safe_multiply(_v(is_data, "operating_income"), conversion_multiplier)))
-                if _v(fm_data, "market_cap")
-                and _v(is_data, "weighted_average_shs_out_dil")
-                and _v(is_data, "operating_income")
-                and safe_multiply(_v(fm_data, "enterprise_value"), conversion_multiplier) not in (None, 0)
-                else None,
-                bundle.length,
-            )
-        ),
+        # Seven times a year's operating income, plus net cash: the market cap
+        # at which the Ramy enterprise value would be seven times it.
+        "Limit Market Cap EV/OI": _format_large_number(_limit_market_cap_oi_ev(bs_data, is_data, conversion_multiplier, bundle.length)),
         # fcf_da_capex already carries the currency multiplier. The legacy code
         # applied it a second time here, so with ×1.25 this row read 1.25 times
         # too high; without a multiplier the two agree.
@@ -552,14 +595,15 @@ def calculate_row(
         ),
         "EV/OI <= 7": _format_decimal(
             on_a_years_flow(
-                safe_multiply(_v(fm_data, "enterprise_value"), conversion_multiplier) / safe_multiply(_v(is_data, "operating_income"), conversion_multiplier)
-                if _v(fm_data, "enterprise_value") and _v(is_data, "operating_income")
+                ramy_enterprise_value / safe_multiply(_v(is_data, "operating_income"), conversion_multiplier)
+                if ramy_enterprise_value and _v(is_data, "operating_income")
                 else None,
                 bundle.length,
             )
         ),
         "Market Cap": _format_large_number(safe_multiply(_v(fm_data, "market_cap"), conversion_multiplier)),
         "Enterprise Value": _format_large_number(safe_multiply(_v(fm_data, "enterprise_value"), conversion_multiplier)),
+        "Ramy Enterprise Value": _format_large_number(ramy_enterprise_value),
         "Revenue": _format_large_number(safe_multiply(_v(is_data, "revenue"), conversion_multiplier)),
         "Gross Profit Ratio": f"{_v(is_data, 'gross_profit_ratio') * 100:.2f}%" if _v(is_data, "gross_profit_ratio") is not None else "N/A",
         "Operating Income Ratio": f"{_v(is_data, 'operating_income_ratio') * 100:.2f}%" if _v(is_data, "operating_income_ratio") is not None else "N/A",
@@ -701,6 +745,7 @@ def calculate_row(
         "Cash & Invest": _format_large_number(safe_multiply(_v(bs_data, "cash_and_short_term_investments") or 0, conversion_multiplier)),
         "Cash & Equivalents": _format_large_number(safe_multiply(_v(bs_data, "cash_and_cash_equivalents") or 0, conversion_multiplier)),
         "Current Liab": _format_large_number(safe_multiply(_v(bs_data, "total_current_liabilities"), conversion_multiplier)),
+        "Short Term Debt": _format_large_number(safe_multiply(_v(bs_data, "short_term_debt") or 0, conversion_multiplier)),
         "Long Term Debt": _format_large_number(safe_multiply(_v(bs_data, "long_term_debt") or 0, conversion_multiplier)),
         "Total Liab": _format_large_number(safe_multiply(_v(bs_data, "total_liabilities"), conversion_multiplier)),
         "Dividend Paid": _format_large_number(safe_multiply(_v(cf_data, "dividends_paid") or 0, conversion_multiplier)),
@@ -898,6 +943,7 @@ def limit_prices(bundle: StatementBundle) -> dict[str, LimitPrice]:
     data, and a price converted into the wrong one would be wrong by the rate.
     """
     is_data, cf_data, fm_data = bundle.income_statement, bundle.cash_flow, bundle.financial_metrics
+    bs_data = bundle.balance_sheet
     income_currency, length = _v(is_data, "currency"), bundle.length
 
     def limit(value, currency):
@@ -906,7 +952,8 @@ def limit_prices(bundle: StatementBundle) -> dict[str, LimitPrice]:
     return {
         "Limit Price FCF DAxCapex": limit(_limit_price_fcf_da_capex(cf_data, is_data, 1.0), _v(cf_data, "currency")),
         "Limit Price OI MCAP": limit(_limit_price_oi_mcap(fm_data, is_data, 1.0), income_currency),
-        "Limit Price OI EV": limit(_limit_price_oi_ev(fm_data, is_data, 1.0), income_currency),
+        # Annualized in the formula itself, its operating income alone.
+        "Limit Price OI EV": LimitPrice(_limit_price_oi_ev(bs_data, is_data, 1.0, length), income_currency, length),
     }
 
 

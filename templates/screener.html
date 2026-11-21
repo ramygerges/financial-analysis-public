@@ -235,7 +235,7 @@
         </select>
       </div>
       <div>
-        <label for="market_cap_less_than_net_cash" class="field-label">Market cap &lt; net cash</label>
+        <label for="market_cap_less_than_net_cash" class="field-label" title="Net cash: cash &amp; short-term investments less short- and long-term debt">Market cap &lt; net cash</label>
         <select id="market_cap_less_than_net_cash" name="market_cap_less_than_net_cash" class="field-input">
           <option value="" {% if not filters.market_cap_less_than_net_cash %}selected{% endif %}>Any</option>
           <option value="true" {% if filters.market_cap_less_than_net_cash == 'true' %}selected{% endif %}>Yes</option>
