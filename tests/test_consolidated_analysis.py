@@ -23,17 +23,20 @@ from app.services.consolidated_analysis import (
     ROW_METRICS,
     LimitPrice,
     PeriodLength,
+    VIEWS,
     StatementBundle,
     build_consolidated_rows,
     arrange_rows,
     bundles_in_range,
     build_limit_prices,
+    _format_decimal,
     _format_large_number,
     _v,
     calculate_row,
     interim_lengths,
     limit_prices,
     safe_multiply,
+    view_metrics,
 )
 from tests.fixtures.sample_data import (
     make_balance_sheet,
@@ -93,13 +96,64 @@ def fixed_mc_fcf(bundle: StatementBundle, multiplier) -> str:
     return _format_large_number(fcf * 8 if fcf else None)
 
 
+# And two rows the legacy table never had: short-term debt, beside long-term
+# debt, and the investor's own enterprise value - market cap less net cash,
+# cash & short-term investments less short- and long-term debt.
+SHORT_TERM_DEBT = "Short Term Debt"
+RAMY_EV = "Ramy Enterprise Value"
+
+
+def ramy_enterprise_value(bundle: StatementBundle, multiplier) -> str:
+    """Market cap - (cash & short-term investments - (short-term debt + long-term debt)), written out afresh."""
+    fm, bs = bundle.financial_metrics, bundle.balance_sheet
+    if fm is None or not fm.market_cap or bs is None:
+        return "N/A"
+    net_cash = (bs.cash_and_short_term_investments or 0) - ((bs.short_term_debt or 0) + (bs.long_term_debt or 0))
+    return _format_large_number((fm.market_cap - net_cash) * (1.0 if multiplier is None else multiplier))
+
+
+def short_term_debt(bundle: StatementBundle, multiplier) -> str:
+    """The balance sheet's short-term debt, a missing one as zero like Long Term Debt."""
+    debt = getattr(bundle.balance_sheet, "short_term_debt", None) or 0
+    return _format_large_number(debt * (1.0 if multiplier is None else multiplier))
+
+
+# And the EV rows are the investor's own: EV/OI on the Ramy enterprise value,
+# and the EV limit price and limit market cap where it would be seven times
+# operating income - seven times it, plus net cash - not FMP's, scaled.
+RAMY_EV_ROWS = ("Limit Price OI EV", "Limit Market Cap EV/OI", "EV/OI <= 7")
+
+
+def on_ramy_enterprise_value(bundle: StatementBundle, multiplier) -> dict[str, str]:
+    """A year's three EV rows, written out afresh, in the table's own order of operations."""
+    rate = 1.0 if multiplier is None else multiplier
+    fm, bs, income = bundle.financial_metrics, bundle.balance_sheet, bundle.income_statement
+    net_cash = None
+    if bs is not None:
+        net_cash = (bs.cash_and_short_term_investments or 0) - ((bs.short_term_debt or 0) + (bs.long_term_debt or 0))
+    enterprise_value = float(fm.market_cap - net_cash) * rate if fm is not None and fm.market_cap and net_cash is not None else None
+    shares = income.weighted_average_shs_out_dil if income is not None else None
+    raw_income = income.operating_income if income is not None else None
+    limit_cap = float(7 * raw_income + net_cash) * rate if raw_income and net_cash is not None else None
+    operating_income = float(raw_income) * rate if raw_income else None
+    return {
+        "Limit Price OI EV": _format_decimal(limit_cap / shares if limit_cap is not None and shares else None),
+        "Limit Market Cap EV/OI": _format_large_number(limit_cap),
+        "EV/OI <= 7": _format_decimal(enterprise_value / operating_income if enterprise_value and operating_income else None),
+    }
+
+
 def legacy_row(bundle: StatementBundle, previous, multiplier) -> dict:
-    """The legacy function's row, with its double-multiplied MC/FCF limit fixed."""
+    """The legacy function's row: its double-multiplied MC/FCF limit fixed, its EV rows on Ramy EV, two new rows added."""
     row = legacy_calculate(bundle_to_legacy_dict(bundle), previous, multiplier)
     # A missing D&A is the other divergence, above: legacy read it as zero.
     if multiplier in (None, 1.0) and getattr(bundle.cash_flow, "depreciation_and_amortization", None) is not None:
         assert row[MC_FCF] == fixed_mc_fcf(bundle, multiplier), "without a multiplier the fix changes nothing"
     row[MC_FCF] = fixed_mc_fcf(bundle, multiplier)
+    assert RAMY_EV not in row and SHORT_TERM_DEBT not in row
+    row[RAMY_EV] = ramy_enterprise_value(bundle, multiplier)
+    row[SHORT_TERM_DEBT] = short_term_debt(bundle, multiplier)
+    row.update(on_ramy_enterprise_value(bundle, multiplier))
     return row
 
 
@@ -490,6 +544,71 @@ def test_absent_cash_flow_statement_also_reports_na():
 
 
 # --------------------------------------------------------------------------
+# Ramy Enterprise Value: market cap less net cash
+# --------------------------------------------------------------------------
+
+
+def test_ramy_enterprise_value_is_market_cap_less_net_cash():
+    """600M - (40M cash & short-term investments - (10M short-term + 25M long-term debt)) = 595M; FMP's stays 650M."""
+    row = calculate_row(full_bundle(balance={"short_term_debt": 10_000_000}), [], None)
+    assert (row["Ramy Enterprise Value"], row["Enterprise Value"]) == ("595.00M", "650.00M")
+
+
+def test_ramy_enterprise_value_reconciles_with_the_rows_it_is_built_from():
+    row = calculate_row(full_bundle(balance={"short_term_debt": 10_000_000}), [], 2.0)
+    shown = (row["Market Cap"], row["Cash & Invest"], row["Short Term Debt"], row["Long Term Debt"])
+    assert shown == ("1.20B", "80.00M", "20.00M", "50.00M")
+    assert row["Ramy Enterprise Value"] == "1.19B"  # 1.20B - (80M - (20M + 50M)), the multiplier on all four
+
+
+def test_ramy_enterprise_value_counts_short_term_investments_and_short_term_debt():
+    """Cash & equivalents are 30M of the 40M; the other 10M is short-term investments, and counts."""
+    row = calculate_row(full_bundle(balance={"short_term_debt": 100_000_000}), [], None)
+    assert row["Ramy Enterprise Value"] == "685.00M"  # 600M - (40M - (100M + 25M))
+
+
+def test_ramy_enterprise_value_leaves_out_current_liabilities_that_are_not_debt():
+    """Payables and the like are not borrowing: 480M more current liabilities, and no more debt, change nothing."""
+    row = calculate_row(full_bundle(balance={"total_current_liabilities": 500_000_000}), [], None)
+    assert row["Ramy Enterprise Value"] == "585.00M"  # 600M - (40M - 25M)
+
+
+def test_ramy_enterprise_value_with_more_debt_than_cash_is_above_market_cap():
+    row = calculate_row(full_bundle(balance={"long_term_debt": 90_000_000}), [], None)
+    assert row["Ramy Enterprise Value"] == "650.00M"  # 600M - (40M - 90M)
+
+
+def test_ramy_enterprise_value_reads_missing_cash_or_debt_as_zero_like_their_rows():
+    no_debt = calculate_row(full_bundle(balance={"short_term_debt": None, "long_term_debt": None}), [], None)
+    no_cash = calculate_row(full_bundle(balance={"cash_and_short_term_investments": None}), [], None)
+    assert (no_debt["Short Term Debt"], no_debt["Long Term Debt"], no_debt["Ramy Enterprise Value"]) == ("0", "0", "560.00M")
+    assert (no_cash["Cash & Invest"], no_cash["Ramy Enterprise Value"]) == ("0", "625.00M")
+
+
+def test_ramy_enterprise_value_needs_a_market_cap_and_a_balance_sheet():
+    """Without the balance sheet, market cap alone would pass for an enterprise value with no cash or debt."""
+    no_balance_sheet = StatementBundle(
+        income_statement=make_income_statement(COMPANY_ID, FISCAL_DATE),
+        financial_metrics=make_financial_metrics(COMPANY_ID, FISCAL_DATE),
+    )
+    assert calculate_row(no_balance_sheet, [], None)["Ramy Enterprise Value"] == "N/A"
+    assert calculate_row(full_bundle(metrics={"market_cap": None}), [], None)["Ramy Enterprise Value"] == "N/A"
+
+
+def test_short_term_debt_follows_long_term_debt_even_in_a_saved_order():
+    """A new row goes in after its default neighbour, so one saved before it existed has it under Long Term Debt."""
+    saved = ["Cash & Invest", "Long Term Debt", "Cap Empl", "Current Liab"]
+    balance = next(group for group in VIEWS["statements"] if group.key == "balance").metrics
+    arranged = arrange_rows([m for m in saved if m in balance] + [m for m in balance if m not in saved and m != "Short Term Debt"], balance)
+    assert arranged[arranged.index("Long Term Debt") + 1] == "Short Term Debt"
+
+
+def test_ramy_enterprise_value_sits_under_fmps_on_the_valuation_view():
+    rows = view_metrics("valuation")
+    assert rows[rows.index("Enterprise Value") + 1] == "Ramy Enterprise Value"
+
+
+# --------------------------------------------------------------------------
 # The limit prices at full precision, which today's price is compared with
 # --------------------------------------------------------------------------
 
@@ -497,13 +616,14 @@ def test_absent_cash_flow_statement_also_reports_na():
 def test_limit_prices_are_the_tables_figures_before_rounding():
     """
     With the fixtures' figures: 8 x (28M - (5M + 6M) / 2) / 10M shares,
-    7 x 30M / 10M, and 7 x 30M x 600M / (650M x 10M).
+    7 x 30M / 10M, and (7 x 30M + 15M) / 10M - 15M being the net cash, 40M of
+    cash & short-term investments less 25M of long-term debt.
     """
     bundle = full_bundle()
     prices = limit_prices(bundle)
     assert prices["Limit Price FCF DAxCapex"].value == pytest.approx(18.0)
     assert prices["Limit Price OI MCAP"].value == pytest.approx(21.0)
-    assert prices["Limit Price OI EV"].value == pytest.approx(21 * 600 / 650)
+    assert prices["Limit Price OI EV"].value == pytest.approx(22.5)
     row = calculate_row(bundle, [], None)
     assert [f"{prices[column].value:.2f}" for column in LIMIT_PRICE_COLUMNS] == [row[c] for c in LIMIT_PRICE_COLUMNS]
 
@@ -596,8 +716,9 @@ def test_build_limit_prices_covers_the_same_dates_as_the_table():
 # An interim period's limit prices, annualized
 # --------------------------------------------------------------------------
 #
-# The fixtures' limit prices are 18.00, 21.00 and 19.38 (21 × 600M / 650M) on a
-# year's figures: a quarter's are four times those, a half's twice.
+# The fixtures' limit prices are 18.00, 21.00 and 22.50 ((7 × 30M + 15M of net
+# cash) / 10M) on a year's figures: a quarter's are four times the first two, a
+# half's twice - and the EV one's operating income alone, its net cash a balance.
 
 QUARTER_ENDS = [date(2024, 3, 31), date(2024, 6, 30), date(2024, 9, 30), date(2024, 12, 31)]
 HALF_ENDS = [date(2023, 6, 30), date(2023, 12, 31), date(2024, 6, 30), date(2024, 12, 31)]
@@ -684,7 +805,7 @@ def test_an_interim_periods_limit_prices_are_a_years(days, per_year):
     prices = build_limit_prices(*interim_statements(days))
     for row in rows:
         assert [row[column] for column in LIMIT_PRICE_COLUMNS] == [
-            f"{18.0 * per_year:.2f}", f"{21.0 * per_year:.2f}", f"{21.0 * 600 / 650 * per_year:.2f}"
+            f"{18.0 * per_year:.2f}", f"{21.0 * per_year:.2f}", f"{(210 * per_year + 15) / 10:.2f}"
         ]
         limits = prices[row["Fiscal Date"]]
         assert limits["Limit Price OI MCAP"].value == pytest.approx(21.0 * per_year)
@@ -696,10 +817,10 @@ def test_an_interim_periods_limit_prices_are_a_years(days, per_year):
 ANNUALIZED = {
     **{column: None for column in LIMIT_PRICE_COLUMNS},
     "Limit Market Cap MC/OI": ("210.00M", "840.00M"),
-    "Limit Market Cap EV/OI": ("193.85M", "775.38M"),
+    "Limit Market Cap EV/OI": ("225.00M", "855.00M"),
     "Limit Market Cap MC/FCF": ("180.00M", "720.00M"),
     "MCAP/FCF <= 8": ("26.67", "6.67"),
-    "EV/OI <= 7": ("21.67", "5.42"),
+    "EV/OI <= 7": ("19.50", "4.88"),
     # 30M of operating income and 22.5M of free cash flow over 130M of capital
     # employed, or 90M without its 40M of cash.
     "ROCE": ("23.08%", "92.31%"),
@@ -712,7 +833,8 @@ ANNUALIZED = {
 def test_the_limit_market_caps_and_returns_are_a_years_and_the_multiples_of_a_years_flow():
     """
     Operating income of 30M a quarter, 22.5M of free cash flow, a 600M market
-    cap and 650M enterprise value: the caps and returns × 4, the multiples ÷ 4.
+    cap and 585M Ramy enterprise value: the caps and returns × 4 - the EV/OI cap
+    7 × 120M plus its 15M of net cash - and the multiples ÷ 4.
     Treated as a year's, the same figures fail both screens.
     """
     quarter = build_consolidated_rows(*interim_statements(QUARTER_ENDS))[-1]
@@ -735,10 +857,29 @@ def test_a_halfs_returns_are_doubled_over_the_same_capital():
 
 
 def test_a_limit_market_cap_is_its_limit_price_times_the_shares_again():
-    """True of a year's figures, and now of a quarter's: 72.00 × 10M shares is 720M; 84.00 × 10M, 840M."""
+    """True of a year's figures, and now of a quarter's: 72.00 × 10M shares is 720M; 84.00 × 10M, 840M; 85.50, 855M."""
     quarter = build_consolidated_rows(*interim_statements(QUARTER_ENDS))[-1]
     assert (quarter["Limit Price FCF DAxCapex"], quarter["Limit Market Cap MC/FCF"]) == ("72.00", "720.00M")
     assert (quarter["Limit Price OI MCAP"], quarter["Limit Market Cap MC/OI"]) == ("84.00", "840.00M")
+    assert (quarter["Limit Price OI EV"], quarter["Limit Market Cap EV/OI"]) == ("85.50", "855.00M")
+
+
+def test_the_ev_limit_is_seven_times_operating_income_plus_net_cash():
+    """(7 × 30M + 40M - 10M - 25M) / 10M shares: 21.50, at a market cap of 215M."""
+    row = calculate_row(full_bundle(balance={"short_term_debt": 10_000_000}), [], None)
+    assert (row["Limit Price OI EV"], row["Limit Market Cap EV/OI"]) == ("21.50", "215.00M")
+
+
+def test_the_ev_limit_needs_no_market_cap():
+    """Seven times operating income plus net cash does not depend on today's market cap."""
+    row = calculate_row(full_bundle(metrics={"market_cap": None}), [], None)
+    assert (row["Limit Price OI EV"], row["Ramy Enterprise Value"]) == ("22.50", "N/A")
+
+
+def test_more_net_cash_than_market_cap_still_has_an_ev_limit():
+    """700M of cash less 25M of debt on a 600M market cap: a Ramy EV of -75M, and a limit of (210M + 675M) / 10M."""
+    row = calculate_row(full_bundle(balance={"cash_and_short_term_investments": 700_000_000}), [], None)
+    assert (row["Ramy Enterprise Value"], row["Limit Price OI EV"], row["Limit Market Cap EV/OI"]) == ("-75.00M", "88.50", "885.00M")
 
 
 def test_the_mc_fcf_limit_takes_the_currency_multiplier_once():

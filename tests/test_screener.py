@@ -27,6 +27,19 @@ LATEST = date(2024, 12, 31)
 FIVE_YEARS_BEFORE = LATEST - timedelta(days=365 * 5)
 
 
+def _ramy_enterprise_value(overrides) -> int | None:
+    """
+    The seeded company's Ramy enterprise value, seeded as FMP's too: the
+    legacy screener reads FMP's, this one Ramy's, and with the two the same
+    they still select alike. The tests that tell them apart pass their own.
+    """
+    market_cap = overrides.get("market_cap", 600_000_000)
+    if market_cap is None:
+        return None
+    debt = (overrides.get("short_term_debt") or 0) + overrides.get("long_term_debt", 25_000_000)
+    return market_cap - (overrides.get("cash", 40_000_000) - debt)
+
+
 def seed_company(conn, ticker, *, exchange="NASDAQ_FAKE", seen=False, years=(2019, 2024), **overrides):
     """A company with a 5-year-apart statement history, so the buyback-CAGR join has something to find."""
     company = companies.insert(conn, make_company(ticker=ticker, stock_exchange_short_name=exchange, seen=seen))
@@ -64,6 +77,7 @@ def seed_company(conn, ticker, *, exchange="NASDAQ_FAKE", seen=False, years=(201
                 total_current_assets=overrides.get("total_current_assets", 80_000_000),
                 cash_and_short_term_investments=overrides.get("cash", 40_000_000),
                 long_term_debt=overrides.get("long_term_debt", 25_000_000),
+                short_term_debt=overrides.get("short_term_debt"),
             ),
         ],
     )
@@ -76,7 +90,7 @@ def seed_company(conn, ticker, *, exchange="NASDAQ_FAKE", seen=False, years=(201
                 new_date,
                 pe_ratio=overrides.get("pe_ratio", 15.0),
                 market_cap=overrides.get("market_cap", 600_000_000),
-                enterprise_value=overrides.get("enterprise_value", 650_000_000),
+                enterprise_value=overrides.get("enterprise_value", _ramy_enterprise_value(overrides)),
                 tangible_book_value_per_share=overrides.get("tangible_book_value_per_share", 8.5),
             ),
         ],
@@ -160,6 +174,50 @@ def test_matches_legacy_excluding_seen(seeded):
 )
 def test_matches_legacy_for_each_filter(seeded, kwargs):
     assert_matches_legacy(seeded, ScreenerFilters(exclude_seen=False, **kwargs), exclude_seen=False, **kwargs)
+
+
+def test_ev_oi_is_on_ramy_enterprise_value_not_fmps(conn):
+    """600M of market cap less 40M of cash, plus 10M and 25M of debt: 595M over 30M of operating income - not FMP's 650M."""
+    seed_company(conn, "RAMY", short_term_debt=10_000_000, enterprise_value=650_000_000)
+    [row] = search(conn, ScreenerFilters(exclude_seen=False))
+    assert (int(row["ramy_enterprise_value"]), row["enterprise_value"]) == (595_000_000, 650_000_000)
+    assert float(row["ev_oi"]) == pytest.approx(595 / 30, abs=1e-4)
+
+
+def test_the_ev_oi_range_is_on_ramy_enterprise_value(conn):
+    """19.83× on Ramy's, inside a range up to 20×; FMP's 650M would be 21.67×, outside it."""
+    seed_company(conn, "RAMY", short_term_debt=10_000_000, enterprise_value=650_000_000)
+    assert [row["ticker"] for row in search(conn, ScreenerFilters(exclude_seen=False, ev_oi_max=20))] == ["RAMY"]
+    assert search(conn, ScreenerFilters(exclude_seen=False, ev_oi_min=20)) == []
+
+
+def test_without_a_market_cap_there_is_no_ramy_enterprise_value(conn):
+    seed_company(conn, "NOMC", market_cap=None, enterprise_value=650_000_000)
+    [row] = search(conn, ScreenerFilters(exclude_seen=False))
+    assert (row["ramy_enterprise_value"], row["ev_oi"]) == (None, None)
+
+
+def _net_cash_screen(conn, answer: str) -> set[str]:
+    filters = ScreenerFilters(exclude_seen=False, market_cap_less_than_net_cash=answer)
+    return {row["ticker"] for row in search(conn, filters)}
+
+
+def test_net_cash_takes_off_short_term_debt_too(conn):
+    """
+    The one screen that no longer matches the legacy one - whose seeded
+    universe has no short-term debt, so the comparisons above still agree.
+    90M of cash less 1M of long-term debt is 89M, above a 50M market cap; less
+    60M of short-term debt as well, 29M, below it.
+    """
+    seed_company(conn, "LOAN", market_cap=50_000_000, cash=90_000_000, long_term_debt=1_000_000, short_term_debt=60_000_000)
+    seed_company(conn, "CASH", market_cap=50_000_000, cash=90_000_000, long_term_debt=1_000_000)
+    assert (_net_cash_screen(conn, "true"), _net_cash_screen(conn, "false")) == ({"CASH"}, {"LOAN"})
+
+
+def test_net_cash_leaves_out_current_liabilities_that_are_not_debt(conn):
+    """Payables and the like are not borrowing: 85M of current liabilities, none of it debt, leave 89M of net cash."""
+    seed_company(conn, "PAYS", market_cap=50_000_000, cash=90_000_000, long_term_debt=1_000_000, total_current_liabilities=85_000_000)
+    assert _net_cash_screen(conn, "true") == {"PAYS"}
 
 
 def test_matches_legacy_for_exchange_filter(seeded):

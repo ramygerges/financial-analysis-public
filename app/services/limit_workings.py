@@ -23,12 +23,14 @@ lay the same arithmetic out, and tests/test_limit_workings.py holds them to it.
 from dataclasses import asdict, dataclass
 
 from app.services.consolidated_analysis import (
+    A_YEAR,
     LIMIT_PRICE_COLUMNS,
     LimitPrice,
     PeriodLength,
     StatementBundle,
     _format_decimal,
     _format_large_number,
+    _limit_market_cap_oi_ev,
     _limit_price_fcf_da_capex,
     _limit_price_oi_ev,
     _limit_price_oi_mcap,
@@ -188,15 +190,13 @@ def _fcf_workings(bundle: StatementBundle, multiplier: float, multiplied: bool) 
     return summary, steps, ""
 
 
-def _oi_workings(bundle: StatementBundle, multiplier: float, multiplied: bool, against_ev: bool) -> tuple:
-    """(summary, steps, missing) for Limit Price OI EV, or with `against_ev` false OI MCAP."""
+def _oi_mcap_workings(bundle: StatementBundle, multiplier: float, multiplied: bool) -> tuple:
+    """(summary, steps, missing) for Limit Price OI MCAP."""
     is_data, fm_data, length = bundle.income_statement, bundle.financial_metrics, bundle.length
-    measure, ratio = ("enterprise value", "EV/OI") if against_ev else ("market cap", "MC/OI")
     interim = _interim(length)
     annual = f" a year's operating income: the {interim}'s × {length.per_year}" if interim else " operating income"
-    summary = f"The price at which {measure} would be seven times{annual}."
-    formula = _limit_price_oi_ev if against_ev else _limit_price_oi_mcap
-    value = formula(fm_data, is_data, multiplier)
+    summary = f"The price at which market cap would be seven times{annual}."
+    value = _limit_price_oi_mcap(fm_data, is_data, multiplier)
     if value is not None and length.per_year is None:
         return summary, (), NO_LENGTH
     if value is None:
@@ -206,7 +206,6 @@ def _oi_workings(bundle: StatementBundle, multiplier: float, multiplied: bool, a
                 ("market cap", _v(fm_data, "market_cap")),
                 ("diluted share count", _v(is_data, "weighted_average_shs_out_dil")),
                 ("operating income", _v(is_data, "operating_income")),
-                ("enterprise value", _v(fm_data, "enterprise_value") if against_ev else True),
             )
             if not present
         ]
@@ -216,8 +215,7 @@ def _oi_workings(bundle: StatementBundle, multiplier: float, multiplied: bool, a
     shares = _v(is_data, "weighted_average_shs_out_dil")
     operating_income = safe_multiply(_v(is_data, "operating_income"), multiplier)
     # An interim period's operating income is made a year's first, in a sum of
-    # its own, so the multiples on the way are of a year's - EV/OI as the
-    # table's row shows it, worked out the way the row is.
+    # its own, so the multiple on the way is of a year's.
     a_years = annualized(operating_income, length)
     oi_label = "A year's operating income" if interim else "Operating income"
     a_year = (
@@ -229,83 +227,77 @@ def _oi_workings(bundle: StatementBundle, multiplier: float, multiplied: bool, a
         if interim
         else ()
     )
-    price = (
+    steps = (
+        *a_year,
         Step("", "Market cap", _money(market_cap)),
         Step("÷", "Diluted shares", _money(shares)),
         Step("=", "Price", _format_decimal(market_cap / shares)),
-        Step("×", f"Target {ratio}", f"{OI_MULTIPLE}×"),
-    )
-    limit = _limit_line(annualized(value, length), _v(is_data, "currency"), multiplied)
-    if not against_ev:
-        multiple = Step(
-            "÷", ratio, _multiple(on_a_years_flow(market_cap / operating_income, length)),
+        Step("×", "Target MC/OI", f"{OI_MULTIPLE}×"),
+        Step(
+            "÷", "MC/OI", _multiple(on_a_years_flow(market_cap / operating_income, length)),
             f"Market cap {_money(market_cap)} ÷ {oi_label.lower()} {_money(a_years)}",
-        )
-        return summary, (*a_year, *price, multiple, limit), ""
-
-    # The enterprise value is worked out first, in a sum of its own, and its
-    # multiple of operating income carried down into the price's.
-    enterprise_value = safe_multiply(_v(fm_data, "enterprise_value"), multiplier)
-    multiple = _multiple(on_a_years_flow(enterprise_value / operating_income, length))
-    steps = (
-        *a_year,
-        *_enterprise_value_steps(bundle, multiplier),
-        Step("÷", oi_label, _money(a_years)),
-        Step("=", "EV/OI", multiple),
-        *price,
-        Step("÷", "EV/OI", multiple),
-        limit,
+        ),
+        _limit_line(annualized(value, length), _v(is_data, "currency"), multiplied),
     )
     return summary, steps, ""
 
 
-def _enterprise_value_steps(bundle: StatementBundle, multiplier: float) -> tuple[Step, ...]:
+def _oi_ev_workings(bundle: StatementBundle, multiplier: float, multiplied: bool) -> tuple:
     """
-    How the enterprise value the formula divides by was reached: market cap,
-    plus total debt, less cash and cash equivalents - FMP's definition, which
-    derived_metrics computes it by for the sources that don't serve one - or
-    plus net debt where the balance sheet has only that.
-
-    It ends on the stored figure, the one the formula uses, whatever the
-    balance sheet says: about 3% of FMP's don't come to the sum of its lines,
-    and an "Other" line says by how much rather than showing a total the table
-    never used - when the difference shows at all at the precision the figures
-    are shown to, 157.85B either way not being worth a line of 62.00K. With no
-    debt on the balance sheet there is nothing to build it from, and it is
-    shown as reported.
+    (summary, steps, missing) for Limit Price OI EV: seven times a year's
+    operating income is the enterprise value aimed at; plus net cash - the
+    table's Cash & Invest less its Short Term Debt and Long Term Debt - the
+    market cap that makes it, the Limit Market Cap EV/OI row; over diluted
+    shares, the price.
     """
-    fm_data, bs_data = bundle.financial_metrics, bundle.balance_sheet
-    reported = _v(fm_data, "enterprise_value")
-    market_cap = _v(fm_data, "market_cap")
-    total_debt, net_debt = _v(bs_data, "total_debt"), _v(bs_data, "net_debt")
-    cash = _v(bs_data, "cash_and_cash_equivalents")
-
-    if total_debt is not None:
-        lines = [("+", "Total debt", total_debt)]
-        if cash is not None:
-            lines.append(("−", "Cash & equivalents", cash))
-        built = market_cap + total_debt - (cash or 0)
-    elif net_debt is not None:
-        lines = [("+" if net_debt >= 0 else "−", "Net debt" if net_debt >= 0 else "Net cash", abs(net_debt))]
-        built = market_cap + net_debt
-    else:
-        why = "no balance sheet" if bs_data is None else "no debt on its balance sheet"
-        return (Step("", "Enterprise value", _money(safe_multiply(reported, multiplier)), f"As reported: this date has {why} to build it from"),)
-
-    steps = [Step("", "Market cap", _money(safe_multiply(market_cap, multiplier)))]
-    steps += [Step(op, label, _money(safe_multiply(amount, multiplier))) for op, label, amount in lines]
-    other = reported - built
-    if _money(safe_multiply(built, multiplier)) != _money(safe_multiply(reported, multiplier)):
-        steps.append(
-            Step(
-                "+" if other > 0 else "−",
-                "Other",
-                _money(safe_multiply(abs(other), multiplier)),
-                "In the reported enterprise value, beyond the balance sheet's debt and cash",
+    is_data, bs_data, length = bundle.income_statement, bundle.balance_sheet, bundle.length
+    interim = _interim(length)
+    annual = f" a year's operating income: the {interim}'s × {length.per_year}" if interim else " operating income"
+    summary = f"The price at which Ramy enterprise value would be seven times{annual}. Seven times it, plus net cash, over diluted shares."
+    # Whether the figures are there, before whether the period's length is known.
+    if _limit_price_oi_ev(bs_data, is_data, multiplier, A_YEAR) is None:
+        lacking = [
+            name
+            for name, present in (
+                ("diluted share count", _v(is_data, "weighted_average_shs_out_dil")),
+                ("operating income", _v(is_data, "operating_income")),
+                ("balance sheet", bs_data is not None),
             )
+            if not present
+        ]
+        return summary, (), _lacking(lacking)
+    if length.per_year is None:
+        return summary, (), NO_LENGTH
+
+    operating_income = safe_multiply(_v(is_data, "operating_income"), multiplier)
+    a_years = annualized(operating_income, length)
+    a_year = (
+        (
+            Step("", "Operating income", _money(operating_income)),
+            _per_year(length),
+            Step("=", "A year's operating income", _money(a_years)),
         )
-    steps.append(Step("=", "Enterprise value", _money(safe_multiply(reported, multiplier))))
-    return tuple(steps)
+        if interim
+        else (Step("", "Operating income", _money(operating_income)),)
+    )
+    balance = (
+        ("+", "Cash & short-term investments", "cash_and_short_term_investments"),
+        ("−", "Short-term debt", "short_term_debt"),
+        ("−", "Long-term debt", "long_term_debt"),
+    )
+    steps = (
+        *a_year,
+        Step("×", "Target EV/OI", f"{OI_MULTIPLE}×"),
+        Step("=", "Target enterprise value", _money(OI_MULTIPLE * a_years)),
+        *(Step(op, label, _money(safe_multiply(_v(bs_data, field) or 0, multiplier))) for op, label, field in balance),
+        Step(
+            "=", "Target market cap", _money(_limit_market_cap_oi_ev(bs_data, is_data, multiplier, length)),
+            "The Limit Market Cap EV/OI row: less its net cash, seven times the operating income",
+        ),
+        Step("÷", "Diluted shares", _money(_v(is_data, "weighted_average_shs_out_dil"))),
+        _limit_line(_limit_price_oi_ev(bs_data, is_data, multiplier, length), _v(is_data, "currency"), multiplied),
+    )
+    return summary, steps, ""
 
 
 def limit_workings(bundle: StatementBundle, conversion_multiplier: float | None = None) -> dict[str, LimitWorkings]:
@@ -322,8 +314,8 @@ def limit_workings(bundle: StatementBundle, conversion_multiplier: float | None 
     reported = limit_prices(bundle)
     worked = {
         "Limit Price FCF DAxCapex": _fcf_workings(bundle, multiplier, multiplied),
-        "Limit Price OI MCAP": _oi_workings(bundle, multiplier, multiplied, against_ev=False),
-        "Limit Price OI EV": _oi_workings(bundle, multiplier, multiplied, against_ev=True),
+        "Limit Price OI MCAP": _oi_mcap_workings(bundle, multiplier, multiplied),
+        "Limit Price OI EV": _oi_ev_workings(bundle, multiplier, multiplied),
     }
 
     result = {}

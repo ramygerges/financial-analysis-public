@@ -29,7 +29,13 @@ from app.db.repositories import (
 )
 from app.db.repositories.screener import ScreenerFilters
 from app.db.tables import metadata
-from app.services.consolidated_analysis import LIMIT_PRICE_COLUMNS, build_consolidated_rows, bundles_in_range
+from app.services.consolidated_analysis import (
+    LIMIT_PRICE_COLUMNS,
+    _format_decimal,
+    _format_large_number,
+    build_consolidated_rows,
+    bundles_in_range,
+)
 from tests.reference.legacy_consolidated import calculate_financial_metrics as legacy_calculate
 from tests.reference.legacy_screener import filter_companies as legacy_filter
 
@@ -116,6 +122,8 @@ def _large(text: str) -> float:
 def _check_deliberate_changes(new: dict, legacy: dict, length, multiplier, where: str) -> None:
     per_year, rate = length.per_year, multiplier or 1.0
     for column in (*ANNUALIZED_PRICES, *ANNUALIZED_CAPS, *OF_A_YEARS_FLOW, *ANNUALIZED_RETURNS):
+        if column in RAMY_EV_ROWS:
+            continue  # measured on Ramy EV now, and checked against it in _check_ramy_enterprise_value
         twice_multiplied = column == "Limit Market Cap MC/FCF" and rate != 1.0
         if per_year == 1 and not twice_multiplied:
             continue  # unchanged: compared exactly, with the rest of the row
@@ -134,6 +142,51 @@ def _check_deliberate_changes(new: dict, legacy: dict, length, multiplier, where
         else:
             expected = _large(original) * per_year / (rate if column == "Limit Market Cap MC/FCF" else 1.0)
             assert abs(_large(shown) - expected) <= 0.011 * abs(expected) + per_year + 1, f"{column} for {where}: {shown} vs {original}"
+
+
+# The rows measured on the investor's own enterprise value since, not FMP's.
+RAMY_EV_ROWS = ("Limit Price OI EV", "Limit Market Cap EV/OI", "EV/OI <= 7")
+
+
+def _check_ramy_enterprise_value(new: dict, legacy: dict, statements: dict, length, multiplier, where: str) -> None:
+    """
+    Rows the legacy table never had, and the three it measured on FMP's
+    enterprise value, checked against the statements and taken out of the
+    comparison: short-term debt; market cap - (cash & short-term investments -
+    (short-term debt + long-term debt)); EV/OI on that; and the EV limit price
+    and limit market cap at seven times a year's operating income plus net cash.
+    """
+    rate, per_year = multiplier or 1.0, length.per_year
+    fm, bs, income = statements.get("financial_metrics"), statements.get("balance_sheet"), statements.get("income_statement")
+
+    shown_debt, shown = new.pop("Short Term Debt"), new.pop("Ramy Enterprise Value")
+    # A missing one - or a missing balance sheet - is zero, as the Long Term Debt row has it.
+    expected_debt = _format_large_number(float(getattr(bs, "short_term_debt", None) or 0) * rate)
+    assert shown_debt == expected_debt, f"Short Term Debt for {where}: {shown_debt} vs {expected_debt}"
+    enterprise_value = net_cash = None
+    if bs is not None:
+        net_cash = (bs.cash_and_short_term_investments or 0) - ((bs.short_term_debt or 0) + (bs.long_term_debt or 0))
+    if fm is not None and fm.market_cap and net_cash is not None:
+        enterprise_value = float(fm.market_cap - net_cash) * rate
+    assert shown == _format_large_number(enterprise_value), f"Ramy Enterprise Value for {where}: {shown} vs {enterprise_value}"
+
+    # Seven times a year's operating income - its net cash a balance, not annualized - over diluted shares.
+    shares = income.weighted_average_shs_out_dil if income is not None else None
+    raw_income = income.operating_income if income is not None else None
+    limit_cap = None
+    if raw_income and bs is not None and per_year is not None:
+        limit_cap = float(7 * raw_income * per_year + net_cash) * rate
+    operating_income = float(raw_income) * rate if raw_income else None
+    multiple = enterprise_value / operating_income if enterprise_value and operating_income and per_year is not None else None
+    expected = {
+        "Limit Price OI EV": _format_decimal(limit_cap / shares if limit_cap is not None and shares else None),
+        "Limit Market Cap EV/OI": _format_large_number(limit_cap),
+        "EV/OI <= 7": _format_decimal(multiple / per_year if multiple is not None else None),
+    }
+    for column in RAMY_EV_ROWS:
+        legacy.pop(column)
+        figure = new.pop(column)
+        assert figure == expected[column], f"{column} for {where}: {figure} vs {expected[column]}"
 
 
 @pytest.mark.parametrize("period", ["annual", "quarter"])
@@ -169,8 +222,10 @@ def test_rewritten_engine_matches_legacy_on_real_companies(real_conn, period):
                 legacy_rows.append(legacy_calculate(by_date[fiscal_date], legacy_rows, multiplier))
 
             lengths = [bundle.length for bundle in bundles_in_range(income, balance, cash_flow, metrics, None, None)]
-            for new, legacy, length in zip(new_rows, legacy_rows, lengths):
-                _check_deliberate_changes(new, legacy, length, multiplier, f"company_id={company_id} on {new['Fiscal Date']}")
+            for new, legacy, length, fiscal_date in zip(new_rows, legacy_rows, lengths, sorted(by_date)):
+                where = f"company_id={company_id} on {new['Fiscal Date']}"
+                _check_ramy_enterprise_value(new, legacy, by_date[fiscal_date], length, multiplier, where)
+                _check_deliberate_changes(new, legacy, length, multiplier, where)
             assert new_rows == legacy_rows, f"mismatch for company_id={company_id} period={period}"
             compared_rows += len(new_rows)
 
@@ -186,7 +241,6 @@ def test_rewritten_engine_matches_legacy_on_real_companies(real_conn, period):
         ScreenerFilters(exclude_seen=False, pe_ratio_min=5, pe_ratio_max=25),
         ScreenerFilters(exclude_seen=False, roce_min=10),
         ScreenerFilters(exclude_seen=False, market_cap_less_than_cash="true"),
-        ScreenerFilters(exclude_seen=False, market_cap_less_than_net_cash="true"),
         ScreenerFilters(exclude_seen=False, tangible_book_greater_than_price=True),
         ScreenerFilters(exclude_seen=False, operating_income_greater_than_market_cap=True),
         ScreenerFilters(exclude_seen=False, market_cap_less_than_working_capital=True),
@@ -216,6 +270,67 @@ def test_screener_matches_legacy_on_real_data(real_conn, filters):
     assert {r["ticker"] for r in new_rows} == {r["ticker"] for r in legacy_rows}
     assert len(new_rows) == len(legacy_rows)
     print(f"\n{len(new_rows)} real companies matched identically")
+
+
+def test_screener_ev_oi_is_on_ramy_enterprise_value_on_real_data(real_conn):
+    """
+    The screener's EV/OI is the investor's own enterprise value - market cap
+    less cash & short-term investments, plus short- and long-term debt - over
+    operating income, for every real company it shows.
+    """
+    rows = screener.search(real_conn, ScreenerFilters(exclude_seen=False))
+    bs = metadata.tables["balance_sheets"]
+    sheets = {
+        (sheet.company_id, sheet.fiscal_date): sheet
+        for sheet in real_conn.execute(
+            sa.select(
+                bs.c.company_id, bs.c.fiscal_date, bs.c.cash_and_short_term_investments, bs.c.short_term_debt, bs.c.long_term_debt
+            ).where(bs.c.period == "annual")
+        )
+    }
+    checked = 0
+    for row in rows:
+        sheet = sheets[(row["company_id"], row["fiscal_date"])]
+        if not row["market_cap"]:
+            assert (row["ramy_enterprise_value"], row["ev_oi"]) == (None, None), row["ticker"]
+            continue
+        net_cash = (sheet.cash_and_short_term_investments or 0) - (sheet.short_term_debt or 0) - (sheet.long_term_debt or 0)
+        assert int(row["ramy_enterprise_value"]) == row["market_cap"] - net_cash, row["ticker"]
+        operating_income = row["operating_income"]
+        if operating_income is None or operating_income <= 0:
+            assert row["ev_oi"] is None, row["ticker"]
+            continue
+        # MySQL keeps four decimal places of a quotient.
+        assert float(row["ev_oi"]) == pytest.approx((row["market_cap"] - net_cash) / operating_income, abs=1e-4), row["ticker"]
+        checked += 1
+    assert checked > 0
+    print(f"\n{checked} real companies' EV/OI checked against Ramy enterprise value")
+
+
+def test_net_cash_screen_on_real_data_is_legacys_less_short_term_debt(real_conn):
+    """
+    The one screen deliberately changed: net cash now takes off short-term
+    debt as well as long-term. It selects exactly the legacy screen's
+    companies whose market cap is still below their net cash once short-term
+    debt is taken off too.
+    """
+    filters = ScreenerFilters(exclude_seen=False, market_cap_less_than_net_cash="true")
+    found = {r["ticker"] for r in screener.search(real_conn, filters)}
+    legacy_rows = legacy_filter(real_conn, filters.period, exclude_seen=False, market_cap_less_than_net_cash="true")
+
+    bs = metadata.tables["balance_sheets"]
+    expected = set()
+    for row in legacy_rows:
+        cash, short_term, long_term = real_conn.execute(
+            sa.select(bs.c.cash_and_short_term_investments, bs.c.short_term_debt, bs.c.long_term_debt).where(
+                bs.c.company_id == row["company_id"], bs.c.fiscal_date == row["fiscal_date"], bs.c.period == filters.period
+            )
+        ).one()
+        if row["market_cap"] < cash - (short_term or 0) - (long_term or 0):
+            expected.add(row["ticker"])
+
+    assert found == expected
+    print(f"\n{len(found)} of the legacy screen's {len(legacy_rows)} real companies still have net cash above market cap")
 
 
 def test_repositories_read_real_companies(real_conn):

@@ -97,6 +97,7 @@ def test_every_metric_is_the_consolidated_tables_figure(seed):
         balance__cash_and_cash_equivalents=rng.choice([None, abs(amount())]),
         balance__total_current_liabilities=rng.choice([0, abs(amount()), abs(amount())]),
         balance__long_term_debt=rng.choice([None, abs(amount())]),
+        balance__short_term_debt=rng.choice([None, abs(amount())]),
         balance__total_liabilities=abs(amount()),
         balance__total_equity=rng.choice([None, 0, amount()]),
         balance__retained_earnings=rng.choice([None, amount()]),
@@ -218,9 +219,11 @@ def test_a_ratio_that_starts_below_zero_is_still_drawn():
 
 
 def test_a_multiple_is_drawn_as_itself_and_changes_in_its_own_units():
+    # Ramy enterprise values of 700 and 1,000: market cap less 20 of cash, plus 5 and 15 of debt.
+    debt = {"balance__cash_and_short_term_investments": 20, "balance__short_term_debt": 5, "balance__long_term_debt": 15}
     bundles = [
-        full_bundle(date(2011, 12, 31), metrics__enterprise_value=700, income__operating_income=100),
-        full_bundle(date(2012, 12, 31), metrics__enterprise_value=1_000, income__operating_income=100),
+        full_bundle(date(2011, 12, 31), metrics__market_cap=700, income__operating_income=100, **debt),
+        full_bundle(date(2012, 12, 31), metrics__market_cap=1_000, income__operating_income=100, **debt),
     ]
     metric = METRICS_BY_KEY["ev_oi"]
     window = build_window(bundles, [metric], "annual")

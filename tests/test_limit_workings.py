@@ -3,8 +3,9 @@ How Consolidated Analysis' limit prices, and the percentages under them, were
 worked out - the workings a cell opens when the pointer rests on it.
 
 The fixtures' figures, as in test_price_gaps.py: operating cash flow 28M, D&A
-5M, capex 6M, 10M diluted shares, operating income 30M, market cap 600M and
-enterprise value 650M - limit prices of 18.00, 21.00 and 19.38. What matters
+5M, capex 6M, 10M diluted shares, operating income 30M, market cap 600M, and
+net cash of 15M - 40M of cash & short-term investments less 25M of long-term
+debt - for limit prices of 18.00, 21.00 and 22.50. What matters
 most is that the steps end on the figure the table shows, and the percentage
 on the one under it, so most of these hold the workings to the table.
 """
@@ -47,7 +48,8 @@ DAY = date(2024, 12, 31)
 def bundle(income=None, cashflow=None, metrics=None, balance=None, *, without=()):
     """
     The fixtures' figures, in CNY, less any statement named in `without`. Their
-    balance sheet has cash and equivalents of 30M and no debt.
+    balance sheet has 40M of cash & short-term investments, no short-term debt
+    and 25M of long-term.
     """
     return StatementBundle(
         income_statement=None if "income" in without else make_income_statement(COMPANY_ID, DAY, **{"currency": "CNY", **(income or {})}),
@@ -98,61 +100,55 @@ class TestTheLimitPrice:
         assert mcap.steps[4].note == "Market cap 600.00M ÷ operating income 30.00M"
         assert mcap.summary == "The price at which market cap would be seven times operating income."
 
-    def test_oi_ev_builds_the_enterprise_value_then_scales_the_price_by_seven_over_ev_to_oi(self):
-        """600M market cap, 80M of debt and 30M of cash: the 650M enterprise value stored."""
-        ev = limit_workings(bundle(balance={"total_debt": 80_000_000}))["Limit Price OI EV"]
+    def test_oi_ev_is_seven_times_operating_income_plus_net_cash_over_the_shares(self):
+        """The Ramy enterprise value aimed at, 7 × 30M; plus 40M of cash & short-term investments, less 10M and 25M of debt."""
+        ev = limit_workings(bundle(balance={"short_term_debt": 10_000_000}))["Limit Price OI EV"]
         assert lines(ev) == [
-            ("", "Market cap", "600.00M"),
-            ("+", "Total debt", "80.00M"),
-            ("−", "Cash & equivalents", "30.00M"),
-            ("=", "Enterprise value", "650.00M"),
-            ("÷", "Operating income", "30.00M"),
-            ("=", "EV/OI", "21.67×"),
-            ("", "Market cap", "600.00M"),
-            ("÷", "Diluted shares", "10.00M"),
-            ("=", "Price", "60.00"),
+            ("", "Operating income", "30.00M"),
             ("×", "Target EV/OI", "7×"),
-            ("÷", "EV/OI", "21.67×"),
-            ("=", "Limit price", "CNY 19.38"),
+            ("=", "Target enterprise value", "210.00M"),
+            ("+", "Cash & short-term investments", "40.00M"),
+            ("−", "Short-term debt", "10.00M"),
+            ("−", "Long-term debt", "25.00M"),
+            ("=", "Target market cap", "215.00M"),
+            ("÷", "Diluted shares", "10.00M"),
+            ("=", "Limit price", "CNY 21.50"),
         ]
-        assert ev.summary == "The price at which enterprise value would be seven times operating income."
-
-    def test_an_enterprise_value_that_is_not_the_sum_of_its_lines_says_by_how_much(self):
-        """About 3% of FMP's: it still ends on the stored figure, the one the formula divides by."""
-        ev = limit_workings(bundle(balance={"total_debt": 90_000_000}))["Limit Price OI EV"]
-        assert lines(ev)[:5] == [
-            ("", "Market cap", "600.00M"),
-            ("+", "Total debt", "90.00M"),
-            ("−", "Cash & equivalents", "30.00M"),
-            ("−", "Other", "10.00M"),
-            ("=", "Enterprise value", "650.00M"),
-        ]
-        assert ev.steps[3].note == "In the reported enterprise value, beyond the balance sheet's debt and cash"
-        assert ev.steps[-1].value == "CNY 19.38"
-
-    def test_a_difference_too_small_to_show_is_left_out(self):
-        """As ABEV's 2021 is, 62K on 157.85B either way: here 2K on 650.00M."""
-        ev = limit_workings(bundle(balance={"total_debt": 80_002_000}))["Limit Price OI EV"]
-        assert [label for _, label, _ in lines(ev)[:4]] == ["Market cap", "Total debt", "Cash & equivalents", "Enterprise value"]
-
-    def test_a_balance_sheet_with_only_net_debt_adds_that(self):
-        net_cash = limit_workings(bundle(balance={"net_debt": -20_000_000}, metrics={"enterprise_value": 580_000_000}))
-        assert lines(net_cash["Limit Price OI EV"])[:3] == [
-            ("", "Market cap", "600.00M"),
-            ("−", "Net cash", "20.00M"),
-            ("=", "Enterprise value", "580.00M"),
-        ]
-        net_debt = limit_workings(bundle(balance={"net_debt": 50_000_000}))
-        assert lines(net_debt["Limit Price OI EV"])[1] == ("+", "Net debt", "50.00M")
-
-    def test_with_nothing_to_build_it_from_it_is_shown_as_reported(self):
-        no_debt = limit_workings(bundle())["Limit Price OI EV"]
-        assert no_debt.steps[0] == Step(
-            "", "Enterprise value", "650.00M", "As reported: this date has no debt on its balance sheet to build it from"
+        assert ev.summary == (
+            "The price at which Ramy enterprise value would be seven times operating income."
+            " Seven times it, plus net cash, over diluted shares."
         )
-        assert lines(no_debt)[1:3] == [("÷", "Operating income", "30.00M"), ("=", "EV/OI", "21.67×")]
-        no_balance_sheet = limit_workings(bundle(without=("balance",)))["Limit Price OI EV"]
-        assert no_balance_sheet.steps[0].note == "As reported: this date has no balance sheet to build it from"
+
+    def test_fmps_enterprise_value_plays_no_part(self):
+        reported = [limit_workings(bundle(metrics={"enterprise_value": figure}))["Limit Price OI EV"] for figure in (650_000_000, 1, None)]
+        assert lines(reported[0]) == lines(reported[1]) == lines(reported[2])
+
+    def test_neither_does_the_market_cap(self):
+        """Seven times operating income plus net cash: today's market cap is not in it."""
+        without = limit_workings(bundle(without=("metrics",)))["Limit Price OI EV"]
+        assert lines(without) == lines(limit_workings(bundle())["Limit Price OI EV"])
+        assert without.steps[-1].value == "CNY 22.50"
+
+    def test_more_net_cash_than_market_cap_still_makes_a_price(self):
+        """700M of cash less 25M of debt on a 600M market cap - a Ramy EV below zero - and still (210M + 675M) / 10M."""
+        case = bundle(balance={"cash_and_short_term_investments": 700_000_000})
+        ev = limit_workings(case)["Limit Price OI EV"]
+        assert lines(ev)[-3:] == [("=", "Target market cap", "885.00M"), ("÷", "Diluted shares", "10.00M"), ("=", "Limit price", "CNY 88.50")]
+        assert calculate_row(case, [], None)["Limit Price OI EV"] == "88.50"
+
+    def test_a_missing_cash_or_debt_figure_is_the_0_its_row_shows(self):
+        ev = limit_workings(bundle(balance={"cash_and_short_term_investments": None, "long_term_debt": None}))["Limit Price OI EV"]
+        assert lines(ev)[3:7] == [
+            ("+", "Cash & short-term investments", "0"),
+            ("−", "Short-term debt", "0"),
+            ("−", "Long-term debt", "0"),
+            ("=", "Target market cap", "210.00M"),
+        ]
+
+    def test_without_a_balance_sheet_it_is_not_worked_out(self):
+        """No net cash to add: none would pass for a company with no cash or debt."""
+        explained = limit_workings(bundle(without=("balance",)))["Limit Price OI EV"]
+        assert (explained.steps, explained.missing) == ((), "Not worked out: this date has no balance sheet.")
 
     def test_each_ends_in_the_currency_its_money_was_reported_in(self):
         workings = limit_workings(bundle(income={"currency": "HKD"}))
@@ -193,8 +189,17 @@ class TestTheLimitPrice:
                 )
                 if rng.random() > 0.15
                 else None,
+                balance_sheet=make_balance_sheet(
+                    COMPANY_ID,
+                    DAY,
+                    cash_and_short_term_investments=maybe(rng.randint(1, 10**10)),
+                    short_term_debt=maybe(rng.randint(1, 10**10)),
+                    long_term_debt=maybe(rng.randint(1, 10**10)),
+                )
+                if rng.random() > 0.15
+                else None,
             )
-            if not any([case.income_statement, case.cash_flow, case.financial_metrics]):
+            if not any([case.income_statement, case.cash_flow, case.financial_metrics, case.balance_sheet]):
                 continue
             multiplier = rng.choice([None, 2.5])
             row = calculate_row(case, [], multiplier)
@@ -209,7 +214,7 @@ class TestTheLimitPrice:
 
     def test_the_price_on_the_way_is_the_tables_price_row(self):
         case = bundle(metrics={"market_cap": 612_345_678})
-        assert step(limit_workings(case)["Limit Price OI EV"], "Price").value == calculate_row(case, [], None)["Price"]
+        assert step(limit_workings(case)["Limit Price OI MCAP"], "Price").value == calculate_row(case, [], None)["Price"]
 
     def test_with_a_multiplier_the_money_is_multiplied_and_the_percentage_said_to_be_as_reported(self):
         workings = limit_workings(bundle(), 2.0)
@@ -221,41 +226,38 @@ class TestTheLimitPrice:
             "Money figures are ×2, the currency multiplier, as in the rest of the table."
             " The percentage is measured on the limit price as reported, CNY 18.00."
         )
-        # A ratio of two money figures is the same either way.
-        assert step(workings["Limit Price OI EV"], "EV/OI").value == "21.67×"
+        # A multiple is the same either way.
+        assert step(workings["Limit Price OI EV"], "Target EV/OI").value == "7×"
 
-    def test_with_a_multiplier_the_enterprise_value_is_built_from_multiplied_figures(self):
-        ev = limit_workings(bundle(balance={"total_debt": 80_000_000}), 2.0)["Limit Price OI EV"]
-        assert [value for _, _, value in lines(ev)[:4]] == ["1.20B", "160.00M", "60.00M", "1.30B"]
+    def test_with_a_multiplier_the_ev_price_is_built_from_multiplied_figures(self):
+        ev = limit_workings(bundle(balance={"short_term_debt": 10_000_000}), 2.0)["Limit Price OI EV"]
+        assert [value for _, _, value in lines(ev)] == [
+            "60.00M", "7×", "420.00M", "80.00M", "20.00M", "50.00M", "430.00M", "10.00M", "43.00",
+        ]
 
-    def test_the_enterprise_value_and_its_multiple_are_the_tables_own(self):
-        """The sum ends on the table's Enterprise Value and EV/OI, whatever the balance sheet holds."""
-        rng = random.Random(20261118)
+    def test_each_line_of_the_ev_price_is_one_of_the_tables_rows(self):
+        """Operating income, cash & short-term investments, both debts and the EV/OI limit market cap - down to the limit price."""
+        rng = random.Random(20261120)
         for _ in range(300):
-            market_cap = rng.randint(10**6, 10**11)
             balance = {
-                "total_debt": rng.choice([None, 0, rng.randint(1, 10**10)]),
-                "net_debt": rng.choice([None, rng.randint(-10**10, 10**10)]),
-                "cash_and_cash_equivalents": rng.choice([None, rng.randint(0, 10**10)]),
+                field: rng.choice([None, 0, rng.randint(1, 10**10)])
+                for field in ("cash_and_short_term_investments", "short_term_debt", "long_term_debt")
             }
-            debt, cash = balance["total_debt"], balance["cash_and_cash_equivalents"]
-            # Mostly the sum of its lines, as FMP's are; sometimes not.
-            consistent = market_cap + debt - (cash or 0) if debt is not None else market_cap + (balance["net_debt"] or 0)
-            enterprise_value = rng.choice([consistent, consistent, rng.randint(1, 10**11)])
-            if enterprise_value <= 0:
-                continue
-            case = bundle(metrics={"market_cap": market_cap, "enterprise_value": enterprise_value}, balance=balance)
+            income = {"operating_income": rng.choice([-1, 1]) * rng.randint(1, 10**9)}
+            case = bundle(income=income, balance=balance)
             multiplier = rng.choice([None, 0.5])
             row = calculate_row(case, [], multiplier)
             ev = limit_workings(case, multiplier)["Limit Price OI EV"]
-            assert step(ev, "Enterprise value").value == row["Enterprise Value"], (balance, enterprise_value)
-            assert step(ev, "EV/OI").value == row["EV/OI <= 7"] + "×"
-            # An "Other" line exactly when there are lines to build from and they
-            # don't come to it - as far as the figures shown can tell.
-            built_up = debt is not None or balance["net_debt"] is not None
-            shown = [_format_large_number(amount * (multiplier or 1)) for amount in (consistent, enterprise_value)]
-            assert ("Other" in [found.label for found in ev.steps]) == (built_up and shown[0] != shown[1])
-
+            figures = {label: value for _, label, value in lines(ev)}
+            rows = {
+                "Operating income": "Operating Income",
+                "Cash & short-term investments": "Cash & Invest",
+                "Short-term debt": "Short Term Debt",
+                "Long-term debt": "Long Term Debt",
+                "Target market cap": "Limit Market Cap EV/OI",
+            }
+            assert {label: figures[label] for label in rows} == {label: row[name] for label, name in rows.items()}, (income, balance)
+            assert ev.steps[-1].value.split()[-1] == row["Limit Price OI EV"]
 
     @pytest.mark.parametrize(
         "case, column, missing",
@@ -266,8 +268,7 @@ class TestTheLimitPrice:
             (bundle(cashflow={"operating_cash_flow": None}, income={"weighted_average_shs_out_dil": None}),
              "Limit Price FCF DAxCapex", "operating cash flow or diluted share count"),
             (bundle(without=("metrics",)), "Limit Price OI MCAP", "market cap"),
-            (bundle(without=("metrics",)), "Limit Price OI EV", "market cap or enterprise value"),
-            (bundle(metrics={"enterprise_value": 0}), "Limit Price OI EV", "enterprise value"),
+            (bundle(without=("balance",)), "Limit Price OI EV", "balance sheet"),
             (bundle(income={"operating_income": None}, metrics={"market_cap": None}),
              "Limit Price OI MCAP", "market cap or operating income"),
             (bundle(without=("income",)), "Limit Price OI EV", "diluted share count or operating income"),
@@ -279,8 +280,8 @@ class TestTheLimitPrice:
         assert explained.missing == f"Not worked out: this date has no {missing}."
 
     def test_three_names_are_listed_with_commas(self):
-        explained = limit_workings(bundle(without=("income", "metrics")))["Limit Price OI EV"]
-        assert explained.missing == "Not worked out: this date has no market cap, diluted share count, operating income or enterprise value."
+        explained = limit_workings(bundle(without=("income", "balance")))["Limit Price OI EV"]
+        assert explained.missing == "Not worked out: this date has no diluted share count, operating income or balance sheet."
 
     def test_build_covers_the_dates_the_table_shows(self):
         days = [date(year, 12, 31) for year in (2022, 2023, 2024)]
@@ -347,15 +348,26 @@ class TestAnInterimPeriod:
         ]
         assert step(mcap, "MC/OI").note == "Market cap 600.00M ÷ a year's operating income 60.00M"
 
-    def test_the_ev_price_divides_the_enterprise_value_by_a_years_operating_income(self):
+    def test_the_ev_price_annualizes_the_operating_income_and_not_the_net_cash(self):
+        """A year's operating income, 120M, × 7 is 840M; the net cash on the day, 15M, is added once."""
         ev = limit_workings(interim(QUARTER))["Limit Price OI EV"]
-        assert lines(ev)[:3] == [
+        assert ev.summary == (
+            "The price at which Ramy enterprise value would be seven times a year's operating income: the quarter's × 4."
+            " Seven times it, plus net cash, over diluted shares."
+        )
+        assert lines(ev) == [
             ("", "Operating income", "30.00M"),
             ("×", "Quarters a year", "4"),
             ("=", "A year's operating income", "120.00M"),
+            ("×", "Target EV/OI", "7×"),
+            ("=", "Target enterprise value", "840.00M"),
+            ("+", "Cash & short-term investments", "40.00M"),
+            ("−", "Short-term debt", "0"),
+            ("−", "Long-term debt", "25.00M"),
+            ("=", "Target market cap", "855.00M"),
+            ("÷", "Diluted shares", "10.00M"),
+            ("=", "Limit price", "CNY 85.50"),
         ]
-        assert ("÷", "A year's operating income", "120.00M") in lines(ev)
-        assert lines(ev)[-2:] == [("÷", "EV/OI", "5.42×"), ("=", "Limit price", "CNY 77.54")]
 
     @pytest.mark.parametrize("length", [QUARTER, HALF, PeriodLength()])
     @pytest.mark.parametrize("multiplier", [None, 2.0])
@@ -365,7 +377,7 @@ class TestAnInterimPeriod:
         workings = limit_workings(explained, multiplier)
         for column in LIMIT_PRICE_COLUMNS:
             assert workings[column].steps[-1].value.split()[-1] == row[column]
-        assert step(workings["Limit Price OI EV"], "EV/OI").value == row["EV/OI <= 7"] + "×"
+        assert step(workings["Limit Price OI EV"], "Target market cap").value == row["Limit Market Cap EV/OI"]
 
     def test_with_a_multiplier_the_percentage_is_said_to_be_on_the_annualized_limit_as_reported(self):
         fcf = limit_workings(interim(QUARTER), 2.0)["Limit Price FCF DAxCapex"]

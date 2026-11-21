@@ -28,6 +28,7 @@ CSV_COLUMNS = [
     "usd_rate",
     "market_cap_usd",
     "enterprise_value",
+    "ramy_enterprise_value",
     "revenue",
     "operating_income",
     "net_income",
