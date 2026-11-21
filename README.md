@@ -446,6 +446,48 @@ adds the columns, and `migrations/012_add_analysis_eli5_thesis.sql` turns the
 thesis in one line it started with into the ELI5 thesis, keeping what was
 written - run them with `financial-analysis migrate`.
 
+## Run the demo
+
+A copy of the app anyone can run, with its own database full of made-up data,
+in [Docker](https://www.docker.com/products/docker-desktop/). Nothing else is
+needed: no Python, Node, MySQL or API key.
+
+```bash
+docker compose up --build
+```
+
+Then open <http://localhost:8080>. The first start takes a few minutes, while
+the image builds and MySQL sets itself up; later ones take seconds.
+
+What it holds:
+
+- **37 fictional companies**, from 2015 to the latest quarter, in five
+  currencies, made by `app/demo_data.py`. Their books are kept a quarter at a
+  time, so the balance sheets balance and cash carries from one period to the
+  next, and their prices are made from their statements. Seven tell a story
+  a page here is built to find: Cobalt Cloud Systems grows from losses to a
+  26% margin, Kaizen Precision trades below its net cash, Jade Bay Textiles
+  reports half years, Silverline Medical's customers keep paying later.
+- **A made-up portfolio of real stocks**, bought on real dates at that day's
+  close, priced live from Yahoo - so My Portfolio, Dividends, vs S&P 500 and
+  Compare Stocks need an internet connection.
+- **Five analyses** of the fictional companies, one at each verdict.
+
+Every page says it is a demo. Change anything: it is that person's own copy,
+kept between restarts. `docker compose down -v` stops it and deletes its
+database, so the next start begins afresh. Set `DEMO_PORT` to serve on another
+port. A Financial Modeling Prep key in `demo.env` turns on fetching real
+companies too.
+
+To hand it to someone without giving them the repository:
+
+```bash
+scripts/package_demo.sh
+```
+
+writes `financial-analysis-demo.zip` from the last commit, so nothing that is
+not committed - `.env` least of all - can be in it.
+
 ## Setup
 
 Requires Python 3.10+, Node (for the Tailwind build) and a MySQL database with
@@ -650,6 +692,7 @@ against any database other than the throwaway one.
 ```
 app/
   config.py              settings, validated at startup
+  demo_data.py           the Docker demo's made-up companies and their prices
   models.py              one plain dataclass per table
   db/
     engine.py            pooled engine
@@ -679,6 +722,7 @@ app/
   static_files.py        the /static mount, revalidated on every load
 templates/               base, one per page, partials/ for htmx fragments
 data/filings/            statements typed in from filings, one JSON file per ticker
+docker/                  the demo container's entrypoint (with Dockerfile, docker-compose.yml, demo.env)
 tests/
   reference/             verbatim copies of the previous implementation, used
                          only to prove the rewrite produces identical output

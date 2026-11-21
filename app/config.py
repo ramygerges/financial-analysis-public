@@ -21,7 +21,15 @@ class Settings(BaseSettings):
     db_password: str
     db_name: str
 
-    financial_modeling_prep_api_key: str
+    # Optional so the app runs without one - the Docker demo ships no key. Every
+    # page reading stored statements works without it; fetching from FMP says
+    # a key is needed (`providers.fmp_api_key`) instead of failing on a 401.
+    financial_modeling_prep_api_key: str | None = None
+
+    # The Docker demo (docker-compose.yml): a banner on every page saying the
+    # companies are fictional, and their prices made up to match
+    # (app/demo_data.py) instead of asked of Yahoo, which has never heard of them.
+    demo_mode: bool = False
 
     # OpenDART (opendart.fss.or.kr) supplies statements for Korean listings FMP
     # doesn't carry - its KOSDAQ coverage is 448 of roughly 1,700. Optional:

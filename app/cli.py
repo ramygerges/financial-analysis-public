@@ -31,7 +31,7 @@ cli = typer.Typer(help="Financial analysis: ingest statements and screen compani
 def _client() -> FMPClient:
     settings = get_settings()
     return FMPClient(
-        settings.financial_modeling_prep_api_key,
+        providers.fmp_api_key(),
         timeout=settings.fmp_timeout_seconds,
         concurrency=settings.fmp_concurrency,
     )

@@ -193,3 +193,6 @@ static/css/app.css
 
 # Cached DART corp code archive (rebuilt on demand)
 .cache/
+
+# The demo bundle scripts/package_demo.sh writes
+financial-analysis-demo.zip

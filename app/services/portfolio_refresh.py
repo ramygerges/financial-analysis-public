@@ -20,6 +20,7 @@ import asyncio
 import logging
 from datetime import date, datetime, timedelta
 
+from app import demo_data
 from app.models import DividendPayment, PortfolioQuote
 from app.services.yahoo_client import PriceHistory, YahooClient, YahooError
 
@@ -272,6 +273,11 @@ async def fetch_price_history(
     the caller names on the page rather than failing everything else over it.
     """
     symbol = symbol.strip().upper()
+    # The Docker demo's made-up companies, which Yahoo has never heard of: their
+    # prices are made from their own statements instead (app/demo_data.py).
+    if demo_data.is_demo_ticker(symbol):
+        return demo_data.price_history(symbol, (now or datetime.now()).date())
+
     cached = _price_history_cache.get(symbol)
     if cached and (now or datetime.now()) - cached[0] < HISTORY_MAX_AGE:
         return cached[1]
