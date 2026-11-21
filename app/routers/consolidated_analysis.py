@@ -5,6 +5,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
 
+from app import demo_data
 from app.db.engine import get_connection
 from app.db.repositories import (
     balance_sheets,
@@ -385,6 +386,9 @@ async def consolidated_analysis_update(
         return progress(
             error=f"No company found with ticker '{ticker}'. Add it from Execute Commands, where its data source is chosen."
         )
+
+    if company.data_source == demo_data.DEMO_SOURCE:
+        return progress(error=f"{company.ticker} is a made-up demo company, so there is nowhere to fetch more statements from.")
 
     key = f"update:{company.ticker}:{period}"
     job = jobs.registry.running(key)

@@ -1,0 +1,19 @@
+# Kept out of the image, and out of what Docker reads to build it. Above all
+# .env, which holds real API keys and the real database's password, and the
+# local dev database.
+.env
+.devdb/
+.git/
+.venv/
+venv/
+node_modules/
+.cache/
+.pytest_cache/
+**/__pycache__/
+**/*.pyc
+.DS_Store
+.claude/
+*.zip
+
+# Built inside the image instead.
+static/css/app.css

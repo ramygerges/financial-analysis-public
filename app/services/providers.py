@@ -128,6 +128,21 @@ def suggestion_for(ticker: str, source: str) -> str | None:
     return None
 
 
+def fmp_api_key() -> str:
+    """
+    The FMP key, or a ProviderError saying how to set one. Optional in the
+    settings, so the app starts without it - the Docker demo ships none - and
+    a fetch from FMP says so rather than failing on FMP's 401.
+    """
+    key = get_settings().financial_modeling_prep_api_key
+    if not key:
+        raise ProviderError(
+            "No Financial Modeling Prep API key configured. Set FINANCIAL_MODELING_PREP_API_KEY "
+            "in .env (or in demo.env for the Docker demo) to fetch statements from FMP."
+        )
+    return key
+
+
 @contextlib.asynccontextmanager
 async def open_provider(source: str = FMP):
     """Yield a configured `StatementProvider` for `source`, closing it on exit."""
@@ -176,7 +191,7 @@ async def open_provider(source: str = FMP):
     from app.services.fmp_client import FMPClient
 
     async with FMPClient(
-        settings.financial_modeling_prep_api_key,
+        fmp_api_key(),
         timeout=settings.fmp_timeout_seconds,
         concurrency=settings.fmp_concurrency,
     ) as client:
@@ -203,6 +218,7 @@ __all__ = [
     "StatementProvider",
     "UnknownDataSource",
     "describe",
+    "fmp_api_key",
     "looks_korean",
     "normalize_source",
     "open_provider",

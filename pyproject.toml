@@ -13,7 +13,10 @@ dependencies = [
     "jinja2>=3.1",
     "python-multipart>=0.0.12",
     "sqlalchemy>=2.0",
-    "pymysql>=1.1",
+    # [rsa] brings `cryptography`, which PyMySQL needs to sign in to MySQL 8's
+    # default caching_sha2_password accounts. Without it only the pdf extra's
+    # pdfminer happened to install it.
+    "pymysql[rsa]>=1.1",
     "httpx>=0.27",
     "tenacity>=9.0",
     "pydantic>=2.9",

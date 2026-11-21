@@ -4,7 +4,7 @@ from fastapi import APIRouter, Form, Request
 
 from app.config import get_settings
 from app.db.engine import get_engine
-from app.services import jobs
+from app.services import jobs, providers
 from app.services.fmp_client import FMPClient
 from app.services.ingestion import discover_new_tickers, ingest_ticker
 from app.templating import templates
@@ -36,7 +36,7 @@ async def _run_bulk_populate(
     processed = failed = 0
     try:
         async with FMPClient(
-            settings.financial_modeling_prep_api_key,
+            providers.fmp_api_key(),
             timeout=settings.fmp_timeout_seconds,
             concurrency=settings.fmp_concurrency,
         ) as client:

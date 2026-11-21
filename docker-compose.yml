@@ -1,0 +1,42 @@
+# The demo: the app and a MySQL of its own, filled with made-up companies on
+# first start. See "Run the demo" in README.md.
+#
+#   docker compose up --build      then open http://localhost:8080
+#   docker compose down -v         stop it, and delete the demo's database
+#
+# Set DEMO_PORT to serve somewhere other than 8080.
+
+name: financial-analysis-demo
+
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: financial_analysis
+      MYSQL_USER: demo
+      MYSQL_PASSWORD: demo
+      MYSQL_ROOT_PASSWORD: demo-root
+    volumes:
+      - db-data:/var/lib/mysql
+    # No ports: only the app can reach it, so it never clashes with a MySQL
+    # already running on the machine.
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-udemo", "-pdemo"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      start_period: 20s
+
+  app:
+    build: .
+    env_file: demo.env
+    environment:
+      DEMO_PORT: ${DEMO_PORT:-8080}
+    ports:
+      - "${DEMO_PORT:-8080}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db-data:

@@ -3,6 +3,7 @@ from urllib.parse import urlencode
 
 from fastapi.templating import Jinja2Templates
 
+from app.config import get_settings
 from app.services import markdown, price_gap
 from app.services.consolidated_analysis import _format_large_number
 
@@ -83,3 +84,5 @@ templates.env.filters["plain_number"] = price_gap.plain_number
 templates.env.filters["rounded_price"] = price_gap.rounded_price
 templates.env.filters["markdown"] = markdown.to_html
 templates.env.globals["APP_VERSION"] = "2.0.0"
+# A function rather than the value, so it is read per render, not at import.
+templates.env.globals["demo_mode"] = lambda: get_settings().demo_mode
