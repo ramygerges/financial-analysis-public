@@ -42,18 +42,20 @@
     <h1 class="min-w-0 text-2xl font-semibold tracking-tight">{{ section.title }}</h1>
     {% call m.info_tip("How this page works", width="w-96") %}
     {% if saves_answers %}
-    Answers save as you type. Click a heading or a question to edit it. The copy button beside the title copies the
-    section&rsquo;s prompts as one message for {{ analysis.company_name }}, to paste into an AI model &mdash; the one
-    on a heading copies just its own. Paste its answers from the model&rsquo;s own copy button and their tables and
-    formatting show once you click away. The flag beside a question lists it under To Monitor on
-    {{ analysis.company_name }}&rsquo;s page.
+    Answers save as you type. Click a heading or a question to edit it. <em>Answer with Claude</em> has Claude write
+    every empty answer in the section, using your own figures for {{ analysis.company_name }} and reading its filings
+    only for what they don&rsquo;t cover &mdash; the sparkles on a heading answer just its questions, and on a
+    question just that one. Answers you have written are never overwritten. The copy button copies the
+    section&rsquo;s prompts as one message, to paste into an AI model yourself. The flag beside a question lists it
+    under To Monitor on {{ analysis.company_name }}&rsquo;s page.
     {% else %}
     Click a heading or a question to edit it. Prompts saved here are copied into each new analysis; the answer boxes are part of the template, so nothing typed in them is saved.
     {% endif %}
     {% endcall %}
     {# Only an analysis has a company for its prompts to name. #}
     {% if business %}
-    <span class="ml-auto">
+    <span class="ml-auto flex items-center gap-2">
+      {{ m.claude_button(url_for('analysis_section_claude', section_id=section.id), "Answer this section's empty questions with Claude", label="Answer with Claude") }}
       {{ m.copy_prompts_button(url_for('analysis_section_prompts', section_id=section.id), "this section's prompts") }}
     </span>
     {% endif %}
@@ -128,6 +130,33 @@
      class="fixed bottom-4 right-4 z-40 rounded-full px-3 py-1.5 text-xs font-medium text-white shadow-lg"
      :class="$store.answers.failed ? 'bg-rose-600' : 'bg-slate-900/90 dark:bg-slate-600'"
      x-text="$store.answers.failed ? 'Not saved - check the connection' : ($store.answers.pending ? 'Saving…' : 'Saved')"></div>
+
+{# What Claude is doing (static/js/claude.js): a card for each run in the
+   corner, above the save indicator and clear of the sidebar, while it works
+   and once it is done - how many it answered, what it read, or why it
+   stopped. `data-claude-status` is where the
+   page asks how the analysis's runs are going, and `data-claude-stop` - with
+   the run's id for RUN - where it stops one. #}
+<div data-claude-status="{{ url_for('analysis_claude_status', analysis_id=analysis.id) }}"
+     data-claude-stop="{{ url_for('analysis_claude_stop', run_id='RUN') }}" x-data x-cloak
+     class="fixed bottom-14 right-4 z-40 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2" aria-live="polite">
+  <template x-for="run in $store.claude.shown()" :key="run.id">
+    <div class="card flex items-start gap-2.5 px-3.5 py-3 text-xs shadow-lg">
+      <span class="mt-px inline-flex" :class="run.state === 'running' ? 'animate-spin text-brand-600 dark:text-brand-400' : (run.state === 'finished' && run.answered ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')">
+        <span x-show="run.state === 'running'" class="inline-flex">{{ m.icon("spinner", "h-4 w-4") }}</span>
+        <span x-show="run.state !== 'running'" class="inline-flex">{{ m.icon("sparkles", "h-4 w-4") }}</span>
+      </span>
+      <div class="min-w-0 flex-1">
+        <p class="font-medium text-slate-800 dark:text-slate-100" x-text="$store.claude.headline(run)"></p>
+        <p class="mt-0.5 break-words text-slate-500 dark:text-slate-400" x-text="$store.claude.detail(run)"></p>
+      </div>
+      <button type="button" x-show="run.state === 'running'" @click="$store.claude.stop(run)"
+              class="shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-900/30">Stop</button>
+      <button type="button" x-show="run.state !== 'running'" @click="$store.claude.close(run)" aria-label="Close"
+              class="shrink-0 cursor-pointer text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300">{{ m.icon("x-mark", "h-4 w-4") }}</button>
+    </div>
+  </template>
+</div>
 {% endif %}
 {% endif %}
 {% endblock %}
@@ -140,6 +169,7 @@
 <script src="/static/js/prompts.js"></script>
 <script src="/static/js/completion.js"></script>
 {% if saves_answers %}<script src="/static/js/answers.js"></script>
+<script src="/static/js/claude.js"></script>
 <script src="/static/js/copy-prompts.js"></script>
 <script src="/static/js/monitor.js"></script>{% endif %}
 {% endblock %}

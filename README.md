@@ -20,7 +20,7 @@ compile; no JavaScript bundler.
 | **Compare Fundamentals** | Two companies' Consolidated Analysis figures side by side, each over fiscal dates of its own - Apple's 2011 to 2016 beside Lever Style's 2021 to 2025 - annual or quarterly. Up to four metrics, as a table of figures per company and a chart per metric of how far each grew from the start of its window - or, for a margin, return or multiple, of the ratio itself; hover a chart for the figure and date behind each point. |
 | **Company Screener** | ~20 filters over each company's latest fiscal period, with CSV export - its industry among them, found by typing a few of its letters. Sortable, and paginated with links to the first, last and nearby pages and a box to jump to any page. Each ticker opens that company's annual Consolidated Analysis. Market caps are in US dollars, so a company reporting in yen and one reporting in dollars sort and filter on one scale. Drag a column's header to move it, or hide it with the eye under its name - hidden columns wait under **Hidden columns** below the results, a tick away from coming back. |
 | **View Metrics** | Per-company trend charts, a DCF valuation, and raw statement tables - annual or quarterly, one at a time, switched beside the tabs. Both of the valuation's values per share are compared with today's price, which sits with its other assumptions and can be changed like them - in the values' own currency, or switched to the one the stock trades in. |
-| **Analyses** | One analysis per business you investigate, each worked through the same framework: six sections to start with - Business Economics, Management, Products/Services, Competitive Advantages, Business Model, Growth Runway - each a page of headings with questions beneath them, an answer box for every question and, behind *Show prompt*, the prompt you would give an AI model for it. Pick a company (or type the name of one you have not stored) to start its analysis, a copy of the framework template whose answers save as you type, and show formatted once you click away - an answer pasted with ChatGPT's copy button is Markdown, and its tables, bold and lists read as they did there. Click a formatted answer to change it. The list underneath opens each one, and says how many of its questions are flagged to monitor: flag one whose answer is worth coming back to and it is listed under **To Monitor** on the analysis's own page - a link straight to it, with the start of its answer and since when it has been watched. Every analysis ends at a **verdict**, set at the top of that page: red flags, doesn't pass, or a good business - which gets a thesis, explained like you are five and in full, and the price worth paying, against which the latest close says *At your price* or how far above it the market still is. The template and every analysis are edited in place the same way. |
+| **Analyses** | One analysis per business you investigate, each worked through the same framework: six sections to start with - Business Economics, Management, Products/Services, Competitive Advantages, Business Model, Growth Runway - each a page of headings with questions beneath them, an answer box for every question and, behind *Show prompt*, the prompt you would give an AI model for it - or have Claude answer a question, a heading or a whole section straight into the boxes, from your own figures first and the company's filings for the rest (see *Answering with Claude*). Pick a company (or type the name of one you have not stored) to start its analysis, a copy of the framework template whose answers save as you type, and show formatted once you click away - an answer pasted with ChatGPT's copy button is Markdown, and its tables, bold and lists read as they did there. Click a formatted answer to change it. The list underneath opens each one, and says how many of its questions are flagged to monitor: flag one whose answer is worth coming back to and it is listed under **To Monitor** on the analysis's own page - a link straight to it, with the start of its answer and since when it has been watched. Every analysis ends at a **verdict**, set at the top of that page: red flags, doesn't pass, or a good business - which gets a thesis, explained like you are five and in full, and the price worth paying, against which the latest close says *At your price* or how far above it the market still is. The template and every analysis are edited in place the same way. |
 | **My Portfolio** | Positions you own, built from individual purchase lots and priced from the last daily close. Shows price gain and total return (price plus dividends received), in the local currency and USD, and whether each position and lot is held short- or long-term. |
 | **Transactions** | Every buy and sell in the order it happened, with the position left after each. The one place a recorded trade can be corrected. |
 | **Dividends** | Every dividend your holdings have paid you, per ticker: each payment's ex-date, amount per share, the shares you held and what it came to, in the local currency and USD - plus totals for all time, the last 12 months and each year. |
@@ -436,6 +436,96 @@ belongs to that analysis, one without belongs to the template.
 column and the questions' `answer`, and `migrations/008_add_question_prompts.sql`
 their `prompt` - run them with `financial-analysis migrate`.
 
+### Answering with Claude
+
+Instead of copying a prompt into an AI model and its answer back, Claude can
+write the answers into the boxes itself:
+
+- **Answer with Claude**, beside the title of an analysis's section page,
+  answers every question in the section that has no answer yet.
+- **The sparkles on a heading** answer just that heading's empty questions.
+- **The sparkles on a question** answer that one question. If it already has
+  an answer, the button asks for a second click before replacing it.
+
+Claude is given **your own figures first**: the Financials view of
+Consolidated Analysis for the company, the last ten years and four interim
+periods, with how your own metrics (Ramy FCF, capital employed, net cash) are
+worked out. It is told to take every figure from those and to read the
+company's filings - with Anthropic's web search and fetch tools - only for
+figures you don't have, and for what figures can't answer: who runs the
+business, its customers, its competitors. A company analysed by name alone, or
+with no statements stored, is answered from its filings. Claude links the
+sources it read in each answer.
+
+A section or heading is **one request**, not one per question: Claude reads an
+annual report once for every question that needs it, and its reply is split
+back into the boxes. Each answer shows as it is written, and is saved the
+moment it is finished, so leaving the page loses nothing - come back and the
+answers are there, or still arriving. A card in the corner says what Claude is
+doing (searching, reading a report, writing answer 3 of 9), and once it is done,
+how many tokens it read and wrote and how many searches and pages it took,
+which is most of what it cost. **Stop** ends a run: the answers it finished are
+kept, the one it was writing is not.
+
+**Nothing you have written is overwritten.** A section or heading only asks
+about empty questions, and an answer you type into a box while Claude is
+working on it is kept, with a note saying Claude's was dropped. A question
+Claude could not answer says why under its box.
+
+It needs an Anthropic API key - from console.anthropic.com - in `.env` as
+`ANTHROPIC_API_KEY`. The API is billed per use, separately from any Claude or
+ChatGPT subscription. Without a key the buttons say so, and everything else
+works as before. It answers with Claude Opus 5.5 at high effort;
+`CLAUDE_ANSWERS_MODEL` and `CLAUDE_ANSWERS_EFFORT` (`low`, `medium`, `high`,
+`xhigh` or `max`) in `.env` change that - lower effort is cheaper and quicker.
+
+### The Claude Desktop connector
+
+The same answering, from the Claude app on your Claude plan instead of
+through the API and its separate bill. The connector (`app/mcp_server.py`) is
+an MCP server that lets Claude Desktop see your analyses and write into their
+answer boxes. In a chat, ask for what you want answered:
+
+> Answer the empty questions in JVMCO's Red Flags section.
+
+Claude finds the analysis and section, reads the unanswered questions with
+their prompts and your figures for the company, researches what the figures
+don't cover, and saves each answer as it goes. It follows the same rules as the
+buttons:
+
+- your figures first, and the filings only for what they don't have;
+- only empty questions are answered;
+- an answer you have written is replaced only if you ask for that.
+
+Refresh the analysis's page to see the answers. For Claude to read filings,
+web search has to be on in the chat. Its three tools:
+
+| Tool | What it does |
+| --- | --- |
+| `list_analyses` | Every analysis, and each section with how many of its questions are answered. |
+| `get_section` | A section's unanswered questions, with their prompts, your figures and how to answer. |
+| `save_answer` | One answer into its box. Refuses to overwrite an answer unless told to replace it. |
+
+To add it to Claude Desktop, put this in
+`~/Library/Application Support/Claude/claude_desktop_config.json` (Settings ›
+Developer › Edit Config) and restart Claude:
+
+```json
+{
+  "mcpServers": {
+    "financial-analysis": {
+      "command": "/path/to/financial-analysis/.venv/bin/python",
+      "args": ["-m", "app.mcp_server"],
+      "env": {"PYTHONPATH": "/path/to/financial-analysis"}
+    }
+  }
+}
+```
+
+It reads the database named in the project's `.env`, the same one the app
+uses. `PYTHONPATH` says which copy of the code runs, which matters when the
+project is installed in editable mode from another checkout.
+
 ### The verdict
 
 Every analysis ends at one of three outcomes, set in the **Verdict** card at
@@ -539,6 +629,8 @@ DB_PASSWORD=your_password
 DB_NAME=financial_analysis
 FINANCIAL_MODELING_PREP_API_KEY=your_key
 APP_PORT=8000
+# Optional: for Answer with Claude on the Analyses pages
+ANTHROPIC_API_KEY=your_key
 ```
 
 Run it:

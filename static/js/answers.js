@@ -23,6 +23,10 @@
  * is how the box was reached when it was always there. A click on a link in
  * it opens the link instead, and a drag that selects some of it, to copy,
  * leaves it be.
+ *
+ * Claude can fill a question's box too (static/js/claude.js). The server saves
+ * what Claude writes, and the box is told by a `claude-answer` event and shows
+ * it, as if it had been typed and saved here.
  */
 
 // How long typing has to pause before it is saved.
@@ -106,6 +110,19 @@ function answerBox({ url, field = 'answer', value }) {
     typed() {
       clearTimeout(this.pause);
       this.pause = setTimeout(() => this.save(), ANSWER_PAUSE_MS);
+    },
+
+    // An answer Claude wrote and the server has saved (static/js/claude.js),
+    // shown as if it had been typed here and saved: the box is out of the way
+    // while Claude writes, so there is nothing of the box's own to keep.
+    receive({ question, answer, html }, id) {
+      if (question !== id) return;
+      clearTimeout(this.pause);
+      this.editing = false;
+      this.text = answer;
+      this.saved = answer;
+      this.$refs.display.innerHTML = html;
+      this.$root.toggleAttribute('data-answer-filled', Boolean(answer.trim()));
     },
 
     async save() {

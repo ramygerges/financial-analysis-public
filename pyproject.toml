@@ -24,6 +24,11 @@ dependencies = [
     "typer>=0.13",
     # Renders the Markdown that analysis answers are pasted in as (app/services/markdown.py).
     "markdown-it-py>=3.0",
+    # Claude answering an analysis's questions (app/services/claude_answers.py).
+    # Only called when ANTHROPIC_API_KEY is set.
+    "anthropic>=2.13",
+    # The Claude Desktop connector (app/mcp_server.py), an MCP server.
+    "mcp>=2.3",
 ]
 
 [project.optional-dependencies]

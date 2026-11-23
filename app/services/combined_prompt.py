@@ -45,14 +45,22 @@ def combined_prompt(analysis: Analysis, section: FrameworkSection) -> str:
     Every question under the section's headings, as one message. To copy a
     single heading, pass the section with only that heading in it.
     """
-    headings = [heading for heading in section.headings if heading.questions]
-    count = sum(len(heading.questions) for heading in headings)
-    introduction = INTRODUCTION_FOR_ONE if count == 1 else INTRODUCTION
+    introduction = INTRODUCTION_FOR_ONE if section.question_count == 1 else INTRODUCTION
+    return introduction.format(company=company_label(analysis)) + "\n\n" + numbered_prompts(section)
 
-    blocks = [introduction.format(company=company_label(analysis))]
-    blocks.append(f"## {section.title}\n{section.description}" if section.description else f"## {section.title}")
+
+def numbered_prompts(section: FrameworkSection) -> str:
+    """
+    The message without its introduction: the section, its headings, and the
+    prompt of every question under them, numbered straight through from 1 in
+    the order the page shows them. Claude is asked the same way
+    (app/services/claude_answers.py), with an introduction of its own.
+    """
+    blocks = [f"## {section.title}\n{section.description}" if section.description else f"## {section.title}"]
     number = 0
-    for heading in headings:
+    for heading in section.headings:
+        if not heading.questions:
+            continue
         blocks.append(f"### {heading.title}")
         for question in heading.questions:
             number += 1

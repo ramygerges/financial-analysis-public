@@ -61,6 +61,8 @@
   <path d="M12 5v14" /><path d="M5 12h14" />
   {%- elif name == "spinner" %}
   <path d="M12 3a9 9 0 1 0 9 9" />
+  {%- elif name == "sparkles" %}
+  <path d="M10 3.5 11.6 8a2.5 2.5 0 0 0 1.4 1.4L17.5 11 13 12.6a2.5 2.5 0 0 0-1.4 1.4L10 18.5 8.4 14A2.5 2.5 0 0 0 7 12.6L2.5 11 7 9.4A2.5 2.5 0 0 0 8.4 8z" /><path d="M18 3v4" /><path d="M20 5h-4" /><path d="M19 16v3" /><path d="M20.5 17.5h-3" />
   {%- elif name == "arrow-right" %}
   <path d="M4.5 12h15" /><path d="m13 5.5 6.5 6.5-6.5 6.5" />
   {%- elif name == "arrow-left" %}
@@ -298,6 +300,42 @@
 {%- endmacro %}
 
 {#
+  The button that has Claude answer questions in their boxes
+  (static/js/claude.js, which the page has to load): a section's unanswered
+  questions - labelled, at the top of its page - a heading's, or one question
+  (`question_id`), whose button wants a second click before it replaces an
+  answer the question already has. It turns to a spinner while Claude is at
+  work on what it started, and a note drops down beneath it if Claude could not
+  be started.
+#}
+{% macro claude_button(url, what, label=none, question_id=none) -%}
+<span class="relative inline-flex shrink-0"
+      x-data='claudeButton({{ {"url": url | string, "replaces": question_id is not none, "question": question_id} | tojson }})'
+      @click.outside="dismiss()" @keydown.escape.window="dismiss()">
+  <button type="button" @click="ask($el)" :disabled="working" aria-label="{{ what }}"
+          {%- if label %}
+          class="btn-secondary !py-1.5 !text-xs"
+          {%- else %}
+          class="group/tip relative inline-flex shrink-0 cursor-pointer items-center rounded-md p-1 text-slate-400 transition-colors hover:text-brand-600 disabled:cursor-default disabled:opacity-60 dark:text-slate-500 dark:hover:text-brand-400"
+          {%- endif %}>
+    <span :hidden="working" class="inline-flex">{{ icon("sparkles", "h-4 w-4" if not label else "h-3.5 w-3.5") }}</span>
+    <span hidden :hidden="!working" class="inline-flex animate-spin text-brand-600 dark:text-brand-400">{{ icon("spinner", "h-4 w-4" if not label else "h-3.5 w-3.5") }}</span>
+    {%- if label %}
+    <span x-text='working ? "Answering…" : {{ label | tojson }}'>{{ label }}</span>
+    {%- else %}
+    {{ hover_tip(what) }}
+    {%- endif %}
+  </button>
+  <span x-show="confirming" x-cloak role="status"
+        class="absolute right-0 top-full z-30 mt-1.5 w-60 rounded-lg bg-slate-900 px-3 py-2 text-left text-xs font-normal text-white shadow-lg dark:bg-slate-600">
+    This has an answer. Click again to replace it with Claude&rsquo;s.
+  </span>
+  <span x-show="error" x-cloak role="alert" x-text="error"
+        class="absolute right-0 top-full z-30 mt-1.5 w-72 rounded-lg bg-rose-600 px-3 py-2 text-left text-xs font-normal text-white shadow-lg"></span>
+</span>
+{%- endmacro %}
+
+{#
   The flag that marks one of a business analysis's questions to monitor, or
   stops monitoring it (static/js/monitor.js, which the page has to load) -
   beside the question on its section page, and beside each question in the
@@ -461,8 +499,9 @@
   The rendering and the box swap with `hidden`, drawn by the server before
   Alpine has started, so neither flashes up before the other.
 #}
-{% macro answer_box(url, field, value, labelledby, placeholder="", mark=false) -%}
+{% macro answer_box(url, field, value, labelledby, placeholder="", mark=false, question_id=none) -%}
 <div x-data='answerBox({{ {"url": url | string, "field": field, "value": value or ""} | tojson }})'
+     {% if question_id %}@claude-answer.window="receive($event.detail, {{ question_id }})" {% endif -%}
      {% if mark %}data-answer{% if value %} data-answer-filled{% endif %} {% endif %}class="mt-1.5">
   <div x-ref="display" :hidden="!showing"{% if not value %} hidden{% endif %}
        @click="open($event)" @focus="if ($el.matches(':focus-visible')) edit()"
