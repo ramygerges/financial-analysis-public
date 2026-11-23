@@ -13,8 +13,9 @@
   the grip drags, so a finger on the rest of the row still scrolls the page.
   With the grip focused, the up and down arrow keys move the question too.
 
-  On a business analysis (`saves_answers`) a flag beside the question marks it
-  to monitor, which lists it on the analysis's own page. That list links here
+  On a business analysis (`saves_answers`) the sparkles beside the question
+  have Claude answer it in its box, and a flag marks it to monitor, which
+  lists it on the analysis's own page. That list links here
   by the question's text, `#question-<id>`, and the row is outlined for a
   moment when it is arrived at that way (`monitor-arrival`, in
   static/css/input.css).
@@ -38,6 +39,7 @@
                          multiline=true, max_length=2000, display_id="question-" ~ question.id) }}
       </div>
       {% if saves_answers %}
+      {{ m.claude_button(url_for('analysis_question_claude', question_id=question.id), "Answer with Claude", question_id=question.id) }}
       {{ m.monitor_flag(url_for('analysis_question_monitor', question_id=question.id), question.monitored_at is not none) }}
       {% endif %}
       {{ m.remove_button(url_for('analysis_question_delete', question_id=question.id), "this question", "[data-question]") }}
@@ -111,8 +113,33 @@
       to show what an analysis will look like; nothing typed there is saved.
     #}
     {% if saves_answers %}
-    {{ m.answer_box(url_for('analysis_answer_save', question_id=question.id), "answer", question.answer,
-                    "question-" ~ question.id, mark=true) }}
+    {#
+      CLAUDE'S ANSWER, while it is being written (static/js/claude.js): what
+      Claude is doing until it starts on this answer, then the answer as far
+      as it has got, in place of the box - which comes back, filled, once the
+      answer is saved. A question Claude could not answer says why here, under
+      the box, until dismissed.
+    #}
+    {% set claude = "$store.claude.question(" ~ question.id ~ ")" %}
+    <div x-show="$store.claude.busy({{ question.id }})" x-cloak class="mt-1.5" aria-live="polite">
+      <div x-show="!{{ claude }}?.text" class="flex items-center gap-2 rounded-lg border border-dashed border-slate-300 px-3 py-1.5 text-sm text-slate-500 dark:border-slate-600 dark:text-slate-400">
+        <span class="inline-flex animate-spin text-brand-600 dark:text-brand-400">{{ m.icon("spinner", "h-4 w-4") }}</span>
+        <span class="min-w-0 truncate" x-text="$store.claude.doing({{ question.id }})"></span>
+      </div>
+      <div x-show="{{ claude }}?.text" class="rounded-lg bg-brand-50/50 px-3 py-1.5 text-sm whitespace-pre-wrap break-words text-slate-700 ring-1 ring-inset ring-brand-200 dark:bg-brand-900/10 dark:text-slate-300 dark:ring-brand-800"
+           x-text="{{ claude }}?.text"></div>
+    </div>
+    <div x-show="!$store.claude.busy({{ question.id }})">
+      {{ m.answer_box(url_for('analysis_answer_save', question_id=question.id), "answer", question.answer,
+                      "question-" ~ question.id, mark=true, question_id=question.id) }}
+    </div>
+    <p x-show="$store.claude.noted({{ question.id }})" x-cloak role="status"
+       class="mt-1 flex items-start gap-1.5 text-xs"
+       :class="{{ claude }}?.state === 'kept' ? 'text-amber-700 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'">
+      <span class="min-w-0" x-text="{{ claude }}?.note"></span>
+      <button type="button" @click="$store.claude.dismiss({{ question.id }})" aria-label="Dismiss"
+              class="shrink-0 cursor-pointer opacity-70 hover:opacity-100">{{ m.icon("x-mark", "h-3.5 w-3.5") }}</button>
+    </p>
     {% else %}
     <textarea aria-labelledby="question-{{ question.id }}" rows="1" data-autogrow
               class="mt-1.5 field-input field-sizing-content cursor-text resize-none"></textarea>

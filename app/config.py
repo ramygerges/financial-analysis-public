@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -48,6 +49,17 @@ class Settings(BaseSettings):
     # Reports download this many at a time; MOPS blocks clients that ask faster.
     mops_timeout_seconds: float = 180.0
     mops_concurrency: int = 4
+
+    # Claude, through Anthropic's API, answers a business analysis's questions
+    # straight into their answer boxes (app/services/claude_answers.py).
+    # Optional like the DART key: without one, Answer with Claude says a key is
+    # needed and everything else works as before. The model and how hard it
+    # thinks can be changed here; lower effort is cheaper and quicker.
+    # CLAUDE_ANSWERS_ rather than plain CLAUDE_: Claude Code sets CLAUDE_EFFORT
+    # in the shells it runs, and the app must not answer to that.
+    anthropic_api_key: str | None = None
+    claude_answers_model: str = "claude-opus-5-5"
+    claude_answers_effort: Literal["low", "medium", "high", "xhigh", "max"] = "high"
 
     secret_key: str = "dev-secret-key-change-in-production"
     app_port: int = 8000

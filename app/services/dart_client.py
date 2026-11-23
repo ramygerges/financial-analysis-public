@@ -12,9 +12,11 @@ and nothing else, which shapes this class:
   using `KRXPriceClient` for the close and `derived_metrics` for the ratios.
 - No cost of capital. `get_advanced_dcf` returns [], so `balance_sheets.wacc`
   stays NULL and consolidated analysis renders "N/A" for that one cell.
-- No itemised depreciation IN THE STATEMENTS. It is published in the notes, so
-  `_annual_depreciation` reads the filing document itself - one extra ~1.5MB
-  fetch per year, annual periods only. See `dart_notes` for why that is worth it.
+- No itemised depreciation, and no interest, IN THE STATEMENTS - only finance
+  costs and income, which hold exchange losses and gains too. Both are published
+  in the notes, so `_annual_notes` reads the filing document itself - one extra
+  ~1.5MB fetch per year, annual periods only, read once for both. See
+  `dart_notes` for why that is worth it.
 
 Fetches are keyed by an 8-digit `corp_code`, not a ticker, so the ~3.6MB corp
 code archive is downloaded once per instance and cached.
@@ -42,6 +44,7 @@ from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_ex
 from app.services import dart_notes, derived_metrics
 from app.services.dart_mapping import (
     apply_depreciation,
+    apply_interest,
     to_balance_sheet,
     to_cash_flow_statement,
     to_income_statement,
@@ -54,6 +57,9 @@ from app.services.provider import ProviderError
 logger = logging.getLogger(__name__)
 
 BASE = "https://opendart.fss.or.kr/api"
+
+# A year whose report could not be read: nothing from its notes.
+NO_NOTES = dart_notes.AnnualNotes()
 
 # DART report codes, paired with the quarter each one closes.
 ANNUAL_REPORT = "11011"
@@ -146,10 +152,10 @@ class DARTClient:
         self._statements: dict[tuple[str, int, str], asyncio.Future] = {}
         self._shares: dict[tuple[str, int], asyncio.Future] = {}
         self._payloads: dict[str, asyncio.Future] = {}
-        # Income statements and cash flow statements both carry D&A, and both are
-        # fetched concurrently, so this is shared for the same reason as above -
-        # otherwise one ingest downloads every annual report twice.
-        self._depreciation: dict[str, asyncio.Future] = {}
+        # Income statements and cash flow statements both carry what the notes
+        # add, and both are fetched concurrently, so this is shared for the same
+        # reason as above - otherwise one ingest downloads every annual report twice.
+        self._notes: dict[str, asyncio.Future] = {}
 
     async def __aenter__(self) -> "DARTClient":
         return self
@@ -354,18 +360,16 @@ class DARTClient:
         except UnicodeDecodeError:
             return raw.decode("euc-kr", errors="replace")
 
-    async def _annual_depreciation(self, ticker: str) -> dict[Date, int]:
-        return await self._once(
-            self._depreciation, ticker, lambda: self._annual_depreciation_uncached(ticker)
-        )
+    async def _annual_notes(self, ticker: str) -> dict[Date, dart_notes.AnnualNotes]:
+        return await self._once(self._notes, ticker, lambda: self._annual_notes_uncached(ticker))
 
-    async def _annual_depreciation_uncached(self, ticker: str) -> dict[Date, int]:
+    async def _annual_notes_uncached(self, ticker: str) -> dict[Date, dart_notes.AnnualNotes]:
         """
-        {fiscal date -> D&A in won}, read from each annual report's notes.
+        {fiscal date -> what its annual report's notes add}: D&A, and interest.
 
-        Years whose filing has no expenses-by-nature note, or whose document
-        fails to fetch, are simply absent - the caller leaves those statements'
-        D&A NULL, exactly as before this existed.
+        Years whose document fails to fetch are simply absent, and a note a
+        filing doesn't have reads as None - the caller leaves those statements'
+        D&A and interest NULL rather than guessing.
         """
         payloads = await self._annual_payloads(ticker)
         receipts = [
@@ -377,15 +381,13 @@ class DARTClient:
             *(self._fetch_document(receipt) for _, receipt in receipts), return_exceptions=True
         )
 
-        found: dict[Date, int] = {}
+        found: dict[Date, dart_notes.AnnualNotes] = {}
         for (fiscal_date, receipt), document in zip(receipts, documents):
             if isinstance(document, BaseException):
                 logger.warning("Could not read DART document %s for %s: %s", receipt, ticker, document)
                 continue
-            amount = dart_notes.depreciation_and_amortisation(document)
-            if amount is not None:
-                found[fiscal_date] = amount
-        if receipts and not found:
+            found[fiscal_date] = dart_notes.read_notes(document)
+        if receipts and not any(notes.depreciation is not None for notes in found.values()):
             logger.info("No expenses-by-nature note in any of %s's %d annual filings", ticker, len(receipts))
         return found
 
@@ -463,7 +465,8 @@ class DARTClient:
         return [(self._fiscal_year_end(year), rows, share) for (year, rows), share in zip(payloads, shares)]
 
     async def get_income_statements(self, ticker: str, period: str) -> list[dict]:
-        # QUARTERLY GETS NO DEPRECIATION, deliberately. The note is year-to-date
+        # QUARTERLY GETS NO DEPRECIATION, deliberately - nor interest from the
+        # finance note, which is year-to-date in the same way. The note is year-to-date
         # even in an interim filing - JVM's Q3 2024 note prints 3,401,033 thousand
         # under the heading 당분기, which is nine months of the 4,516,706 thousand
         # its annual report reports, not three. The interim INCOME STATEMENT is
@@ -475,10 +478,13 @@ class DARTClient:
             return await self._quarterly(ticker, to_income_statement, DISCRETE)
 
         payloads = await self._annual_payloads(ticker)
-        depreciation = await self._annual_depreciation(ticker)
+        notes = await self._annual_notes(ticker)
         return [
-            apply_depreciation(
-                to_income_statement(rows, fiscal_date, shares), depreciation.get(fiscal_date)
+            apply_interest(
+                apply_depreciation(
+                    to_income_statement(rows, fiscal_date, shares), notes.get(fiscal_date, NO_NOTES).depreciation
+                ),
+                notes.get(fiscal_date, NO_NOTES).interest,
             )
             for fiscal_date, rows, shares in payloads
         ]
@@ -494,13 +500,13 @@ class DARTClient:
             return await self._quarterly(ticker, to_cash_flow_statement, CUMULATIVE)
 
         payloads = await self._annual_payloads(ticker)
-        depreciation = await self._annual_depreciation(ticker)
+        notes = await self._annual_notes(ticker)
         # Consolidated analysis reads D&A from the CASH FLOW statement, not the
         # income statement, so writing it to only one of the two would leave the
         # seven columns that need it reading "N/A" while EBITDA quietly worked.
         # FMP populates both with the same figure, so this matches it.
         return [
-            apply_depreciation(to_cash_flow_statement(rows, fiscal_date), depreciation.get(fiscal_date))
+            apply_depreciation(to_cash_flow_statement(rows, fiscal_date), notes.get(fiscal_date, NO_NOTES).depreciation)
             for fiscal_date, rows, _ in payloads
         ]
 

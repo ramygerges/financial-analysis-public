@@ -36,7 +36,9 @@ answers, and the questions flagged to monitor.
 
 A business analysis's prompts can also be read as plain text, a section's or a
 heading's at once, addressed to its company - the message its copy buttons put
-on the clipboard (static/js/copy-prompts.js).
+on the clipboard (static/js/copy-prompts.js). Or Claude can answer them
+outright, writing into the answer boxes itself (app/services/claude_answers.py,
+static/js/claude.js).
 """
 
 import math
@@ -46,12 +48,13 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from sqlalchemy.exc import IntegrityError
 
+from app import demo_data
 from app.db.engine import get_connection
 from app.db.repositories import analyses as analyses_repo
 from app.db.repositories import companies as companies_repo
 from app.db.repositories import framework as framework_repo
 from app.models import VERDICTS
-from app.services import market_prices, markdown, price_gap
+from app.services import analysis_figures, claude_answers, market_prices, markdown, price_gap
 from app.services.combined_prompt import combined_prompt
 from app.templating import templates
 
@@ -769,3 +772,109 @@ def analysis_heading_prompts(heading_id: int, conn=Depends(get_connection)):
     analysis, section = _business_section(conn, heading.section_id)
     only = replace(section, headings=tuple(h for h in section.headings if h.id == heading_id))
     return _prompts_text(analysis, only)
+
+
+# ------------------------------------------------------- answering with Claude
+#
+# Claude answers a business analysis's questions in their boxes
+# (app/services/claude_answers.py): one question from the button beside it, or
+# every unanswered question in a section or under a heading at once, in the
+# background. Starting one answers with the run to follow; the page then asks
+# how the analysis's runs are going until they are done (static/js/claude.js).
+
+
+def _start_claude(conn, analysis, section, replacing: dict[int, str | None]) -> dict:
+    """
+    Starts Claude on every question left in `section`, which is refused when
+    there is no API key to ask with, the company is a made-up demo one, or
+    another run is still answering one of them.
+    """
+    if not claude_answers.available():
+        raise HTTPException(
+            400, "Answering with Claude needs an Anthropic API key: add ANTHROPIC_API_KEY to .env and restart the app."
+        )
+    if analysis.ticker and demo_data.is_demo_ticker(analysis.ticker):
+        raise HTTPException(400, f"{analysis.company_name} is a made-up demo company, so there is nothing for Claude to read about it.")
+    questions = claude_answers.questions_in_order(section)
+    if claude_answers.runs.busy(q.id for q in questions):
+        raise HTTPException(
+            409,
+            "Claude is already answering this question." if len(questions) == 1
+            else "Claude is already answering some of these questions - wait for it to finish, or stop it.",
+        )
+    figures = analysis_figures.stored_figures(conn, analysis.ticker)
+    run = claude_answers.start(analysis, section, figures, replacing)
+    return {"run": run.id, "questions": [q.id for q in questions]}
+
+
+def _unanswered(section):
+    """The section with only its unanswered questions left, and none of its headings without one."""
+    headings = tuple(
+        replace(heading, questions=tuple(q for q in heading.questions if not q.answer)) for heading in section.headings
+    )
+    return replace(section, headings=tuple(h for h in headings if h.questions))
+
+
+@router.post("/analyses/questions/{question_id}/claude", name="analysis_question_claude")
+async def analysis_question_claude(question_id: int, conn=Depends(get_connection)):
+    """
+    Claude answers one of a business analysis's questions, replacing the answer
+    it has - the page asks before that - unless it is changed while Claude writes.
+    """
+    question = framework_repo.fetch_question(conn, question_id)
+    if question is None:
+        raise HTTPException(404, "This question no longer exists.")
+    heading = framework_repo.fetch_heading(conn, question.heading_id)
+    analysis, section = _business_section(conn, heading.section_id)
+    only = replace(
+        section,
+        headings=tuple(
+            replace(h, questions=tuple(q for q in h.questions if q.id == question_id))
+            for h in section.headings
+            if h.id == heading.id
+        ),
+    )
+    return _start_claude(conn, analysis, only, {question_id: question.answer})
+
+
+def _start_unanswered(conn, analysis, section) -> dict:
+    unanswered = _unanswered(section)
+    if not unanswered.question_count:
+        raise HTTPException(400, "Every question here already has an answer.")
+    return _start_claude(conn, analysis, unanswered, {})
+
+
+@router.post("/analyses/sections/{section_id}/claude", name="analysis_section_claude")
+async def analysis_section_claude(section_id: int, conn=Depends(get_connection)):
+    """Claude answers every question in one of a business analysis's sections that has no answer yet."""
+    return _start_unanswered(conn, *_business_section(conn, section_id))
+
+
+@router.post("/analyses/headings/{heading_id}/claude", name="analysis_heading_claude")
+async def analysis_heading_claude(heading_id: int, conn=Depends(get_connection)):
+    """The same, under one heading."""
+    heading = framework_repo.fetch_heading(conn, heading_id)
+    if heading is None:
+        raise HTTPException(404, "This heading no longer exists.")
+    analysis, section = _business_section(conn, heading.section_id)
+    only = replace(section, headings=tuple(h for h in section.headings if h.id == heading_id))
+    return _start_unanswered(conn, analysis, only)
+
+
+@router.get("/analyses/{analysis_id:int}/claude", name="analysis_claude_status")
+def analysis_claude_status(analysis_id: int):
+    """How the analysis's runs are going, and where each of their questions has got to."""
+    return claude_answers.runs.status(analysis_id)
+
+
+@router.post("/analyses/claude/{run_id}/stop", name="analysis_claude_stop")
+def analysis_claude_stop(run_id: str):
+    """
+    Stops a run. The answers it finished are saved already, and stay; the one
+    it was writing is dropped.
+    """
+    run = claude_answers.runs.get(run_id)
+    if run is None:
+        raise HTTPException(404, "Claude has already finished.")
+    claude_answers.stop(run)
+    return {"stopped": True}
