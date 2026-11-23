@@ -34,6 +34,7 @@ wrong would not fail, it would quietly misprice EV by a factor of about eight.
 
 import asyncio
 import logging
+import math
 from dataclasses import dataclass
 from datetime import date as Date
 from datetime import datetime, timedelta, timezone
@@ -170,6 +171,29 @@ def _closes(chart: dict) -> dict[Date, float]:
     }
 
 
+def _splits(chart: dict) -> tuple[tuple[Date, float], ...]:
+    """
+    (ex-date, shares each old share became), oldest first, from a chart fetched
+    with `events=split`. 1.2 for QNAP's 2026 stock dividend of two shares per
+    ten, which Yahoo records as a 1200:1000 split; 0.1 for a one-for-ten
+    consolidation.
+    """
+    found = []
+    for event in ((chart.get("events") or {}).get("splits") or {}).values():
+        day = _epoch_to_date(event.get("date"))
+        try:
+            ratio = float(event["numerator"]) / float(event["denominator"])
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            try:
+                new, old = str(event.get("splitRatio", "")).split(":")
+                ratio = float(new) / float(old)
+            except (TypeError, ValueError, ZeroDivisionError):
+                continue
+        if day is not None and math.isfinite(ratio) and ratio > 0:
+            found.append((day, ratio))
+    return tuple(sorted(found))
+
+
 # Dividends counted as "a year's worth". A trailing window rather than a
 # forward one because NOBODY PUBLISHES A FORWARD SCHEDULE: companies declare one
 # dividend at a time, and Yahoo's chart events carry history plus at most a
@@ -236,6 +260,7 @@ class YahooClient:
         )
         self._statements: dict[tuple[str, str], dict] = {}
         self._closes: dict[str, dict[Date, float]] = {}
+        self._splits: dict[str, tuple[tuple[Date, float], ...]] = {}
         self._profiles: dict[str, dict] = {}
 
     async def __aenter__(self) -> "YahooClient":
@@ -387,10 +412,33 @@ class YahooClient:
         )
 
     async def close_on_or_before(self, symbol: str, target: Date) -> float | None:
-        """Looking backwards, so a fiscal year's price never post-dates the year."""
+        """
+        Looking backwards, so a fiscal year's price never post-dates the year.
+
+        SPLIT-ADJUSTED, like every close Yahoo serves: each close before a split
+        is restated in today's shares. That suits Yahoo's own share counts and
+        FMP's, which are restated the same way, and the filing-based providers
+        restate theirs to match with `splits` (services/splits.py).
+        """
         closes = await self.daily_closes(symbol)
         candidates = [day for day in closes if day <= target]
         return closes[max(candidates)] if candidates else None
+
+    async def splits(self, symbol: str) -> tuple[tuple[Date, float], ...]:
+        """
+        Every split Yahoo records for `symbol`, as `_splits` describes them -
+        stock dividends and consolidations included, dated by their ex-date.
+        What the filing-based providers restate their share counts and EPS
+        with, so they are in the same shares as these closes.
+        """
+        key = symbol.upper()
+        if key not in self._splits:
+            chart = await self._chart(symbol, events="split")
+            self._splits[key] = _splits(chart)
+            # The closes came back in the same payload, so `daily_closes` needs
+            # no request of its own.
+            self._closes.setdefault(key, _closes(chart))
+        return self._splits[key]
 
     async def market_snapshot(self, symbol: str) -> "MarketSnapshot":
         """
@@ -543,6 +591,10 @@ class YahooClient:
         The price is quoted in the trading currency and the balance sheet is in
         the reporting one; enterprise value adds the two together, so they have
         to agree first. For 1346.HK that is a factor of about eight.
+
+        The close is split-adjusted and so are Yahoo's share counts - NVDA's
+        FY2024 diluted count is 24.9bn, after the 10:1 split of June 2024 - so
+        the two agree as they are.
         """
         close = await self.close_on_or_before(ticker, fiscal_date)
         if close is None or not shares:

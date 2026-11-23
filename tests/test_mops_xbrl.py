@@ -10,7 +10,7 @@ from datetime import date
 
 import pytest
 
-from app.services.mops_xbrl import canonical_concept, inline_value, is_inline, parse
+from app.services.mops_xbrl import _numeral, authorisation_date, canonical_concept, inline_value, is_inline, parse
 
 INLINE = """<html xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"><body>
 <ix:header><ix:resources>
@@ -34,7 +34,9 @@ INLINE = """<html xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"><body>
 <tr><td>9850</td><td><ix:nonFraction name="ifrs-full:DilutedEarningsLossPerShare" contextRef="From20250101To20251231" format="ixt:numdotdecimal" scale="0" decimals="2" unitRef="TWD_per_shares">44.25</ix:nonFraction></td></tr>
 <tr><td>8200</td><td><ix:nonFraction name="ifrs-full:ProfitLoss" contextRef="From20250101To20251231_OrdinaryShareMember" format="ixt:numdotdecimal" scale="3" decimals="-3" unitRef="TWD">0</ix:nonFraction></td></tr>
 <tr><td>8200</td><td><ix:nonFraction name="ifrs-full:ProfitLoss" contextRef="From20250101To20251231" format="ixt:numdotdecimal" scale="3" decimals="-3" unitRef="TWD">1,352,380</ix:nonFraction></td></tr>
-</table></body></html>"""
+</table>
+<ix:nonNumeric name="tifrs-notes:DateAndProceduresOfAuthorisationForIssueOfFinancialStatements" contextRef="From20250101To20251231" escape="true"><p>本合併財務報告已於民國一一五年三月九日經董事會通過發布。</p></ix:nonNumeric>
+</body></html>"""
 
 PLAIN = """<?xml version="1.0" encoding="UTF-8"?>
 <xbrl xmlns="http://www.xbrl.org/2003/instance" xmlns:ifrs="http://xbrl.iasb.org/taxonomy/2010-04-30/ifrs">
@@ -52,6 +54,10 @@ PLAIN = """<?xml version="1.0" encoding="UTF-8"?>
 <tifrs-SCF:AcquisitionOfPropertyPlantAndEquipment contextRef="From20140101To20141231" decimals="-3" unitRef="TWD">-288540028000</tifrs-SCF:AcquisitionOfPropertyPlantAndEquipment>
 <ifrs:BasicEarningsLossPerShare contextRef="From20140101To20141231" decimals="2" unitRef="TWD">10.18</ifrs:BasicEarningsLossPerShare>
 <tifrs-notes:CPAFirm contextRef="AsOf20141231">Deloitte</tifrs-notes:CPAFirm>
+<tifrs-notes:DateAndProceduresOfAuthorisationForIssueOfFinancialStatements contextRef="From20140101To20141231"><![CDATA[二、通過財務報告之日期及程序
+　　　　本合併財務報告業已於104年2月10日經本公司董事會核准並通過發
+　　布。
+]]></tifrs-notes:DateAndProceduresOfAuthorisationForIssueOfFinancialStatements>
 </xbrl>"""
 
 YEAR_2025 = (date(2025, 1, 1), date(2025, 12, 31))
@@ -127,3 +133,32 @@ class TestParse:
 
     def test_text_facts_are_not_figures(self):
         assert not any("cpafirm" in concept for facts in parse(PLAIN).facts.values() for concept in facts)
+
+
+class TestAuthorisationDate:
+    """When the board approved the statements - the date their EPS is restated up to."""
+
+    def test_inline_writes_the_year_in_chinese_numerals(self):
+        """QNAP's FY2025 report: 民國一一五年三月九日 is 9 March 2026."""
+        assert parse(INLINE).authorised == date(2026, 3, 9)
+
+    def test_plain_instances_write_it_in_digits(self):
+        """TSMC's FY2014 report: 104年2月10日 is 10 February 2015."""
+        assert parse(PLAIN).authorised == date(2015, 2, 10)
+
+    def test_a_report_without_the_note_has_none(self):
+        assert authorisation_date("<xbrl></xbrl>") is None
+
+    def test_a_note_without_a_date_has_none(self):
+        note = (
+            '<tifrs-notes:DateAndProceduresOfAuthorisationForIssueOfFinancialStatements contextRef="x">'
+            "經董事會通過發布</tifrs-notes:DateAndProceduresOfAuthorisationForIssueOfFinancialStatements>"
+        )
+        assert authorisation_date(note) is None
+
+    @pytest.mark.parametrize(
+        "text,number",
+        [("一一五", 115), ("一百一十五", 115), ("二十五", 25), ("十", 10), ("十一", 11), ("三十一", 31), ("１１５", 115), ("104", 104)],
+    )
+    def test_numerals(self, text, number):
+        assert _numeral(text) == number
