@@ -43,7 +43,8 @@ def populate_ticker(
     period: str = typer.Option("annual", help="annual or quarter"),
     source: str = typer.Option(
         providers.FMP,
-        help="Where to read from: 'fmp', or 'dart' for Korean listings FMP doesn't carry.",
+        help="Where to read from: 'fmp', or for listings FMP doesn't carry 'dart' (Korea), 'mops' (Taiwan), "
+        "'hkex', 'yahoo' or 'filings'.",
     ),
     replace: bool = typer.Option(
         False,

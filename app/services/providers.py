@@ -24,15 +24,17 @@ FMP = "fmp"
 DART = "dart"
 YAHOO = "yahoo"
 HKEX = "hkex"
+# MOPS - Taiwan's filing system, its DART. Needs no key.
+MOPS = "mops"
 # Statements typed in from a company's own filings (see `filings_client`). Not
 # an exchange fallback: it serves exactly the tickers it has a file for.
 FILINGS = "filings"
-DATA_SOURCES = (FMP, DART, YAHOO, HKEX, FILINGS)
+DATA_SOURCES = (FMP, DART, YAHOO, HKEX, MOPS, FILINGS)
 
-# FMP is the primary source for every ticker. Each exchange suffix may name ONE
-# fallback for the cases FMP doesn't carry - DART covers the Korean exchanges,
-# and nothing else has a fallback yet. A suffix absent here means FMP is the only
-# option, which is why 1346.HK offers no DART and 054950.KQ does.
+# FMP is the primary source for every ticker. Each exchange suffix may name
+# fallbacks for the cases FMP doesn't carry - DART covers the Korean exchanges,
+# MOPS the Taiwanese ones. A suffix absent here means FMP is the only option,
+# which is why 1346.HK offers no DART and 054950.KQ does.
 #
 # Keyed on the suffix rather than the country because that is what the user
 # types, and it matches how FMP and Yahoo both name Korean listings.
@@ -47,6 +49,11 @@ FALLBACK_BY_SUFFIX = {
     # profile or statements at all for some Euronext Growth Milan listings -
     # GM.MI (Gentili Mosconi) among them - while Yahoo serves four years.
     "MI": (YAHOO,),
+    # Taiwan - TWSE (.TW) and TPEx, main and emerging boards (.TWO). Another real
+    # gap: FMP has nothing for 7805.TWO (QNAP). MOPS is the filings themselves,
+    # back to 2013; Yahoo is four years and quicker to fetch.
+    "TW": (MOPS, YAHOO),
+    "TWO": (MOPS, YAHOO),
 }
 
 # Retained for `suggestion_for`, and derived from the map above so the two can't
@@ -68,8 +75,15 @@ def normalize_source(source: str | None) -> str:
     return normalized
 
 
+TAIWANESE_SUFFIXES = tuple(f".{suffix}" for suffix, providers in FALLBACK_BY_SUFFIX.items() if MOPS in providers)
+
+
 def looks_korean(ticker: str) -> bool:
     return ticker.strip().upper().endswith(KOREAN_SUFFIXES)
+
+
+def looks_taiwanese(ticker: str) -> bool:
+    return ticker.strip().upper().endswith(TAIWANESE_SUFFIXES)
 
 
 def exchange_suffix(ticker: str) -> str:
@@ -125,6 +139,11 @@ def suggestion_for(ticker: str, source: str) -> str | None:
             f"{ticker} looks like a Korean listing. FMP covers only part of KOSDAQ - "
             f"try again with the '{DART}' source, which reads the filings from DART directly."
         )
+    if source == FMP and looks_taiwanese(ticker):
+        return (
+            f"{ticker} looks like a Taiwanese listing, and FMP doesn't carry all of them - "
+            f"try again with the '{MOPS}' source, which reads the filings from MOPS directly."
+        )
     return None
 
 
@@ -153,6 +172,13 @@ async def open_provider(source: str = FMP):
         from app.services.filings_client import FilingsClient
 
         async with FilingsClient() as client:
+            yield client
+        return
+
+    if source == MOPS:
+        from app.services.mops_client import MOPSClient
+
+        async with MOPSClient(timeout=settings.mops_timeout_seconds, concurrency=settings.mops_concurrency) as client:
             yield client
         return
 
@@ -204,6 +230,7 @@ def describe(source: str) -> str:
         DART: "DART (금융감독원 전자공시시스템)",
         YAHOO: "Yahoo Finance",
         HKEX: "HKEXnews filings",
+        MOPS: "MOPS (公開資訊觀測站)",
         FILINGS: "Transcribed filings (data/filings)",
     }.get(source, source)
 
@@ -212,6 +239,7 @@ __all__ = [
     "DART",
     "FILINGS",
     "HKEX",
+    "MOPS",
     "YAHOO",
     "DATA_SOURCES",
     "FMP",
@@ -220,6 +248,7 @@ __all__ = [
     "describe",
     "fmp_api_key",
     "looks_korean",
+    "looks_taiwanese",
     "normalize_source",
     "open_provider",
     "suggestion_for",

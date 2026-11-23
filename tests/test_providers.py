@@ -71,6 +71,13 @@ class TestSuggestion:
         """DART failing on a Korean ticker means it isn't listed, not wrong source."""
         assert suggestion_for("054950.KQ", DART) is None
 
+    def test_suggests_mops_for_a_taiwanese_ticker_that_fmp_missed(self):
+        from app.services.providers import MOPS
+
+        hint = suggestion_for("7805.TWO", FMP)
+        assert hint is not None and MOPS in hint
+        assert suggestion_for("7805.TWO", MOPS) is None
+
 
 class TestOpenProvider:
     async def test_dart_without_a_key_explains_how_to_get_one(self, monkeypatch):
@@ -90,6 +97,15 @@ class TestOpenProvider:
         from app.services.providers import open_provider
 
         async with open_provider(FMP) as client:
+            assert isinstance(client, StatementProvider)
+
+    async def test_mops_needs_no_key_and_satisfies_the_protocol(self):
+        from app.services.mops_client import MOPSClient
+        from app.services.provider import StatementProvider
+        from app.services.providers import MOPS, open_provider
+
+        async with open_provider(MOPS) as client:
+            assert isinstance(client, MOPSClient)
             assert isinstance(client, StatementProvider)
 
 
@@ -145,6 +161,24 @@ class TestExchangeFallbacks:
 
         assert available_sources("GM.MI") == [FMP, YAHOO]
         assert DART not in available_sources("GM.MI")
+
+    @pytest.mark.parametrize("ticker", ["7805.TWO", "2330.TW", "2330.tw", " 6488.TWO "])
+    def test_taiwan_offers_mops_then_yahoo(self, ticker):
+        """
+        TWSE (.TW) and TPEx (.TWO) alike: MOPS is the filings themselves and
+        reads back to 2013; Yahoo is four years but quicker. FMP has nothing at
+        all for 7805.TWO.
+        """
+        from app.services.providers import MOPS, YAHOO, available_sources
+
+        assert available_sources(ticker) == [FMP, MOPS, YAHOO]
+
+    def test_mops_stays_taiwan_only(self):
+        from app.services.providers import MOPS, available_sources, looks_taiwanese
+
+        for ticker in ("054950.KQ", "1346.HK", "GM.MI", "AAPL"):
+            assert MOPS not in available_sources(ticker)
+            assert not looks_taiwanese(ticker)
 
     def test_an_exchange_may_have_several_fallbacks(self):
         """Ordered best first, with FMP always ahead of all of them."""

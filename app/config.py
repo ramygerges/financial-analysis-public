@@ -43,6 +43,11 @@ class Settings(BaseSettings):
     yahoo_timeout_seconds: float = 20.0
     # HKEX filings are multi-megabyte PDFs, so this is far longer than the rest.
     hkex_timeout_seconds: float = 90.0
+    # MOPS (Taiwan) throttles each connection to ~20KB/s, so one ~650KB quarterly
+    # report takes about thirty seconds - longer while others share the link.
+    # Reports download this many at a time; MOPS blocks clients that ask faster.
+    mops_timeout_seconds: float = 180.0
+    mops_concurrency: int = 4
 
     secret_key: str = "dev-secret-key-change-in-production"
     app_port: int = 8000
