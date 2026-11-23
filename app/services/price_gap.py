@@ -20,7 +20,11 @@ earlier year's are compared with what the stock closed at on that year's
 fiscal year end (`Close`): its figures were what the market had to go on then,
 and today's price would judge them by what came after. Yahoo's closes are
 adjusted for later splits, and so are the share counts the providers report
-for past years, so the two meet on the same footing.
+for past years, so the two meet on the same footing: FMP and Yahoo restate
+theirs, and MOPS and HKEXnews restate the filings' to match
+(services/splits.py). DART's counts stay as filed, beside KRX closes that are
+adjusted - the trade-off services/krx_client.py documents. A stored row is in
+the shares of the day it was fetched, so a split since needs a re-fetch.
 
 CURRENCIES FIRST. A value comes from the statements, in the currency the company
 REPORTS in; a price is quoted in the currency it TRADES in. Pop Mart reports in

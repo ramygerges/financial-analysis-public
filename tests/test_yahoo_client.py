@@ -242,3 +242,94 @@ class TestNetIncomeIsNeverPreTax:
         # The cash flow carries the same after-tax figure, as FMP's does.
         assert cash_flow[0]["netIncome"] == 1_352_380_000
         assert cash_flow[0]["operatingCashFlow"] == 1_001_841_000
+
+
+def _epoch(day: date, hour: int = 1) -> int:
+    """A Yahoo timestamp: seconds since 1970 in UTC, at Taipei's 09:00 open."""
+    from datetime import datetime, timezone
+
+    return int(datetime(day.year, day.month, day.day, hour, tzinfo=timezone.utc).timestamp())
+
+
+def _chart_payload(closes: dict, splits: list[dict]) -> dict:
+    days = sorted(closes)
+    return {
+        "chart": {
+            "result": [
+                {
+                    "meta": {"currency": "TWD"},
+                    "timestamp": [_epoch(day) for day in days],
+                    "indicators": {"quote": [{"close": [closes[day] for day in days]}]},
+                    "events": {"splits": {str(split["date"]): split for split in splits}},
+                }
+            ]
+        }
+    }
+
+
+def _split(day: date, new: int, old: int, **overrides) -> dict:
+    return {"date": _epoch(day), "numerator": new, "denominator": old, "splitRatio": f"{new}:{old}", **overrides}
+
+
+# QNAP as Yahoo serves it: a 20% stock dividend on 24 August 2026 is a 1200:1000
+# split, and every earlier close is restated by it - 760 on 31 December 2025
+# comes back as 633.33.
+QNAP_CLOSES = {
+    date(2025, 12, 31): 760 / 1.2,
+    date(2026, 8, 24): 505.0,
+    date(2026, 11, 20): 314.5,
+}
+QNAP_SPLITS = [_split(date(2026, 8, 24), 1200, 1000)]
+
+
+@pytest.fixture
+async def priced(monkeypatch):
+    """A client whose chart requests answer with `payload` and are counted."""
+    client = YahooClient()
+    client.requests = []
+    client.payload = _chart_payload(QNAP_CLOSES, QNAP_SPLITS)
+
+    async def fake_get(url, params):
+        client.requests.append((url, params.get("events")))
+        return client.payload
+
+    monkeypatch.setattr(client, "_get", fake_get)
+    yield client
+    await client.aclose()
+
+
+class TestSplits:
+    async def test_a_stock_dividend_is_the_ratio_of_new_shares_to_old(self, priced):
+        assert await priced.splits("7805.TWO") == ((date(2026, 8, 24), 1.2),)
+
+    async def test_oldest_first_and_a_consolidation_is_below_one(self, priced):
+        priced.payload = _chart_payload(
+            {date(2024, 6, 28): 100.0}, [_split(date(2023, 5, 2), 1, 10), _split(date(2021, 3, 1), 2, 1)]
+        )
+        assert await priced.splits("0001.HK") == ((date(2021, 3, 1), 2.0), (date(2023, 5, 2), 0.1))
+
+    async def test_the_ratio_text_serves_when_the_parts_are_missing(self, priced):
+        priced.payload = _chart_payload(
+            {date(2024, 6, 7): 120.0}, [_split(date(2024, 6, 10), 10, 1, numerator=None, denominator=None)]
+        )
+        assert await priced.splits("NVDA") == ((date(2024, 6, 10), 10.0),)
+
+    async def test_an_unreadable_split_is_ignored_rather_than_guessed(self, priced):
+        priced.payload = _chart_payload(
+            {date(2024, 6, 7): 120.0}, [_split(date(2024, 6, 10), 0, 1, numerator=None, denominator=None, splitRatio="?")]
+        )
+        assert await priced.splits("NVDA") == ()
+
+    async def test_none_at_all(self, priced):
+        priced.payload = _chart_payload({date(2024, 6, 7): 120.0}, [])
+        assert await priced.splits("AAPL") == ()
+
+    async def test_closes_stay_restated(self, priced):
+        """Beside the restated share counts - Yahoo's own, FMP's, and the filings' once restated."""
+        assert await priced.close_on_or_before("7805.TWO", date(2025, 12, 31)) == pytest.approx(633.333, abs=0.001)
+
+    async def test_one_request_serves_the_splits_and_the_closes(self, priced):
+        await priced.splits("7805.TWO")
+        await priced.splits("7805.TWO")
+        await priced.close_on_or_before("7805.TWO", date(2025, 12, 31))
+        assert [events for _url, events in priced.requests] == ["split"]

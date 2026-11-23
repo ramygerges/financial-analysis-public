@@ -23,7 +23,7 @@ import pytest
 from app.services import mops_mapping
 from app.services.fmp_parsing import parse_balance_sheet
 from app.services.ingest_diagnostics import find_shortfalls
-from app.services.mops_client import MOPSClient, MOPSError, difference, mops_code, par_value
+from app.services.mops_client import MOPSClient, MOPSError, difference, filing_deadline, mops_code, par_value
 from app.services.mops_xbrl import Filing, canonical_concept
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "mops_7805.json").read_text())
@@ -49,14 +49,24 @@ class _History:
 
 
 class FakePrices:
-    """Yahoo, as far as the provider uses it. QNAP's Yahoo history starts in 2025."""
+    """
+    Yahoo, as far as the provider uses it. QNAP's Yahoo history starts in 2025.
 
-    def __init__(self):
+    No splits unless a test gives some, so the figures are the reports' own.
+    """
+
+    def __init__(self, split_history=()):
         self.asked = []
+        self.split_history = split_history if isinstance(split_history, Exception) else tuple(split_history)
 
     async def close_on_or_before(self, symbol, when):
         self.asked.append((symbol, when))
         return 600.0 if when >= date(2025, 1, 2) else None
+
+    async def splits(self, symbol):
+        if isinstance(self.split_history, Exception):
+            raise self.split_history
+        return self.split_history
 
     async def price_history(self, symbol):
         return _History("QNAP Systems, Inc.")
@@ -74,20 +84,25 @@ REGISTER_ROW = {
 }
 
 
-@pytest.fixture
-async def client(tmp_path, monkeypatch):
-    mops = MOPSClient(price_client=FakePrices(), cache_dir=tmp_path, today=TODAY)
+def _client(tmp_path, monkeypatch, prices=None, reports=REPORTS):
+    mops = MOPSClient(price_client=prices or FakePrices(), cache_dir=tmp_path, today=TODAY)
     mops.requested = []
 
     async def fake_filing(code, year, season):
         mops.requested.append((year, season))
-        return REPORTS.get((year, season))
+        return reports.get((year, season))
 
     async def fake_register(url):
         return {"7805": REGISTER_ROW} if "tpex" in url and url.endswith("_O") else {}
 
     monkeypatch.setattr(mops, "_filing_uncached", fake_filing)
     monkeypatch.setattr(mops, "_register", fake_register)
+    return mops
+
+
+@pytest.fixture
+async def client(tmp_path, monkeypatch):
+    mops = _client(tmp_path, monkeypatch)
     yield mops
     await mops.aclose()
 
@@ -279,6 +294,87 @@ class TestKeyMetrics:
         assert "2026-09-30" in by_date(metrics)
 
 
+# QNAP's stock dividend of two shares per ten, as Yahoo records it: a 1200:1000
+# split going ex on 24 August 2026.
+STOCK_DIVIDEND = ((date(2026, 8, 24), 1.2),)
+
+
+@pytest.fixture
+async def restated(tmp_path, monkeypatch):
+    """The same reports, with Yahoo knowing of the 2026 stock dividend."""
+    mops = _client(tmp_path, monkeypatch, FakePrices(STOCK_DIVIDEND))
+    yield mops
+    await mops.aclose()
+
+
+class TestRestatedForSplits:
+    """
+    Everything before the stock dividend in today's shares, as FMP and Yahoo
+    report it - Yahoo's FY2025 EPS for QNAP is 36.87, the 44.25 filed over 1.2.
+    """
+
+    async def test_a_count_before_the_split_is_in_today_s_shares(self, restated):
+        fy2025 = by_date(await restated.get_income_statements("7805.TWO", "annual"))["2025-12-31"]
+        assert fy2025["weightedAverageShsOutDil"] == 39_750_120  # 33,125,100 filed, x 1.2
+
+    async def test_a_count_after_it_is_as_filed(self, restated):
+        """397,501k NT$ of capital at NT$10 a share - the bonus shares already issued."""
+        q3 = by_date(await restated.get_income_statements("7805.TWO", "quarter"))["2026-09-30"]
+        assert q3["weightedAverageShsOutDil"] == 39_750_100
+
+    async def test_eps_before_the_split_is_divided_by_it(self, restated):
+        fy2025 = by_date(await restated.get_income_statements("7805.TWO", "annual"))["2025-12-31"]
+        assert fy2025["epsdiluted"] == 36.88  # 44.25 / 1.2, to the cent as filed EPS is
+
+    async def test_a_derived_quarter_subtracts_like_for_like(self, restated):
+        """Q4 2025 is the annual report's EPS less the Q3 report's, both restated first."""
+        q4 = by_date(await restated.get_income_statements("7805.TWO", "quarter"))["2025-12-31"]
+        assert q4["epsdiluted"] == pytest.approx(13.61 / 1.2, abs=0.005)
+
+    async def test_market_cap_meets_the_restated_close(self, restated):
+        """Yahoo's close is restated for the split too, so the product is the day's market cap."""
+        metrics = by_date(await restated.get_key_metrics("7805.TWO", "annual"))
+        assert metrics["2025-12-31"]["marketCap"] == pytest.approx(600.0 * 39_750_120)
+
+    async def test_a_report_approved_after_the_split_already_carries_it(self, tmp_path, monkeypatch, client):
+        """
+        IAS 33.64: a split between the period end and the board's approval is
+        already in the EPS. The Q2 2026 report, approved on 7 August, has none
+        in it; approved after the 24th, it would have.
+        """
+        filed = by_date(await client.get_income_statements("7805.TWO", "quarter"))["2026-06-30"]["epsdiluted"]
+
+        reports = dict(REPORTS)
+        q2 = REPORTS[(2026, 2)]
+        for authorised, expected in [(date(2026, 8, 7), filed / 1.2), (date(2026, 8, 25), filed)]:
+            reports[(2026, 2)] = Filing(q2.facts, authorised=authorised)
+            mops = _client(tmp_path, monkeypatch, FakePrices(STOCK_DIVIDEND), reports)
+            try:
+                q2_eps = by_date(await mops.get_income_statements("7805.TWO", "quarter"))["2026-06-30"]["epsdiluted"]
+            finally:
+                await mops.aclose()
+            assert q2_eps == pytest.approx(expected, abs=0.005), authorised
+
+    async def test_the_cached_reports_are_never_restated_in_place(self, restated):
+        """Annual and quarterly discovery share the parsed reports; restating twice would compound."""
+        await restated.get_income_statements("7805.TWO", "annual")
+        await restated.get_income_statements("7805.TWO", "quarter")
+        assert REPORTS[(2025, 4)].get((date(2025, 1, 1), date(2025, 12, 31)))[canonical_concept(
+            "ifrs-full:DilutedEarningsLossPerShare")] == pytest.approx(44.25)
+        fy2025 = by_date(await restated.get_income_statements("7805.TWO", "annual"))["2025-12-31"]
+        assert fy2025["epsdiluted"] == 36.88  # 44.25 / 1.2, to the cent as filed EPS is
+
+    async def test_without_yahoo_the_figures_stay_as_filed(self, tmp_path, monkeypatch):
+        from app.services.yahoo_client import YahooError
+
+        mops = _client(tmp_path, monkeypatch, FakePrices(YahooError("down")))
+        try:
+            fy2025 = by_date(await mops.get_income_statements("7805.TWO", "annual"))["2025-12-31"]
+        finally:
+            await mops.aclose()
+        assert (fy2025["epsdiluted"], fy2025["weightedAverageShsOutDil"]) == (44.25, 33_125_100)
+
+
 class TestProfile:
     async def test_profile(self, client):
         profile = await client.get_company_profile("7805.TWO")
@@ -463,3 +559,10 @@ class TestHelpers:
     @pytest.mark.parametrize("text,value", [("新台幣                 10.0000元", 10.0), ("新台幣 1.0000元", 1.0), ("", None)])
     def test_par_value_from_the_register(self, text, value):
         assert par_value(text) == value
+
+    @pytest.mark.parametrize(
+        "year,season,deadline",
+        [(2025, 4, date(2026, 3, 31)), (2026, 1, date(2026, 5, 15)), (2026, 2, date(2026, 8, 14)), (2026, 3, date(2026, 11, 14))],
+    )
+    def test_the_filing_deadline_stands_in_for_an_unreadable_approval_date(self, year, season, deadline):
+        assert filing_deadline(year, season) == deadline

@@ -40,6 +40,12 @@ A quarter that can't be isolated is left out rather than stored as something
 else. That is the trap a third-party feed fell into for QNAP: with no Q3 2024
 report it stored the second HALF of 2024 as "Q4 2024", revenue 2.95B for what
 was really two quarters.
+
+SHARE COUNTS AND EPS ARE RESTATED for the splits Yahoo records after them -
+Taiwan's stock dividends among them - so they are in today's shares, as FMP's
+and Yahoo's are (services/splits.py has why). EPS is restated per REPORT,
+before any quarter is derived: a derived Q4 is the annual report's EPS less the
+Q3 report's, and the two can stand on different share bases.
 """
 
 import asyncio
@@ -53,7 +59,7 @@ from pathlib import Path
 import httpx
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
-from app.services import derived_metrics, mops_mapping, mops_xbrl
+from app.services import derived_metrics, mops_mapping, mops_xbrl, splits
 from app.services.mops_xbrl import Filing, Period
 from app.services.provider import ProviderError
 
@@ -180,6 +186,44 @@ def quarter_start(year: int, quarter: int) -> Date:
 
 def is_quarterly(period: str) -> bool:
     return (period or "").strip().lower() in {"quarter", "quarterly", "q"}
+
+
+def filing_deadline(year: int, season: int) -> Date:
+    """
+    The last day a listed company may file this report: three months after the
+    year end for the annual report, 45 days after the quarter for the others
+    (Securities and Exchange Act, art. 36).
+
+    Stands in for the authorisation date where a report's note can't be read.
+    It is the latest that date can be, so a split between the real approval
+    and the deadline is taken as already in the EPS when it isn't.
+    """
+    if season == 4:
+        return Date(year + 1, 3, 31)
+    return {1: Date(year, 5, 15), 2: Date(year, 8, 14), 3: Date(year, 11, 14)}[season]
+
+
+# The per-share concepts a report's EPS is read from.
+_PER_SHARE = frozenset(mops_mapping.EPS_DILUTED)
+
+
+def restate_per_share(filing: Filing, found_splits, cutoff: Date) -> Filing:
+    """
+    The filing with its EPS in today's shares. A copy, never the cached report
+    itself: annual and quarterly discovery share the same parsed reports.
+    """
+    if splits.factor_after(found_splits, cutoff) == 1:
+        return filing
+    return Filing(
+        facts={
+            period: {
+                concept: splits.restate_per_share(value, found_splits, cutoff) if concept in _PER_SHARE else value
+                for concept, value in facts.items()
+            }
+            for period, facts in filing.facts.items()
+        },
+        authorised=filing.authorised,
+    )
 
 
 def par_value(text: str | None) -> float | None:
@@ -419,7 +463,19 @@ class MOPSClient:
                 if filing is not None:
                     found[key] = filing
 
-        return [(quarter_end(year, season), found[(year, season)]) for year, season in sorted(found)]
+        # Each report's EPS is on the share basis of the day it was approved.
+        # Restating here, per report, puts every one in today's shares before
+        # `_periods` subtracts one report's figures from another's.
+        found_splits = await self._splits(ticker) if found else ()
+        return [
+            (
+                quarter_end(year, season),
+                restate_per_share(
+                    found[(year, season)], found_splits, found[(year, season)].authorised or filing_deadline(year, season)
+                ),
+            )
+            for year, season in sorted(found)
+        ]
 
     @staticmethod
     def _resolve(reports: list[tuple[Date, Filing]], period: Period) -> dict[str, float] | None:
@@ -525,6 +581,23 @@ class MOPSClient:
             return ticker.strip().upper()
         return f"{mops_code(ticker)}.{'TW' if exchange == TWSE else 'TWO'}"
 
+    async def _symbol(self, ticker: str) -> str:
+        listing = await self._listing(ticker)
+        return self._yahoo_symbol(ticker, listing[1] if listing else None)
+
+    async def _splits(self, ticker: str) -> tuple[splits.Split, ...]:
+        """
+        Yahoo's record of the company's splits and stock dividends. Empty, with
+        a warning, when Yahoo can't be reached: the figures then stay as filed,
+        which is only wrong for a company that has split since.
+        """
+        symbol = await self._symbol(ticker)
+        try:
+            return await self._prices.splits(symbol)
+        except (ProviderError, httpx.HTTPError) as exc:
+            logger.warning("No Yahoo split history for %s, so share counts and EPS stay as filed: %s", symbol, exc)
+            return ()
+
     async def get_company_profile(self, ticker: str) -> dict | None:
         listing = await self._listing(ticker)
         row, exchange = listing if listing else ({}, None)
@@ -558,11 +631,15 @@ class MOPSClient:
 
     async def get_income_statements(self, ticker: str, period: str) -> list[dict]:
         par = await self._par_value(ticker)
+        periods = await self._periods(ticker, period)
+        found_splits = await self._splits(ticker) if periods else ()
         out = []
-        for fiscal_date, income, flow, balance, _prior in await self._periods(ticker, period):
+        for fiscal_date, income, flow, balance, _prior in periods:
             if not income:
                 continue
-            shares = mops_mapping.shares_outstanding(balance, par)
+            # The capital issued at the balance sheet date, which no later
+            # report revises - so restated for every split after that date.
+            shares = splits.restate_count(mops_mapping.shares_outstanding(balance, par), found_splits, fiscal_date)
             depreciation = mops_mapping.depreciation_and_amortisation(flow) if flow else None
             out.append(mops_mapping.to_income_statement(income, fiscal_date, shares, depreciation))
         return out
@@ -598,6 +675,11 @@ class MOPSClient:
 
         Market cap is the period-end close times the period-end share count. The
         stock trades in NT$ and reports in NT$, so no conversion is involved.
+
+        Both halves are in today's shares: Yahoo's close is restated for later
+        splits, and so is the count (`get_income_statements`). Pairing the
+        restated close with the count as filed instead cut every QNAP market
+        cap before its 2026 stock dividend by a sixth.
         """
         from app.services.dart_client import _metrics_to_fmp_shape
         from app.services.fmp_parsing import parse_balance_sheet, parse_cash_flow_statement, parse_income_statement
@@ -605,8 +687,7 @@ class MOPSClient:
         incomes = await self.get_income_statements(ticker, period)
         balances = {row["date"]: row for row in await self.get_balance_sheets(ticker, period)}
         cash_flows = {row["date"]: row for row in await self.get_cash_flow_statements(ticker, period)}
-        listing = await self._listing(ticker)
-        symbol = self._yahoo_symbol(ticker, listing[1] if listing else None)
+        symbol = await self._symbol(ticker)
 
         metrics = []
         for raw_income in incomes:

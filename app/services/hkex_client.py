@@ -30,11 +30,12 @@ import asyncio
 import logging
 import re
 from datetime import date as Date
+from datetime import timedelta
 
 import httpx
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
-from app.services import derived_metrics, pdf_statements
+from app.services import derived_metrics, pdf_statements, splits
 from app.services.provider import ProviderError
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,50 @@ def hk_code(ticker: str) -> str:
 
 def is_quarterly(period: str) -> bool:
     return (period or "").strip().lower().startswith("q")
+
+
+# HKEXnews files every document under the day it was published:
+# /listedco/listconews/sehk/2025/0425/2025042500123.pdf went up on 25 April 2025.
+_PUBLISHED = re.compile(r"/(\d{4})/(\d{2})(\d{2})/")
+# The Listing Rules' outer limits - four months for an annual report, three for
+# an interim one - for a path that carries no date.
+_PUBLICATION_LIMIT = {False: timedelta(days=122), True: timedelta(days=92)}
+# What a report's EPS note fixes: the figure and the weighted count behind it.
+_COUNT_FIELDS = ("weightedAverageShsOut", "weightedAverageShsOutDil")
+_PER_SHARE_FIELDS = ("eps", "epsdiluted")
+
+
+def published_on(path: str | None) -> Date | None:
+    """The day HKEXnews published the document at `path`, if the path says."""
+    match = _PUBLISHED.search(path or "")
+    if not match:
+        return None
+    try:
+        return Date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    except ValueError:
+        return None
+
+
+def restate_for_splits(row: dict, found_splits, interim: bool) -> dict:
+    """
+    The row's share counts and EPS in today's shares (services/splits.py).
+
+    Both come from the EPS note, which IAS 33.64 restates for any split up to
+    the day the statements are authorised - so that is the cutoff, and the day
+    the report was PUBLISHED stands in for it. For an interim report that is
+    the same day. An annual report can follow the results by weeks, so a split
+    in between is taken as restated in the EPS when it isn't.
+    """
+    cutoff = published_on(row.get("_sourceDocument")) or (
+        Date.fromisoformat(row["date"]) + _PUBLICATION_LIMIT[interim]
+    )
+    for field in _COUNT_FIELDS:
+        if row.get(field) is not None:
+            row[field] = splits.restate_count(row[field], found_splits, cutoff)
+    for field in _PER_SHARE_FIELDS:
+        if row.get(field) is not None:
+            row[field] = splits.restate_per_share(row[field], found_splits, cutoff)
+    return row
 
 
 class HKEXClient:
@@ -363,8 +408,18 @@ class HKEXClient:
             if result:
                 rows.append(result)
 
+        found_splits = await self._splits(ticker) if rows else ()
+        rows = [restate_for_splits(row, found_splits, is_quarterly(period)) for row in rows]
         rows.sort(key=lambda r: r["date"], reverse=True)
         return rows
+
+    async def _splits(self, ticker: str) -> tuple[splits.Split, ...]:
+        """Yahoo's record of the company's splits, bonus issues and consolidations."""
+        try:
+            return await self._price_client().splits(ticker)
+        except (ProviderError, httpx.HTTPError) as exc:
+            logger.warning("No Yahoo split history for %s, so share counts and EPS stay as filed: %s", ticker, exc)
+            return ()
 
     # ------------------------------------------------------- provider surface
 
@@ -436,6 +491,11 @@ class HKEXClient:
         note rather than on the face of the statements, and this reads only the
         statements. Where the count is missing the per-share and market-cap
         fields stay None rather than being guessed at.
+
+        The count is restated for later splits (`restate_for_splits`), and so is
+        Yahoo's close, so the two meet in today's shares. As filed, Hong Kong's
+        bonus issues and share consolidations would misstate every market cap
+        before them - by the full ratio, for a consolidation.
         """
         from app.services.dart_client import _metrics_to_fmp_shape
         from app.services.fmp_parsing import parse_balance_sheet, parse_cash_flow_statement, parse_income_statement
