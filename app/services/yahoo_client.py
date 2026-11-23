@@ -122,13 +122,25 @@ CASH_FLOW_FIELDS = {
     "OperatingCashFlow": "operatingCashFlow",
     "FreeCashFlow": "freeCashFlow",
     "CapitalExpenditure": "capitalExpenditure",
-    "NetIncomeFromContinuingOperations": "netIncome",
+    # NOT `NetIncomeFromContinuingOperations`, though it is the cash flow's own
+    # first line: an IFRS cash flow statement in Hong Kong or Taiwan starts from
+    # PROFIT BEFORE TAX, and Yahoo passes that figure through under this name -
+    # 1,581M for 7805.TWO's FY2025 against 1,352M of net income, and 19M against
+    # 16M for 1346.HK. All three statements share one row per date, so mapping it
+    # here let it overwrite the income statement's net income whenever Yahoo
+    # happened to list it second. The cash flow takes the income statement's
+    # figure instead - see CASH_FLOW_SHARED_KEYS.
     "DepreciationAndAmortization": "depreciationAndAmortization",
     "CashDividendsPaid": "dividendsPaid",
     "EndCashPosition": "cashAtEndOfPeriod",
     "BeginningCashPosition": "cashAtBeginningOfPeriod",
     "ChangesInCash": "netChangeInCash",
 }
+
+# FMP keys a cash flow statement carries that Yahoo serves only from the income
+# statement. FMP's cash flow `netIncome` is the income statement's net income,
+# which is also the one required cash flow field.
+CASH_FLOW_SHARED_KEYS = frozenset({"netIncome"})
 
 
 class YahooError(ProviderError):
@@ -314,9 +326,9 @@ class YahooClient:
         self._statements[key] = by_date
         return by_date
 
-    async def _rows(self, ticker: str, period: str, fields: dict) -> list[dict]:
+    async def _rows(self, ticker: str, period: str, fields: dict, shared: frozenset = frozenset()) -> list[dict]:
         """The subset of each date's payload belonging to one statement."""
-        keep = set(fields.values()) | {"date", "reportedCurrency"}
+        keep = set(fields.values()) | set(shared) | {"date", "reportedCurrency"}
         by_date = await self._fetch_period(ticker, period)
         return [
             {name: value for name, value in row.items() if name in keep or name in _DERIVED_KEYS}
@@ -330,7 +342,7 @@ class YahooClient:
         return await self._rows(ticker, period, BALANCE_FIELDS)
 
     async def get_cash_flow_statements(self, ticker: str, period: str) -> list[dict]:
-        return await self._rows(ticker, period, CASH_FLOW_FIELDS)
+        return await self._rows(ticker, period, CASH_FLOW_FIELDS, CASH_FLOW_SHARED_KEYS)
 
     async def get_advanced_dcf(self, ticker: str) -> list[dict]:
         """Yahoo publishes no cost of capital, so `balance_sheets.wacc` stays NULL."""

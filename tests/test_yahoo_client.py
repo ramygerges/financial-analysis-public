@@ -24,7 +24,9 @@ from app.services.yahoo_client import (
     _OTHER_CURRENT_PREFIX,
     BALANCE_FIELDS,
     CASH_FLOW_FIELDS,
+    CASH_FLOW_SHARED_KEYS,
     INCOME_FIELDS,
+    YahooClient,
     _derive_missing,
     _prefix,
 )
@@ -179,15 +181,64 @@ class TestFieldMaps:
     def test_every_required_cash_flow_field_is_mapped(self):
         from app.services.fmp_parsing import CASH_FLOW_REQUIRED_FIELDS
 
-        mapped = set(CASH_FLOW_FIELDS.values()) | {"date"}
+        mapped = set(CASH_FLOW_FIELDS.values()) | CASH_FLOW_SHARED_KEYS | {"date"}
         assert set(CASH_FLOW_REQUIRED_FIELDS) <= mapped
 
     def test_the_three_maps_do_not_fight_over_a_field(self):
         """
         They are merged into one request, so two Yahoo fields mapping to the same
-        FMP key would have one silently overwrite the other. netIncome and
-        depreciation appear on purpose in both income and cash flow, matching FMP.
+        FMP key would have one silently overwrite the other. Depreciation is the
+        one deliberate overlap: Yahoo's two D&A fields agree for every ticker
+        checked (7805.TWO, 1346.HK, GM.MI, AAPL). Net income is NOT mapped twice -
+        the cash flow's own figure is pre-tax profit for IFRS filers in Asia - so
+        the cash flow shares the income statement's instead.
         """
         income, cash = set(INCOME_FIELDS.values()), set(CASH_FLOW_FIELDS.values())
-        assert income & cash == {"netIncome", "depreciationAndAmortization"}
+        assert income & cash == {"depreciationAndAmortization"}
         assert not set(BALANCE_FIELDS.values()) & (income | cash)
+
+
+def _series(prefix, field, values):
+    return {
+        "meta": {"type": [f"{prefix}{field}"]},
+        f"{prefix}{field}": [
+            {"asOfDate": when, "currencyCode": "TWD", "reportedValue": {"raw": value}} for when, value in values
+        ],
+    }
+
+
+class TestNetIncomeIsNeverPreTax:
+    """
+    7805.TWO through this client stored FY2025 net income as 1,581,293,000 - its
+    profit BEFORE tax - when it is 1,352,380,000. Yahoo's cash flow series
+    `NetIncomeFromContinuingOperations` carries the pre-tax figure an IFRS cash
+    flow starts from, and when Yahoo listed it after `NetIncome` it won the
+    shared row. 1346.HK was affected the same way.
+    """
+
+    async def test_cash_flow_series_listed_last_cannot_overwrite_net_income(self, monkeypatch):
+        payload = {
+            "timeseries": {
+                "result": [
+                    _series("annual", "TotalRevenue", [("2025-12-31", 6_248_964_000)]),
+                    _series("annual", "NetIncome", [("2025-12-31", 1_352_380_000)]),
+                    _series("annual", "PretaxIncome", [("2025-12-31", 1_581_293_000)]),
+                    _series("annual", "OperatingCashFlow", [("2025-12-31", 1_001_841_000)]),
+                    _series("annual", "NetIncomeFromContinuingOperations", [("2025-12-31", 1_581_293_000)]),
+                ]
+            }
+        }
+
+        async with YahooClient() as client:
+            async def fake_get(url, params):
+                return payload
+
+            monkeypatch.setattr(client, "_get", fake_get)
+            income = await client.get_income_statements("7805.TWO", "annual")
+            cash_flow = await client.get_cash_flow_statements("7805.TWO", "annual")
+
+        assert income[0]["netIncome"] == 1_352_380_000
+        assert income[0]["incomeBeforeTax"] == 1_581_293_000
+        # The cash flow carries the same after-tax figure, as FMP's does.
+        assert cash_flow[0]["netIncome"] == 1_352_380_000
+        assert cash_flow[0]["operatingCashFlow"] == 1_001_841_000

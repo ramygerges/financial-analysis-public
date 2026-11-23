@@ -91,6 +91,12 @@
           financial metrics are computed from the statements and depreciation is
           unavailable.
         </p>
+        <p class="mt-1 text-xs text-amber-600 dark:text-amber-500" x-show="source === 'mops'" x-cloak>
+          For Taiwanese tickers FMP doesn't carry, e.g. 7805.TWO - the filings
+          themselves, back to 2013. Financial metrics are computed from them.
+          MOPS is slow: a first fetch takes a few minutes, later ones reuse what
+          was downloaded.
+        </p>
       </div>
       <label class="flex items-start gap-2 text-sm">
         <input type="checkbox" name="replace" value="1" class="mt-0.5 rounded border-slate-300 dark:border-slate-600">

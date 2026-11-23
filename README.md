@@ -16,7 +16,7 @@ compile; no JavaScript bundler.
 | **Execute Commands** | Fetch every statement FMP has for one ticker and store what's missing, with live progress. |
 | **Populate Companies** | Run FMP's stock screener and ingest all newly-discovered tickers concurrently. |
 | **Delete Statements** | Remove stored statements for a ticker/period, optionally within a fiscal-date range. |
-| **Consolidated Analysis** | ~50 computed metrics per fiscal date for one company, in two views: **Financials** - the income statement, balance sheet and cash flow lines, a section each, and the returns on capital (ROCE, FCFROCE) - and **Valuation** - the limit prices and market caps, multiples and per-share figures. Hide any row with the eye beside its name; hidden rows - FCF Yield, ROE and ROA to begin with - wait under **Hidden rows** at the bottom of the table, a tick away from coming back. An optional currency multiplier, and a CSV export of the view on show, less its hidden rows. Each year's three limit prices say how far the price was below or above them - *20% undervalued* - the latest year's against today's price, shown and changeable above the table - in the limit prices' own currency, or switched to the one the stock trades in - and each earlier year's against the stock's close on that year end. Quarterly figures are annualized wherever they multiply one period's cash flow or operating income - a quarter's × 4, a half year's × 2, told by how far each report is from the one before, since many Hong Kong companies report halves - so the limit prices and limit market caps are a year's, EV/OI and MCAP/FCF multiples of a year's, and ROCE and FCFROCE a year's return on the capital employed on that date, and the limit prices are measured the same way, the latest against today's price and each earlier one against its own period-end close. Enterprise value is the investor's own, **Ramy Enterprise Value** - market cap less net cash, net cash being cash & short-term investments less short- and long-term debt - shown beside FMP's. EV/OI is measured on it, and the EV limit price is the price at which it would be seven times a year's operating income: seven times that, plus net cash, over diluted shares - the EV/OI limit market cap being the same before the division. Rest the pointer on a limit price for a moment and its workings open: the formula's own figures, one step a line, down to the figure in the cell - and the price it was measured against, brought into the limit price's currency, down to the percentage under it. Drag the rows into the order you want; it is saved and kept. **Update** fetches whatever that ticker and period are missing, from the source the company was added with (FMP, or DART for a Korean filer), and refreshes the table in place. |
+| **Consolidated Analysis** | ~50 computed metrics per fiscal date for one company, in two views: **Financials** - the income statement, balance sheet and cash flow lines, a section each, and the returns on capital (ROCE, FCFROCE) - and **Valuation** - the limit prices and market caps, multiples and per-share figures. Hide any row with the eye beside its name; hidden rows - FCF Yield, ROE and ROA to begin with - wait under **Hidden rows** at the bottom of the table, a tick away from coming back. An optional currency multiplier, and a CSV export of the view on show, less its hidden rows. Each year's three limit prices say how far the price was below or above them - *20% undervalued* - the latest year's against today's price, shown and changeable above the table - in the limit prices' own currency, or switched to the one the stock trades in - and each earlier year's against the stock's close on that year end. Quarterly figures are annualized wherever they multiply one period's cash flow or operating income - a quarter's × 4, a half year's × 2, told by how far each report is from the one before, since many Hong Kong companies report halves - so the limit prices and limit market caps are a year's, EV/OI and MCAP/FCF multiples of a year's, and ROCE and FCFROCE a year's return on the capital employed on that date, and the limit prices are measured the same way, the latest against today's price and each earlier one against its own period-end close. Enterprise value is the investor's own, **Ramy Enterprise Value** - market cap less net cash, net cash being cash & short-term investments less short- and long-term debt - shown beside FMP's. EV/OI is measured on it, and the EV limit price is the price at which it would be seven times a year's operating income: seven times that, plus net cash, over diluted shares - the EV/OI limit market cap being the same before the division. Rest the pointer on a limit price for a moment and its workings open: the formula's own figures, one step a line, down to the figure in the cell - and the price it was measured against, brought into the limit price's currency, down to the percentage under it. Drag the rows into the order you want; it is saved and kept. **Update** fetches whatever that ticker and period are missing, from the source the company was added with (FMP, DART for a Korean filer, MOPS for a Taiwanese one), and refreshes the table in place. |
 | **Compare Fundamentals** | Two companies' Consolidated Analysis figures side by side, each over fiscal dates of its own - Apple's 2011 to 2016 beside Lever Style's 2021 to 2025 - annual or quarterly. Up to four metrics, as a table of figures per company and a chart per metric of how far each grew from the start of its window - or, for a margin, return or multiple, of the ratio itself; hover a chart for the figure and date behind each point. |
 | **Company Screener** | ~20 filters over each company's latest fiscal period, with CSV export - its industry among them, found by typing a few of its letters. Sortable, and paginated with links to the first, last and nearby pages and a box to jump to any page. Each ticker opens that company's annual Consolidated Analysis. Market caps are in US dollars, so a company reporting in yen and one reporting in dollars sort and filter on one scale. Drag a column's header to move it, or hide it with the eye under its name - hidden columns wait under **Hidden columns** below the results, a tick away from coming back. |
 | **View Metrics** | Per-company trend charts, a DCF valuation, and raw statement tables - annual or quarterly, one at a time, switched beside the tabs. Both of the valuation's values per share are compared with today's price, which sits with its other assumptions and can be changed like them - in the values' own currency, or switched to the one the stock trades in. |
@@ -71,6 +71,35 @@ the half year less Q1. There is no balance sheet at 31 March or 30 June 2025,
 and no quarter of 2023 or 2024, nor Q3 or Q4 2025. Its convertible preferred
 shares are a liability in those statements until they converted at listing,
 which is why equity is a deficit and current liabilities jump in 2025.
+
+### Taiwanese listings (MOPS)
+
+FMP doesn't carry every Taiwanese company - it has nothing for QNAP (7805.TWO).
+For TWSE (`.TW`) and TPEx (`.TWO`) tickers there are two more sources: **MOPS**
+(公開資訊觀測站), the exchange's own filing system and Taiwan's DART, and Yahoo.
+MOPS needs no key:
+
+```bash
+python -m app.cli populate-ticker 7805.TWO --period quarter --source mops
+```
+
+It reads each quarterly report's XBRL, back to 2013. Where a period has no
+report of its own, the next year's report carries it as a comparative - QNAP
+went public in late 2024, so its FY2022, Q1 2024 and Q3 2024 exist only that
+way. Quarters are worked out the way Taiwan reports them: the income statement's
+own quarter where the report prints one, the year to date less the last report's
+otherwise (the cash flow is only ever year to date), and Q4 as the year less
+nine months. A quarter that can't be isolated is left out rather than stored as
+a half year. Depreciation is itemised in the cash flow, so EBITDA is filled;
+shares are the period-end count, share capital over the par value; prices and
+the English name come from Yahoo.
+
+MOPS is slow - it throttles each connection to about 20KB/s, and a report is
+around 650KB - so the first ingest of a company takes a few minutes. Every
+report is cached under `.cache/mops/`, and an Update after that only fetches
+what is new. `MOPS_CONCURRENCY` (default 4) sets how many download at once; MOPS
+blocks clients that ask too fast. Banks and insurers file on a different
+taxonomy and aren't mapped.
 
 ### Comparing against the S&P 500
 
