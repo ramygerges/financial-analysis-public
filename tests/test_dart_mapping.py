@@ -346,3 +346,69 @@ class TestEquityWithoutNonControllingInterests:
              "account_nm": "지배기업 소유주지분", "thstrm_amount": "170000000000"}
         )
         assert to_balance_sheet(rows, date(2025, 12, 31))["totalStockholdersEquity"] == 170_000_000_000
+
+
+class TestInterestIsNotFinanceCosts:
+    """
+    금융비용 / 금융수익 - finance costs and income - hold exchange losses and gains
+    as well as interest. JVM's FY2024 finance costs were 2,775,679 thousand, of
+    which 1,461,733 was interest. Stored as interest, they put its interest
+    cover at 11x; interest itself comes from the notes (`test_dart_notes`).
+    """
+
+    @pytest.mark.parametrize("year", [2016, 2020, 2024])
+    def test_finance_totals_are_not_stored_as_interest(self, year):
+        result = to_income_statement(rows_for(year), fiscal(year), 1)
+        assert "interestExpense" not in result
+        assert "interestIncome" not in result
+
+    def test_interest_itemised_on_the_statement_is_mapped(self):
+        rows = [
+            {"sj_div": "IS", "account_id": "ifrs-full_Revenue", "account_nm": "매출액", "thstrm_amount": "1,000"},
+            {"sj_div": "IS", "account_id": "ifrs-full_FinanceCosts", "account_nm": "금융비용", "thstrm_amount": "300"},
+            {"sj_div": "IS", "account_id": "-표준계정코드 미사용-", "account_nm": "이자비용", "thstrm_amount": "95"},
+            {"sj_div": "IS", "account_id": "-표준계정코드 미사용-", "account_nm": "이자수익", "thstrm_amount": "394"},
+        ]
+        result = to_income_statement(rows, fiscal(2025), 1)
+        assert (result["interestExpense"], result["interestIncome"]) == (95, 394)
+
+
+class TestDividendsPaid:
+    """
+    JVM tags the line with its standard code only from FY2024; before that it is
+    배당금의 지급 with no code, or - FY2016 - 중간배당, its interim dividend. Read
+    by code alone, every year before FY2024 stored no dividends at all.
+    """
+
+    @pytest.mark.parametrize(
+        "year, expected",
+        [(2024, -4_607_187_200), (2020, -2_335_274_800), (2016, -1_247_009_100)],
+    )
+    def test_whatever_the_line_is_called(self, year, expected):
+        assert to_cash_flow_statement(rows_for(year), fiscal(year))["dividendsPaid"] == expected
+
+    def test_dividends_received_are_not_paid(self):
+        # FY2016 also carries 배당금수취, 28,417,000 received; it is not in the figure.
+        assert to_cash_flow_statement(rows_for(2016), fiscal(2016))["dividendsPaid"] == -1_247_009_100
+
+    def test_an_interim_and_a_final_dividend_add_up(self):
+        rows = [
+            {"sj_div": "CF", "account_id": "-표준계정코드 미사용-", "account_nm": "중간배당", "thstrm_amount": "-100"},
+            {"sj_div": "CF", "account_id": "-표준계정코드 미사용-", "account_nm": "배당금의 지급", "thstrm_amount": "-250"},
+        ]
+        assert to_cash_flow_statement(rows, fiscal(2025))["dividendsPaid"] == -350
+
+    def test_a_coded_line_is_counted_once(self):
+        rows = [
+            {
+                "sj_div": "CF",
+                "account_id": "ifrs-full_DividendsPaidClassifiedAsFinancingActivities",
+                "account_nm": "배당금의 지급",
+                "thstrm_amount": "4,607,187,200",
+            }
+        ]
+        assert to_cash_flow_statement(rows, fiscal(2024))["dividendsPaid"] == -4_607_187_200
+
+    def test_no_dividend_line_is_no_figure(self):
+        rows = [{"sj_div": "CF", "account_id": "-표준계정코드 미사용-", "account_nm": "당기순이익", "thstrm_amount": "5"}]
+        assert "dividendsPaid" not in to_cash_flow_statement(rows, fiscal(2025))

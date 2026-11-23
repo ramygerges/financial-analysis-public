@@ -1,5 +1,6 @@
 """
-Reading depreciation out of a DART filing's NOTES, which the statement API omits.
+Reading depreciation - and interest, at the end of this module - out of a DART
+filing's NOTES, which the statement API omits.
 
 `fnlttSinglAcntAll` serves the four statements and nothing else, and Korean
 filers roll depreciation into a single 조정 ("adjustments") line on the cash flow
@@ -39,6 +40,7 @@ because it is common in larger filers even though JVM never uses it.
 
 import logging
 import re
+from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
@@ -130,23 +132,23 @@ def _consolidated_section(document: str) -> str:
     return document[start : end or len(document)]
 
 
-def _note_region(section: str) -> tuple[str, int] | None:
-    """The expenses-by-nature note and its unit multiplier, or None if absent."""
-    heading = NOTE_HEADING.search(section)
+def _note_region(section: str, heading_pattern: re.Pattern = NOTE_HEADING, window: int = NOTE_WINDOW) -> tuple[str, int] | None:
+    """A note - the expenses-by-nature one unless told otherwise - and its unit multiplier, or None if absent."""
+    heading = heading_pattern.search(section)
     if heading is None:
         return None
-    region = section[heading.start() : heading.start() + NOTE_WINDOW]
+    region = section[heading.start() : heading.start() + window]
     # FY2014-FY2024 name the unit in the heading sentence itself; FY2025 moves it
     # into a caption row of the table, so the whole region is searched.
     unit = UNIT_PATTERN.search(region)
     return region, UNITS[unit.group(1)] if unit else 1
 
 
-def _from_xbrl(region: str) -> int | None:
+def _from_xbrl(region: str, code: str = DEPRECIATION_CODE) -> int | None:
     """The tagged cell, which carries its own scale and period - FY2025 onward."""
     for match in TAGGED_CELL.finditer(region):
         attributes, value = match.group(1), match.group(2)
-        if not _attribute(attributes, "ACODE").endswith(DEPRECIATION_CODE):
+        if not _attribute(attributes, "ACODE").endswith(code):
             continue
         context = _attribute(attributes, "ACONTEXT")
         # CFY is the current fiscal year; the same note also tags PFY, the prior
@@ -199,3 +201,93 @@ def depreciation_and_amortisation(document: str) -> int | None:
     # reports 0, and `or` would discard that and fall through to the other route.
     tagged = _from_xbrl(region)
     return tagged if tagged is not None else _from_table(region, unit)
+
+
+# ------------------------------------------------------------------ interest
+#
+# Interest is the other figure the statement API cannot give. Its income
+# statement carries only 금융비용 and 금융수익 - finance costs and finance income -
+# and those are not interest: JVM's FY2025 finance costs of 3,001,213 thousand
+# were 951,201 of interest and 2,047,000 of exchange-translation losses, and
+# reading the total as interest put its interest cover at 11x when it was 35x.
+#
+# The split is in the note titled 금융수익 및 금융비용, which prints two small
+# tables, income then costs, each opening with its interest line: 이자수익 and
+# 이자비용. Same two shapes as depreciation, from the same filings: FY2025 tags
+# the cells `dart_InterestIncomeFinanceIncome` / `dart_InterestExpenseFinanceExpense`,
+# FY2024 and earlier print untagged tables in thousands. Same cross-check too:
+# each note reprints the prior year, and JVM's FY2021-FY2025 agree with the
+# following year's reprint to the thousand.
+#
+# Consolidated, as with depreciation, and it matters as much: JVM's FY2024
+# separate-accounts interest expense is 784,878 thousand against 1,461,733
+# consolidated, the difference being JVM Europe's borrowing.
+
+FINANCE_NOTE_HEADING = re.compile(r"금융수익\s*및\s*금융(?:비용|원가)[^<]*")
+
+# The two tables run under 6,000 characters; FY2025's tagged cells sit about
+# 5,000 past the heading. Kept short of the next note, which in JVM's filings
+# is other income, so a label cannot be matched in a note that is not this one.
+FINANCE_NOTE_WINDOW = 10_000
+
+INTEREST_EXPENSE_LABEL = "이자비용"
+INTEREST_INCOME_LABEL = "이자수익"
+INTEREST_EXPENSE_CODE = "InterestExpenseFinanceExpense"
+INTEREST_INCOME_CODE = "InterestIncomeFinanceIncome"
+
+
+@dataclass(frozen=True)
+class Interest:
+    """Interest expense and income in won, each None when the filing doesn't say."""
+
+    expense: int | None = None
+    income: int | None = None
+
+
+def _labelled_row(region: str, unit: int, label: str) -> int | None:
+    """
+    The current-year amount on the first row, in any table of the region, whose
+    label starts with `label`. Starts with rather than contains, so 이자비용 is
+    not found inside 리스부채이자비용 (interest on lease liabilities) or a
+    pension note's 순이자비용.
+    """
+    for table in TABLE.finditer(region):
+        for row in ROW.finditer(table.group(0)):
+            cells = CELL.findall(row.group(1))
+            if not cells or not _plain(cells[0]).startswith(label):
+                continue
+            # 당기 then 전기, as in the depreciation note: the first amount is this year's.
+            for cell in cells[1:]:
+                amount = _number(cell)
+                if amount is not None:
+                    return amount * unit
+    return None
+
+
+def interest(document: str) -> Interest:
+    """Interest expense and income from one annual report's finance note."""
+    found = _note_region(_consolidated_section(document), FINANCE_NOTE_HEADING, FINANCE_NOTE_WINDOW)
+    if found is None:
+        return Interest()
+    region, unit = found
+
+    def read(code: str, label: str) -> int | None:
+        tagged = _from_xbrl(region, code)
+        return tagged if tagged is not None else _labelled_row(region, unit, label)
+
+    return Interest(
+        expense=read(INTEREST_EXPENSE_CODE, INTEREST_EXPENSE_LABEL),
+        income=read(INTEREST_INCOME_CODE, INTEREST_INCOME_LABEL),
+    )
+
+
+@dataclass(frozen=True)
+class AnnualNotes:
+    """What one annual report's notes add to its statements."""
+
+    depreciation: int | None = None
+    interest: Interest = Interest()
+
+
+def read_notes(document: str) -> AnnualNotes:
+    return AnnualNotes(depreciation=depreciation_and_amortisation(document), interest=interest(document))

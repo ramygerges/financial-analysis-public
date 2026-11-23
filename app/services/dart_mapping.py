@@ -31,6 +31,8 @@ import logging
 import re
 from datetime import date as Date
 
+from app.services.dart_notes import Interest
+
 logger = logging.getLogger(__name__)
 
 # Statement sections in DART's payload (`sj_div`).
@@ -75,8 +77,15 @@ INCOME_ACCOUNTS = {
     "ProfitLossBeforeTax": "incomeBeforeTax",
     "IncomeTaxExpenseContinuingOperations": "incomeTaxExpense",
     "dart_TotalSellingGeneralAdministrativeExpenses": "sellingGeneralAndAdministrativeExpenses",
-    "FinanceCosts": "interestExpense",
-    "FinanceIncome": "interestIncome",
+    # Interest itself, for a filer that itemises it on the face of the income
+    # statement. Most - JVM among them - print only 금융비용 / 금융수익, finance
+    # costs and income, which are deliberately NOT mapped: they hold exchange
+    # losses and gains as well as interest, and JVM's FY2025 finance costs of
+    # 3.00bn were 0.95bn of interest. Interest comes from the finance note
+    # instead (`apply_interest`, `dart_notes.interest`).
+    "InterestExpense": "interestExpense",
+    "dart_InterestExpenseFinanceExpense": "interestExpense",
+    "dart_InterestIncomeFinanceIncome": "interestIncome",
     "DilutedEarningsLossPerShare": "epsdiluted",
 }
 
@@ -154,8 +163,16 @@ CASH_FLOW_ACCOUNTS = {
     "EffectOfExchangeRateChangesOnCashAndCashEquivalents": "effectOfForexChangesOnCash",
     "dart_CashAndCashEquivalentsAtBeginningOfPeriod": "cashAtBeginningOfPeriod",
     "dart_CashAndCashEquivalentsAtEndOfPeriodCf": "cashAtEndOfPeriod",
-    "DividendsPaidClassifiedAsFinancingActivities": "dividendsPaid",
 }
+
+# Dividends paid, summed from every line that pays one rather than taken from
+# the first (`_dividends_paid`). JVM tags the line with its standard code only
+# from FY2024: FY2020-FY2023 file 배당금의 지급 with no code at all, which left
+# those years with no dividends, and FY2016 shows only 중간배당 - its interim
+# dividend - which a year with a final dividend too would carry beside it.
+# 배당금수취, dividends RECEIVED, is not among them: it has a code of its own.
+DIVIDENDS_PAID_ACCOUNT = "DividendsPaidClassifiedAsFinancingActivities"
+DIVIDENDS_PAID_LABELS = {"배당금의지급", "배당금지급", "중간배당"}
 
 # Matched on normalized Korean labels when a row carries no standard account
 # code. Roughly half of JVM's rows don't, and which half changes by filing year:
@@ -173,6 +190,8 @@ INCOME_NAME_FALLBACKS = {
     "법인세비용차감전순이익": "incomeBeforeTax",
     "법인세비용": "incomeTaxExpense",
     "판매비와관리비": "sellingGeneralAndAdministrativeExpenses",
+    "이자비용": "interestExpense",
+    "이자수익": "interestIncome",
 }
 
 BALANCE_NAME_FALLBACKS = {
@@ -273,6 +292,27 @@ def _collect(rows: list[dict], section: str, accounts: dict[str, str], name_fall
             continue
         out[key] = amount
     return out
+
+
+def _dividends_paid(rows: list[dict]) -> int | None:
+    """
+    Every dividends-paid line on the cash flow statement, summed, as FMP's
+    single negative figure - or None when the filing has no such line. A line
+    counts by its standard code, or by its label when it carries none; a row
+    is counted once either way.
+    """
+    total = None
+    for row in rows:
+        if row.get("sj_div") != CASH_FLOW:
+            continue
+        account = row.get("account_id") or NON_STANDARD_CODE
+        coded = canonical_account(account) == DIVIDENDS_PAID_ACCOUNT
+        labelled = account == NON_STANDARD_CODE and normalize_label(row.get("account_nm")) in DIVIDENDS_PAID_LABELS
+        amount = _amount(row) if coded or labelled else None
+        if amount is not None:
+            # Signs vary by year - JVM's FY2024 prints a positive outflow, FY2020 a negative one.
+            total = (total or 0) + abs(amount)
+    return None if total is None else -total
 
 
 def _section_amount(rows: list[dict], section: str, canonical: str) -> int | None:
@@ -401,8 +441,9 @@ def to_cash_flow_statement(rows: list[dict], fiscal_date: Date) -> dict:
         # what keeps a DART-sourced company valuable despite that gap.
         out["freeCashFlow"] = out["operatingCashFlow"] + (out.get("capitalExpenditure") or 0)
 
-    if out.get("dividendsPaid") is not None:
-        out["dividendsPaid"] = -abs(out["dividendsPaid"])
+    dividends = _dividends_paid(rows)
+    if dividends is not None:
+        out["dividendsPaid"] = dividends
 
     # `depreciationAndAmortization` is NOT mapped here, because it is not in this
     # statement to map: Korean filers roll it into the single 조정 ("adjustments")
@@ -448,6 +489,26 @@ def apply_depreciation(payload: dict, depreciation: int | None) -> dict:
     revenue = payload.get("revenue")
     if revenue:
         payload["ebitdaratio"] = payload["ebitda"] / revenue
+    return payload
+
+
+def apply_interest(payload: dict, interest: Interest | None) -> dict:
+    """
+    Add interest expense and income from the finance note to an income statement.
+
+    Only where the statement didn't itemise them itself: a filer that prints
+    이자비용 on the face of its income statement has already been mapped, and
+    the face and the note are the same figure. None - a filing with no finance
+    note, or a quarter, whose note is year-to-date like depreciation's - leaves
+    the payload untouched, so interest is unknown rather than zero or the
+    finance-cost total it used to be.
+    """
+    if interest is None:
+        return payload
+    if interest.expense is not None:
+        payload.setdefault("interestExpense", interest.expense)
+    if interest.income is not None:
+        payload.setdefault("interestIncome", interest.income)
     return payload
 
 

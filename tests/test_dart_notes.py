@@ -31,8 +31,19 @@ import pytest
 import respx
 
 from app.services.dart_client import DARTClient, DARTError
-from app.services.dart_mapping import apply_depreciation
-from app.services.dart_notes import depreciation_and_amortisation
+from app.services.dart_mapping import apply_depreciation, apply_interest
+from app.services.dart_notes import (
+    FINANCE_NOTE_HEADING,
+    FINANCE_NOTE_WINDOW,
+    INTEREST_EXPENSE_CODE,
+    Interest,
+    _consolidated_section,
+    _from_xbrl,
+    _note_region,
+    depreciation_and_amortisation,
+    interest,
+    read_notes,
+)
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "dart_jvm_notes_054950.json").read_text())
 
@@ -213,3 +224,102 @@ class TestFetchingTheDocument:
         async with self._client(tmp_path) as dart:
             with pytest.raises(DARTError, match="served no document"):
                 await dart._fetch_document("20250321001593")
+
+
+# ------------------------------------------------------------------ interest
+#
+# The statement API has finance costs and finance income, which hold exchange
+# losses and gains as well as interest; interest itself is in the finance note.
+# This fixture trims three real annual reports to that note, consolidated and
+# separate: 2025 tags its cells, 2021 and 2024 print untagged tables.
+
+FINANCE_FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "dart_jvm_finance_notes_054950.json").read_text())
+
+# (expense, income) in won, each confirmed twice: from its own filing's 당기
+# column and from the next filing's reprint of it as 전기. FY2025's are the
+# tagged cells, and match note 26 of its audit report.
+CONSOLIDATED_INTEREST = {
+    2021: (169_326_000, 966_049_000),
+    2024: (1_461_733_000, 4_227_367_000),
+    2025: (951_201_000, 3_944_173_000),
+}
+
+
+def finance_document(year: int) -> str:
+    return FINANCE_FIXTURE["documents"][str(year)]
+
+
+class TestInterest:
+    @pytest.mark.parametrize("year, expected", sorted(CONSOLIDATED_INTEREST.items()))
+    def test_reads_consolidated_interest(self, year, expected):
+        assert interest(finance_document(year)) == Interest(*expected)
+
+    def test_is_not_the_finance_cost_total(self):
+        # What the income statement says, and what used to be stored as interest:
+        # FY2025's 3,001,213 thousand of finance costs is 951,201 of interest plus
+        # 2,047,000 of exchange-translation losses.
+        assert "3,001,213" in finance_document(2025)
+        assert interest(finance_document(2025)).expense == 951_201_000
+
+    def test_reads_the_tagged_cells_first(self):
+        # FY2025 tags them; the untagged route would find the same figure, so
+        # check the tag itself is what answered.
+        region, _ = _note_region(_consolidated_section(finance_document(2025)), FINANCE_NOTE_HEADING, FINANCE_NOTE_WINDOW)
+        assert _from_xbrl(region, INTEREST_EXPENSE_CODE) == 951_201_000
+
+    def test_prefers_consolidated_over_separate_accounts(self):
+        # JVM Europe's borrowing is the difference: the separate accounts show
+        # 784,878 thousand of interest expense for FY2024.
+        assert "784,878" in finance_document(2024)
+        assert interest(finance_document(2024)).expense == 1_461_733_000
+
+    def test_ignores_the_prior_year_column(self):
+        # The FY2024 note prints FY2023's 1,266,478 beside its own figure.
+        assert "1,266,478" in finance_document(2024)
+        assert interest(finance_document(2024)).expense != 1_266_478_000
+
+    def test_a_filing_without_the_note_says_nothing(self):
+        # FY2013's trimmed filing, from the depreciation fixture, has no finance note.
+        assert interest(document(2013)) == Interest()
+        assert interest("") == Interest()
+
+    def test_lease_and_pension_interest_lines_are_not_interest_expense(self):
+        note = (
+            '<TITLE>3. 연결재무제표 주석</TITLE>금융수익 및 금융비용 (단위 : 천원)'
+            "<TABLE><TR><TD>리스부채이자비용</TD><TD>64,683</TD></TR>"
+            "<TR><TD>순이자비용</TD><TD>11,000</TD></TR>"
+            "<TR><TD>이자비용</TD><TD>951,201</TD><TD>1,461,733</TD></TR></TABLE>"
+        )
+        assert interest(note).expense == 951_201_000
+
+    def test_read_notes_carries_both_figures(self):
+        assert read_notes(finance_document(2024)).interest.expense == 1_461_733_000
+
+
+class TestApplyInterest:
+    def test_sets_interest_from_the_note(self):
+        out = apply_interest({"operatingIncome": 33_276_260_919}, Interest(951_201_000, 3_944_173_000))
+        assert (out["interestExpense"], out["interestIncome"]) == (951_201_000, 3_944_173_000)
+
+    def test_an_itemised_statement_line_wins(self):
+        # The face of the statement and the note are the same figure; the
+        # statement was mapped first and stays.
+        out = apply_interest({"interestExpense": 900}, Interest(951_201_000, None))
+        assert out["interestExpense"] == 900
+
+    def test_unknown_interest_stays_unknown(self):
+        # No note, or a quarter: NULL, never zero and never the finance-cost total.
+        assert "interestExpense" not in apply_interest({"revenue": 1}, None)
+        assert "interestExpense" not in apply_interest({"revenue": 1}, Interest())
+
+    def test_survives_the_real_parser(self):
+        from app.services.dart_mapping import to_income_statement
+        from app.services.fmp_parsing import parse_income_statement
+
+        statements = json.loads((Path(__file__).parent / "fixtures" / "dart_jvm_054950.json").read_text())
+        payload = to_income_statement(statements["years"]["2024"], date(2024, 12, 31), 11_517_968)
+        payload = apply_interest(payload, Interest(*CONSOLIDATED_INTEREST[2024]))
+        parsed = parse_income_statement(payload, company_id=1, period="annual")
+
+        assert parsed is not None
+        assert parsed.interest_expense == 1_461_733_000

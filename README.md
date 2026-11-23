@@ -101,6 +101,28 @@ what is new. `MOPS_CONCURRENCY` (default 4) sets how many download at once; MOPS
 blocks clients that ask too fast. Banks and insurers file on a different
 taxonomy and aren't mapped.
 
+### Korean listings (DART): interest and dividends
+
+A Korean filer's income statement prints **finance costs** and **finance
+income** (금융비용, 금융수익), not interest: they hold exchange losses and gains
+too. JVM's FY2025 finance costs of ₩3.00B were ₩0.95B of interest and ₩2.05B of
+translation losses. So interest expense and interest income are read from each
+annual report's finance note, the same document the depreciation note comes
+from, and on the consolidated basis. A quarter's note covers the year to date,
+so quarterly interest is left blank, as quarterly depreciation is. Consolidated
+Analysis shows a blank interest expense as 0, and its interest cover as N/A.
+
+**Dividends paid** are every dividend line on the cash flow statement added
+together, matched by code or by label. JVM files the line with no standard code
+before FY2024, and as an interim dividend (중간배당) in FY2016.
+
+Statements already stored keep what they were stored with until fetched again
+with `--replace`:
+
+```bash
+python -m app.cli populate-ticker 054950.KQ --period annual --source dart --replace
+```
+
 ### Comparing against the S&P 500
 
 The **vs S&P 500** page answers "have I beaten the market since I started", and
