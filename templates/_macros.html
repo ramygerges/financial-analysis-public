@@ -498,15 +498,36 @@
 
   The rendering and the box swap with `hidden`, drawn by the server before
   Alpine has started, so neither flashes up before the other.
+
+  `collapsible` lets a long answer fold down to its first few lines - its
+  direct answer, which is how answers start - with a chevron to the left of it,
+  in the space under the question's completion mark, that folds and unfolds
+  it. Long answers start folded; each box remembers being opened or folded
+  again, in this browser (static/js/answers.js). A folded answer opens with a
+  click anywhere on it, and is edited with a click once it is open. Whether an
+  answer is long is measured once it is drawn; the server's guess from its
+  length folds it from the start, so a long answer doesn't jump on load.
 #}
-{% macro answer_box(url, field, value, labelledby, placeholder="", mark=false, question_id=none) -%}
-<div x-data='answerBox({{ {"url": url | string, "field": field, "value": value or ""} | tojson }})'
+{% macro answer_box(url, field, value, labelledby, placeholder="", mark=false, question_id=none, collapsible=false) -%}
+{%- set long = collapsible and (value or "") | length > 400 -%}
+<div x-data='answerBox({{ {"url": url | string, "field": field, "value": value or "", "collapsible": collapsible, "long": long} | tojson }})'
      {% if question_id %}@claude-answer.window="receive($event.detail, {{ question_id }})" {% endif -%}
-     {% if mark %}data-answer{% if value %} data-answer-filled{% endif %} {% endif %}class="mt-1.5">
+     {% if mark %}data-answer{% if value %} data-answer-filled{% endif %} {% endif %}class="mt-1.5{% if collapsible %} relative{% endif %}">
+  {% if collapsible %}
+  <button type="button" @click="toggle()" :hidden="!(showing && long)"{% if not long %} hidden{% endif %}
+          aria-controls="{{ labelledby }}-answer" aria-expanded="{{ 'false' if long else 'true' }}" :aria-expanded="!folded"
+          aria-label="Expand answer" :aria-label="folded ? 'Expand answer' : 'Collapse answer'"
+          class="absolute right-full top-1 mr-1 flex h-6 w-5 cursor-pointer items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 dark:text-slate-500 dark:hover:bg-slate-700/60 dark:hover:text-slate-300">
+    <span class="inline-flex transition-transform{% if not long %} rotate-90{% endif %}" :class="{ 'rotate-90': !folded }">{{ icon("chevron-right", "h-4 w-4") }}</span>
+  </button>
+  {% endif %}
   <div x-ref="display" :hidden="!showing"{% if not value %} hidden{% endif %}
        @click="open($event)" @focus="if ($el.matches(':focus-visible')) edit()"
-       tabindex="0" title="Click to edit" aria-labelledby="{{ labelledby }}"
-       class="answer-text cursor-text rounded-lg px-3 py-1.5 ring-1 ring-inset ring-slate-300 transition-colors hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 dark:ring-slate-600 dark:hover:bg-slate-700/40">{{ value | markdown }}</div>
+       tabindex="0" title="{{ 'Click to expand' if long else 'Click to edit' }}" :title="folded ? 'Click to expand' : 'Click to edit'"
+       aria-labelledby="{{ labelledby }}"
+       class="{{ 'cursor-pointer' if long else 'cursor-text' }} rounded-lg px-3 py-1.5 ring-1 ring-inset ring-slate-300 transition-colors hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 dark:ring-slate-600 dark:hover:bg-slate-700/40"
+       :class="{ 'cursor-pointer': folded, 'cursor-text': !folded }"><div x-ref="content" id="{{ labelledby }}-answer"
+       class="answer-text{% if long %} answer-collapsed{% endif %}" :class="{ 'answer-collapsed': folded }">{{ value | markdown }}</div></div>
   <textarea name="{{ field }}" x-ref="box" x-model="text" :hidden="showing"{% if value %} hidden{% endif %}
             @input="typed()" @focus="editing = true" @blur="leave()"
             aria-labelledby="{{ labelledby }}" rows="1" data-autogrow
