@@ -131,7 +131,7 @@
     </div>
     <div x-show="!$store.claude.busy({{ question.id }})">
       {{ m.answer_box(url_for('analysis_answer_save', question_id=question.id), "answer", question.answer,
-                      "question-" ~ question.id, mark=true, question_id=question.id) }}
+                      "question-" ~ question.id, mark=true, question_id=question.id, collapsible=true) }}
     </div>
     <p x-show="$store.claude.noted({{ question.id }})" x-cloak role="status"
        class="mt-1 flex items-start gap-1.5 text-xs"

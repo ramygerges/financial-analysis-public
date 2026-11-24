@@ -164,6 +164,15 @@
       @apply bg-slate-50 font-semibold dark:bg-slate-900/40;
     }
   }
+
+  /* A long answer folded down to its first four lines or so - its direct
+     answer - fading out at the foot, so it reads as cut short rather than
+     ended (static/js/answers.js, `collapsible` in templates/_macros.html). */
+  .answer-collapsed {
+    max-height: 5.5rem;
+    overflow: hidden;
+    mask-image: linear-gradient(to bottom, black 55%, transparent);
+  }
 }
 
 /* A question arrived at from its analysis's To Monitor list

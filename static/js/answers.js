@@ -24,6 +24,11 @@
  * it opens the link instead, and a drag that selects some of it, to copy,
  * leaves it be.
  *
+ * A question's answer can fold (`collapsible` in templates/_macros.html): one
+ * taller than a few lines starts folded down to its first lines, and a chevron
+ * to its left, or a click on it, unfolds it. Each box remembers being unfolded
+ * or folded again in this browser's localStorage, by its URL.
+ *
  * Claude can fill a question's box too (static/js/claude.js). The server saves
  * what Claude writes, and the box is told by a `claude-answer` event and shows
  * it, as if it had been typed and saved here.
@@ -31,6 +36,13 @@
 
 // How long typing has to pause before it is saved.
 const ANSWER_PAUSE_MS = 700;
+// An answer taller than this, as drawn, is long enough to fold. A folded one
+// shows about four lines (`.answer-collapsed`, static/css/input.css), so this
+// leaves something worth unfolding.
+const LONG_ANSWER_PX = 128;
+// Where a box remembers being unfolded ('0') or folded again ('1'), by the URL
+// its answer saves to - one per question.
+const FOLDED_KEY = 'answer-folded:';
 // How long "Saved" stays up.
 const SAVED_SHOWN_MS = 1500;
 
@@ -60,11 +72,13 @@ document.addEventListener('alpine:init', () => {
   });
 });
 
-// Around the rendered text (x-ref="display") and the <textarea> it is written
-// in (x-ref="box"), prefilled with what is saved:
-// x-data="answerBox({ url, field, value })". `field` is the one field posted -
-// an answer, or the reason, ELI5 thesis or thesis on an analysis's verdict card.
-function answerBox({ url, field = 'answer', value }) {
+// Around the rendered text (x-ref="display", holding x-ref="content") and the
+// <textarea> it is written in (x-ref="box"), prefilled with what is saved:
+// x-data="answerBox({ url, field, value, collapsible, long })". `field` is the
+// one field posted - an answer, or the reason, ELI5 thesis or thesis on an
+// analysis's verdict card. A `collapsible` box folds a long answer down to its
+// first lines; `long` is the server's guess at whether it is, until measured.
+function answerBox({ url, field = 'answer', value, collapsible = false, long = false }) {
   return {
     // What is in the box, and what was last saved - which the rendered
     // answer is of.
@@ -74,20 +88,54 @@ function answerBox({ url, field = 'answer', value }) {
     sending: false,
     again: false,
     pause: 0,
+    long,
+    // Long answers start folded, unless this box was last left unfolded.
+    collapsed: readFolded(url) ?? true,
 
     get showing() {
       return !this.editing && this.text.trim() !== '' && this.text === this.saved;
+    },
+
+    get folded() {
+      return collapsible && this.collapsed && this.long;
     },
 
     init() {
       window.addEventListener('pagehide', () => {
         if (this.text !== this.saved) sendAnswer(url, field, this.text, { keepalive: true });
       });
+      if (collapsible) {
+        this.$nextTick(() => this.measure());
+        window.addEventListener('resize', () => this.measure());
+      }
+    },
+
+    // Whether the answer as drawn is long enough to fold. Only while it is
+    // shown: a hidden one has no height to go by, so it keeps what it had.
+    measure(display = this.$refs.display, content = this.$refs.content) {
+      if (!collapsible || display.hidden) return;
+      this.long = content.scrollHeight > LONG_ANSWER_PX;
+    },
+
+    toggle() {
+      this.collapsed = !this.folded;
+      writeFolded(url, this.collapsed);
     },
 
     open(event) {
       if (event.target.closest('a') || !window.getSelection().isCollapsed) return;
+      // A folded answer opens to be read first, then a click edits it.
+      if (this.folded) {
+        this.toggle();
+        return;
+      }
       this.edit();
+    },
+
+    // The answer just drawn - saved here, or by Claude - measured once it shows.
+    drawn(html) {
+      this.$refs.content.innerHTML = html;
+      this.$nextTick(() => this.measure());
     },
 
     edit() {
@@ -121,7 +169,7 @@ function answerBox({ url, field = 'answer', value }) {
       this.editing = false;
       this.text = answer;
       this.saved = answer;
-      this.$refs.display.innerHTML = html;
+      this.drawn(html);
       this.$root.toggleAttribute('data-answer-filled', Boolean(answer.trim()));
     },
 
@@ -138,6 +186,7 @@ function answerBox({ url, field = 'answer', value }) {
       // one marked `data-answer`.
       const root = this.$root;
       const display = this.$refs.display;
+      const content = this.$refs.content;
 
       this.sending = true;
       const store = Alpine.store('answers');
@@ -152,11 +201,12 @@ function answerBox({ url, field = 'answer', value }) {
       store.finished(html !== null);
       if (html !== null) {
         // The server's own rendering, which is all the display ever holds.
-        display.innerHTML = html;
+        content.innerHTML = html;
         this.saved = answer;
         // Stored trimmed, and nothing at all when that leaves it empty.
         // static/js/completion.js marks the question from this.
         root.toggleAttribute('data-answer-filled', Boolean(answer.trim()));
+        this.$nextTick(() => this.measure(display, content));
       }
       this.sending = false;
       if (this.again) {
@@ -165,6 +215,26 @@ function answerBox({ url, field = 'answer', value }) {
       }
     },
   };
+}
+
+// A box's remembered fold: true folded, false unfolded, null never touched.
+// Storage can be unavailable - a private window, blocked site data - and then
+// every box simply starts as long answers do.
+function readFolded(url) {
+  try {
+    const stored = localStorage.getItem(FOLDED_KEY + url);
+    return stored === null ? null : stored === '1';
+  } catch {
+    return null;
+  }
+}
+
+function writeFolded(url, folded) {
+  try {
+    localStorage.setItem(FOLDED_KEY + url, folded ? '1' : '0');
+  } catch {
+    // Not remembered, which only means it starts folded next time.
+  }
 }
 
 function sendAnswer(url, field, text, options = {}) {

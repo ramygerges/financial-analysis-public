@@ -1494,6 +1494,24 @@ class TestCompletion:
         assert "data-answer" not in template
         assert "A question is complete once it has a prompt, and a heading" in template
 
+    async def test_a_long_answer_starts_folded_with_a_chevron_to_unfold_it(self, client, conn, framework):
+        """static/js/answers.js measures what is drawn; the server's guess folds a long answer from the start."""
+        apple = analyses_repo.create(conn, "AAPL", "Apple Inc.")
+        section = framework_repo.fetch_framework(conn, apple)[0]
+        short, long = section.headings[0].questions[:2]
+        framework_repo.save_answer(conn, short.id, "22%")
+        framework_repo.save_answer(conn, long.id, "**Revenue grew 9%.**\n\n" + "A sentence of support. " * 40)
+        async with client as ac:
+            page = (await ac.get(f"/analyses/{apple}/{section.id}")).text
+        folded = re.search(rf'<div x-ref="content" id="question-{long.id}-answer"\s+class="([^"]*)"', page)
+        unfolded = re.search(rf'<div x-ref="content" id="question-{short.id}-answer"\s+class="([^"]*)"', page)
+        assert folded.group(1) == "answer-text answer-collapsed"
+        assert unfolded.group(1) == "answer-text"
+        chevrons = re.findall(r'aria-controls="question-(\d+)-answer" aria-expanded="(\w+)"', page)
+        assert (str(long.id), "false") in chevrons and (str(short.id), "true") in chevrons
+        # The short answer's chevron is there for when it grows, but hidden.
+        assert re.search(rf'hidden\s+aria-controls="question-{short.id}-answer"', page)
+
     async def test_a_question_added_to_an_analysis_is_marked_by_its_rule(self, client, conn, framework):
         framework_repo.save_prompt(conn, framework.revenue, "What was revenue last year?")
         apple = analyses_repo.create(conn, "AAPL", "Apple Inc.")
