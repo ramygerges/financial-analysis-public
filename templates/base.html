@@ -78,6 +78,9 @@
               :style="navTip && `top: ${navTip.top}px`"
               class="pointer-events-none absolute left-full z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-xs font-semibold text-white shadow-lg dark:bg-slate-600"></span>
         <nav class="mt-14 min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 py-2 md:mt-0 md:collapsed:px-2.5" @scroll="navTip = null">
+          {% if demo_mode() %}
+          {{ m.nav_link(url_for('demo_start'), "Start here", "compass", active=(active_page == "start")) }}
+          {% endif %}
           {{ m.nav_link(url_for('dashboard'), "Dashboard", "home", active=(active_page == "dashboard")) }}
           {{ m.nav_link(url_for('commands_page'), "Execute Commands", "terminal", active=(active_page == "commands")) }}
           {{ m.nav_link(url_for('populate_companies_page'), "Populate Companies", "database", active=(active_page == "populate")) }}
@@ -114,8 +117,19 @@
           {{ m.icon("info-circle", "h-5 w-5 shrink-0 text-amber-500") }}
           <p class="text-sm text-slate-700 dark:text-slate-200">
             <span class="font-semibold">Demo.</span>
-            Every company here, its statements, prices and analysis, is made up. The portfolio is made up too,
-            but in real stocks, priced from Yahoo. Change anything you like: it is your own copy.
+            Every company here, its statements, prices and analysis, is made up.
+            {%- if public_demo() %}
+            The portfolio is made up too, but in real stocks, at Yahoo&rsquo;s prices
+            {%- if demo_prices_recorded() %} up to {{ demo_prices_recorded() }}{% endif %}.
+            Change anything you like: everyone visiting shares this copy
+            {%- set hours = demo_reset_hours() %}
+            {%- if hours %}, and it goes back to how it started {% if hours == 24 %}every day{% else %}every {{ "%g" | format(hours) }} hours{% endif %}{% endif %}.
+            {%- if active_page != "start" %}
+            <a href="{{ url_for('demo_start') }}" class="font-semibold text-brand-600 hover:underline dark:text-brand-400">Start here</a>
+            {%- endif %}
+            {%- else %}
+            The portfolio is made up too, but in real stocks, priced from Yahoo. Change anything you like: it is your own copy.
+            {%- endif %}
           </p>
         </div>
         {% endif %}

@@ -1,6 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -31,6 +32,15 @@ class Settings(BaseSettings):
     # companies are fictional, and their prices made up to match
     # (app/demo_data.py) instead of asked of Yahoo, which has never heard of them.
     demo_mode: bool = False
+
+    # The demo served to anyone at a public URL (app/public_demo.py), on top of
+    # DEMO_MODE: nothing that costs money or quota, or reaches a provider on a
+    # visitor's behalf - fetching statements, Claude - and real stocks priced
+    # from a frozen Yahoo snapshot (app/demo_prices.py) rather than live.
+    # Visitors share one database, so writes are rate-limited, and with
+    # DEMO_RESET_HOURS it goes back to the seed on that schedule.
+    public_demo: bool = False
+    demo_reset_hours: float | None = None
 
     # OpenDART (opendart.fss.or.kr) supplies statements for Korean listings FMP
     # doesn't carry - its KOSDAQ coverage is 448 of roughly 1,700. Optional:
@@ -69,6 +79,16 @@ class Settings(BaseSettings):
     # firing an unbounded burst of requests per screener result.
     fmp_concurrency: int = 5
     fmp_timeout_seconds: float = 15.0
+
+    @model_validator(mode="after")
+    def _public_demo_is_a_demo(self) -> "Settings":
+        # The public guards assume the made-up data: without DEMO_MODE the seed
+        # and the reset refuse, and the real database would be the one served.
+        if self.public_demo and not self.demo_mode:
+            raise ValueError("PUBLIC_DEMO needs DEMO_MODE too: the public demo serves only the demo's made-up data.")
+        if self.demo_reset_hours is not None and self.demo_reset_hours <= 0:
+            raise ValueError("DEMO_RESET_HOURS has to be more than 0, or left unset for no resets.")
+        return self
 
     @property
     def database_url(self) -> str:

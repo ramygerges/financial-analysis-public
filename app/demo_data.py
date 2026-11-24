@@ -17,7 +17,7 @@ time, from the start of 2015 to the latest quarter end:
   diluted share count, and Consolidated Analysis' year-end comparisons meet
   the same price the market cap was built from.
 
-Seeded, so the same companies come out every time: `scripts/seed_demo.py`
+Seeded, so the same companies come out every time: `app/demo_seed.py`
 writes the statements once, and `price_history` rebuilds the prices on demand -
 read only while `DEMO_MODE` is on, in place of Yahoo, which has never heard of
 these tickers (services/portfolio_refresh.py).

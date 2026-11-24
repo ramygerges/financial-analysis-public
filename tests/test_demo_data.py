@@ -5,14 +5,12 @@ quarters - that their prices meet their market caps, and that none of it
 reaches the app unless DEMO_MODE is on.
 """
 
-import importlib.util
 from datetime import date, timedelta
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from app import demo_data
+from app import demo_data, demo_seed
 from app.services import portfolio_refresh, providers
 from app.services.provider import ProviderError
 
@@ -123,10 +121,6 @@ def test_no_fmp_key_says_how_to_set_one(monkeypatch):
 
 
 def test_the_seed_refuses_without_demo_mode(monkeypatch):
-    path = Path(__file__).resolve().parent.parent / "scripts" / "seed_demo.py"
-    spec = importlib.util.spec_from_file_location("seed_demo", path)
-    seed = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(seed)
-    monkeypatch.setattr(seed, "get_settings", lambda: SimpleNamespace(demo_mode=False))
+    monkeypatch.setattr(demo_seed, "get_settings", lambda: SimpleNamespace(demo_mode=False))
     with pytest.raises(SystemExit, match="DEMO_MODE is off"):
-        seed.main()
+        demo_seed.main()

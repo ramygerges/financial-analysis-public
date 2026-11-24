@@ -42,6 +42,8 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
+from app import demo_prices
+from app.config import get_settings
 from app.services import derived_metrics
 from app.services.provider import ProviderError
 
@@ -146,6 +148,23 @@ CASH_FLOW_SHARED_KEYS = frozenset({"netIncome"})
 
 class YahooError(ProviderError):
     """A Yahoo request failed in a way that isn't worth retrying."""
+
+
+def _from_snapshot(url: str) -> dict:
+    """
+    What Yahoo would have answered `url` with, in the public demo: a chart from
+    the frozen snapshot (app/demo_prices.py), or the error Yahoo gives for a
+    symbol it doesn't have. A symbol missing from it is logged, so a page that
+    needs one more can be found and the snapshot recorded again.
+    """
+    if url.startswith(CHART_URL + "/"):
+        symbol = url[len(CHART_URL) + 1 :]
+        payload = demo_prices.chart(symbol)
+        if payload is not None:
+            return payload
+        logger.warning("Not in the public demo's price snapshot: %s", symbol)
+        raise YahooError(f"'{symbol}' isn't in the public demo's price snapshot")
+    raise YahooError("The public demo fetches nothing from Yahoo but the prices in its snapshot")
 
 
 def _prefix(period: str) -> str:
@@ -279,6 +298,10 @@ class YahooClient:
         reraise=True,
     )
     async def _get(self, url: str, params: dict) -> dict:
+        # The public demo never asks Yahoo: its charts come from a frozen
+        # snapshot (app/demo_prices.py), and it fetches no statements.
+        if get_settings().public_demo:
+            return _from_snapshot(url)
         async with self._semaphore:
             response = await self._client.get(url, params=params)
         if response.status_code != 200:

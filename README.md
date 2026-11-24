@@ -629,6 +629,48 @@ scripts/package_demo.sh
 writes `financial-analysis-demo.zip` from the last commit, so nothing that is
 not committed - `.env` least of all - can be in it.
 
+### At a public URL
+
+The same image can be left open to anyone, for a link on a CV, with two more
+settings beside `DEMO_MODE=true`:
+
+| Setting | What it does |
+| --- | --- |
+| `PUBLIC_DEMO=true` | Makes the demo safe to share (below). Refused without `DEMO_MODE`. |
+| `DEMO_RESET_HOURS=24` | Puts the database back as the seed left it every that many hours, from inside the app, so no scheduler is needed. Leave it unset for no resets. |
+
+What `PUBLIC_DEMO` changes (`app/public_demo.py`):
+
+- **Nothing costs money or quota, or reaches a provider on a visitor's
+  behalf.** Execute Commands, Populate Companies and Delete Statements show
+  what they do instead of their forms, and their requests, Consolidated
+  Analysis' Update and Answer with Claude are refused with a sentence saying
+  why. Set no API keys at all.
+- **Real stocks are priced from a frozen Yahoo snapshot,**
+  `app/demo_prices.json.gz`, never from Yahoo itself, so the demo works from
+  cloud servers Yahoo turns away and every visitor sees the same returns. The
+  banner gives the day it was taken. To move it forward, or after adding a
+  stock to the demo's portfolio, run `.venv/bin/python
+  scripts/record_demo_prices.py` with `PUBLIC_DEMO` off and commit the file.
+  A page asking for a symbol it lacks logs "Not in the public demo's price
+  snapshot".
+- **Visitors share one database,** so writes are limited to 300 every ten
+  minutes from one address, request bodies to 256 KB, and the banner says
+  changes are shared and when they are undone.
+- **There is a tour,** at `/start` ("Start here" in the sidebar), linking to a
+  page that shows each feature. Link to it rather than to the dashboard.
+- FastAPI's `/docs`, `/redoc` and `/openapi.json` are not found.
+
+`python -m app.cli demo-reset` resets it by hand. It refuses unless
+`DEMO_MODE` is on and every stored company is one of the demo's made-up ones,
+so it can't empty a database of real data.
+
+The container listens on `$PORT` when the platform sets one (8000 otherwise)
+and trusts the platform's `X-Forwarded-For` for visitors' addresses; set
+`FORWARDED_ALLOW_IPS` to the platform's proxy addresses to trust only those.
+It needs a MySQL 8 database (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`,
+`DB_NAME`); on its first start it creates the tables and seeds them.
+
 ## Setup
 
 Requires Python 3.10+, Node (for the Tailwind build) and a MySQL database with

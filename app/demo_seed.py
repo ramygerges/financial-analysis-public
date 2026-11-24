@@ -11,18 +11,26 @@ nothing at all unless both of these hold:
 
 So it can never write into a database that holds anything of yours: one with
 a single company in it is left alone, whatever DEMO_MODE says.
+
+`reset` puts a demo database back as the seed left it - the public demo's
+visitors share one, and change it (app/public_demo.py). It empties every table
+and seeds again, and refuses unless DEMO_MODE is on and every company stored is
+one of the demo's made-up ones: a database with a company fetched from a real
+provider is someone's own, and is left alone.
+
+    python -m app.demo_seed              # seed an empty database
+    python -m app.cli demo-reset         # put a demo database back as it was
 """
 
-import sys
+import logging
 from datetime import date, datetime
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import sqlalchemy as sa
 
 from app import demo_data
 from app.config import get_settings
+from app.db import migrations
 from app.db.engine import get_engine
 from app.db.repositories import (
     analyses,
@@ -37,6 +45,8 @@ from app.db.repositories import (
 from app.db.tables import companies as companies_table
 from app.db.tables import framework_questions
 from app.models import LotSale, PortfolioHolding
+
+logger = logging.getLogger(__name__)
 
 SYMBOLS = {"USD": "$", "JPY": "¥", "HKD": "HK$", "EUR": "€"}
 
@@ -374,6 +384,12 @@ def seed_analyses(conn) -> None:
     print("Seeded 5 analyses.")
 
 
+def seed(conn) -> None:
+    seed_companies(conn)
+    seed_portfolio(conn)
+    seed_analyses(conn)
+
+
 def main() -> None:
     settings = get_settings()
     if not settings.demo_mode:
@@ -383,10 +399,71 @@ def main() -> None:
         if conn.execute(sa.select(sa.func.count()).select_from(companies_table)).scalar():
             print("The database already has companies; leaving it as it is.")
             return
-        seed_companies(conn)
-        seed_portfolio(conn)
-        seed_analyses(conn)
+        seed(conn)
     print(f"Demo data ready in {settings.db_name}.")
+
+
+# The one table a reset keeps: which migrations the schema has had.
+KEPT_TABLES = {"schema_migrations"}
+
+
+# The migration that writes the framework template's sections, headings and
+# questions (app/db/migrations.py runs it on a fresh database).
+TEMPLATE_MIGRATION = "006_add_analysis_framework.sql"
+
+
+def _template_inserts() -> list[str]:
+    path = Path(__file__).resolve().parent.parent / "migrations" / TEMPLATE_MIGRATION
+    return [
+        statement
+        for statement in migrations.split_statements(path.read_text(encoding="utf-8"))
+        if statement.lstrip().upper().startswith("INSERT INTO FRAMEWORK_")
+    ]
+
+
+class ResetRefused(Exception):
+    """The database isn't the demo's to reset."""
+
+
+def reset(conn) -> None:
+    """
+    Empty every table but the migrations ledger, and seed again: the demo as
+    a fresh start leaves it. Refused - with nothing touched - unless DEMO_MODE
+    is on and the only companies stored are the demo's made-up ones.
+    """
+    if not get_settings().demo_mode:
+        raise ResetRefused("DEMO_MODE is off, so this isn't the demo's database.")
+    real = conn.execute(
+        sa.select(sa.func.count())
+        .select_from(companies_table)
+        .where(
+            sa.or_(
+                companies_table.c.data_source.is_(None),
+                companies_table.c.data_source != demo_data.DEMO_SOURCE,
+            )
+        )
+    ).scalar()
+    if real:
+        raise ResetRefused(
+            f"{real} stored compan{'y was' if real == 1 else 'ies were'} fetched from a real provider, "
+            "so this database is someone's own."
+        )
+
+    tables = [t for t in sa.inspect(conn).get_table_names() if t not in KEPT_TABLES]
+    conn.execute(sa.text("SET FOREIGN_KEY_CHECKS = 0"))
+    try:
+        for table in tables:
+            conn.execute(sa.text(f"TRUNCATE TABLE `{table}`"))
+    finally:
+        conn.execute(sa.text("SET FOREIGN_KEY_CHECKS = 1"))
+    # The framework template is the one thing a fresh database has before the
+    # seed runs: migration 006 writes it. Written again from there, so the
+    # template a visitor changed goes back too, and the seed's analyses copy it.
+    for statement in _template_inserts():
+        conn.execute(sa.text(statement))
+    conn.commit()
+    seed(conn)
+    logger.info("The demo database is back as the seed left it (%d tables emptied).", len(tables))
 
 
 if __name__ == "__main__":
