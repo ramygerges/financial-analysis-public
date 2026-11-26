@@ -753,6 +753,222 @@ def value_position(
     )
 
 
+# ------------------------------------------------------------- realised
+
+@dataclass(frozen=True, slots=True)
+class RealisedSale:
+    """
+    One sale out of one lot, with what it realised and the HOLDING PERIOD it
+    was sold at: long-term when the lot had been held more than a year on the
+    sale date (`first_long_term_day`), which is where the tax on the gain
+    changes. Fixed at the sale - unlike a lot still held, it never moves on.
+
+    Cost converts at the purchase-date rate and proceeds at the sale-date
+    rate, as in `realised_for_sale`, so the two USD figures subtract to the
+    realised gain and a currency move between them lands in it.
+    """
+
+    sale: LotSale
+    lot: HoldingValuation
+    lot_number: int                       # its # in the position's lots table
+    term: str
+    cost_usd: float | None
+    proceeds_usd: float | None
+    realised: float                       # local
+    realised_usd: float | None
+
+    @property
+    def purchase_date(self) -> date:
+        return self.lot.holding.purchase_date
+
+    @property
+    def purchase_price(self) -> float:
+        return self.lot.holding.average_purchase_price
+
+    @property
+    def cost(self) -> float:
+        """In the security's own currency."""
+        return self.sale.shares * self.purchase_price
+
+    @property
+    def days_held(self) -> int:
+        return (self.sale.sold_on - self.purchase_date).days
+
+    @property
+    def realised_percent(self) -> float | None:
+        return _percent(self.realised_usd, self.cost_usd)
+
+
+def _sum_or_none(values) -> float | None:
+    """A total of parts that all converted, or None - never a sum short by an unknown amount."""
+    values = list(values)
+    return None if any(v is None for v in values) else sum(values)
+
+
+@dataclass(frozen=True, slots=True)
+class RealisedPosition:
+    """
+    What one ticker's SALES made, for the table of realised gains under the
+    holdings: the shares that have gone, what they cost and fetched, and
+    whether they went short- or long-term. What is still held is the holdings
+    table's business; `shares_held` is here only to say whether anything is.
+    """
+
+    position: PositionValuation
+    sales: tuple[RealisedSale, ...]       # in the order they were sold
+
+    @property
+    def ticker(self) -> str:
+        return self.position.ticker
+
+    @property
+    def name(self) -> str | None:
+        return self.position.name
+
+    @property
+    def currency(self) -> str | None:
+        return self.position.currency
+
+    @property
+    def shares_held(self) -> float:
+        return self.position.shares
+
+    @property
+    def shares_sold(self) -> float:
+        return sum(s.sale.shares for s in self.sales)
+
+    @property
+    def first_sold(self) -> date:
+        return self.sales[0].sale.sold_on
+
+    @property
+    def last_sold(self) -> date:
+        return self.sales[-1].sale.sold_on
+
+    @property
+    def first_purchase(self) -> date:
+        """The earliest purchase any of the sold shares came from."""
+        return min(s.purchase_date for s in self.sales)
+
+    @property
+    def cost(self) -> float:
+        return sum(s.cost for s in self.sales)
+
+    @property
+    def proceeds(self) -> float:
+        return sum(s.sale.proceeds for s in self.sales)
+
+    @property
+    def average_cost(self) -> float:
+        """Per share sold, share-weighted, in the security's own currency."""
+        return self.cost / self.shares_sold if self.shares_sold else 0.0
+
+    @property
+    def average_sale_price(self) -> float:
+        return self.proceeds / self.shares_sold if self.shares_sold else 0.0
+
+    @property
+    def realised(self) -> float:
+        return sum(s.realised for s in self.sales)
+
+    @property
+    def cost_usd(self) -> float | None:
+        return _sum_or_none(s.cost_usd for s in self.sales)
+
+    @property
+    def proceeds_usd(self) -> float | None:
+        return _sum_or_none(s.proceeds_usd for s in self.sales)
+
+    @property
+    def realised_usd(self) -> float | None:
+        return _sum_or_none(s.realised_usd for s in self.sales)
+
+    @property
+    def realised_percent(self) -> float | None:
+        return _percent(self.realised_usd, self.cost_usd)
+
+    @property
+    def long_term_shares(self) -> float:
+        return sum(s.sale.shares for s in self.sales if s.term == LONG_TERM)
+
+    @property
+    def term(self) -> str:
+        """LONG_TERM or SHORT_TERM when every sale was one, PARTIAL_LONG_TERM when they were some of each."""
+        terms = {s.term for s in self.sales}
+        return terms.pop() if len(terms) == 1 else PARTIAL_LONG_TERM
+
+    @property
+    def short_term_usd(self) -> float | None:
+        return _sum_or_none(s.realised_usd for s in self.sales if s.term == SHORT_TERM)
+
+    @property
+    def long_term_usd(self) -> float | None:
+        return _sum_or_none(s.realised_usd for s in self.sales if s.term == LONG_TERM)
+
+
+@dataclass(frozen=True, slots=True)
+class RealisedTotals:
+    """The realised table's footer, split by term the way a tax return splits it."""
+
+    cost_usd: float | None
+    proceeds_usd: float | None
+    realised_usd: float | None
+    short_term_usd: float | None
+    long_term_usd: float | None
+    sale_count: int
+
+    @property
+    def realised_percent(self) -> float | None:
+        return _percent(self.realised_usd, self.cost_usd)
+
+
+def realise_sale(lot: HoldingValuation, lot_number: int, sale: LotSale) -> RealisedSale:
+    holding = lot.holding
+    local, usd = realised_for_sale(holding, sale)
+    rate = holding.purchase_usd_rate
+    return RealisedSale(
+        sale=sale,
+        lot=lot,
+        lot_number=lot_number,
+        term=holding_term(holding.purchase_date, sale.sold_on),
+        cost_usd=sale.shares * holding.average_purchase_price * rate if rate is not None else None,
+        proceeds_usd=sale.proceeds * sale.usd_rate if sale.usd_rate is not None else None,
+        realised=local,
+        realised_usd=usd,
+    )
+
+
+def realised_positions(positions: list[PositionValuation]) -> list[RealisedPosition]:
+    """
+    Every position anything has been sold out of, in the holdings table's
+    order, each with its sales oldest first. A lot keeps the number it has in
+    that table's lots, so "#2" means the same lot in both places.
+    """
+    realised = []
+    for position in positions:
+        sales = [
+            realise_sale(lot, number, sale)
+            for number, lot in enumerate(position.lots, start=1)
+            for sale in lot.sales
+        ]
+        if sales:
+            sales.sort(key=lambda s: (s.sale.sold_on, s.lot_number))
+            realised.append(RealisedPosition(position=position, sales=tuple(sales)))
+    return realised
+
+
+def realised_totals(realised: list[RealisedPosition]) -> RealisedTotals:
+    sales = [s for r in realised for s in r.sales]
+    return RealisedTotals(
+        cost_usd=_sum_or_none(s.cost_usd for s in sales),
+        proceeds_usd=_sum_or_none(s.proceeds_usd for s in sales),
+        realised_usd=_sum_or_none(s.realised_usd for s in sales),
+        short_term_usd=_sum_or_none(s.realised_usd for s in sales if s.term == SHORT_TERM),
+        long_term_usd=_sum_or_none(s.realised_usd for s in sales if s.term == LONG_TERM),
+        sale_count=len(sales),
+    )
+
+
 def value_positions(
     holdings: list[PortfolioHolding],
     quotes: dict[str, PortfolioQuote],
