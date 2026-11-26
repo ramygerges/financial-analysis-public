@@ -7,6 +7,8 @@
      stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="{{ cls }}" aria-hidden="true">
   {%- if name == "home" %}
   <path d="M3 11.5 12 4l9 7.5" /><path d="M5.5 10v9a1 1 0 0 0 1 1H9v-5.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1V20h2.5a1 1 0 0 0 1-1v-9" />
+  {%- elif name == "compass" %}
+  <circle cx="12" cy="12" r="9" /><path d="m15.5 8.5-2 5-5 2 2-5z" />
   {%- elif name == "terminal" %}
   <rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3" /><path d="M13 15h4" />
   {%- elif name == "database" %}
@@ -424,6 +426,15 @@
     {{ icon("x-circle", "h-4 w-4") }}
   </button>
 </form>
+{%- endmacro %}
+
+{#
+  A ticker field's hint, "e.g. TSAE or 5540.T", from companies.example_tickers:
+  stored companies, so what it suggests typing turns up in the suggestions. The
+  demo stores only made-up companies, where "e.g. AAPL" would find nothing.
+#}
+{% macro ticker_hint(examples) -%}
+{{ ("e.g. " ~ examples | join(" or ")) if examples else "" }}
 {%- endmacro %}
 
 {% macro field_error(errors, name) -%}

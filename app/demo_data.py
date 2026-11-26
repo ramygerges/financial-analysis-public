@@ -17,7 +17,7 @@ time, from the start of 2015 to the latest quarter end:
   diluted share count, and Consolidated Analysis' year-end comparisons meet
   the same price the market cap was built from.
 
-Seeded, so the same companies come out every time: `scripts/seed_demo.py`
+Seeded, so the same companies come out every time: `app/demo_seed.py`
 writes the statements once, and `price_history` rebuilds the prices on demand -
 read only while `DEMO_MODE` is on, in place of Yahoo, which has never heard of
 these tickers (services/portfolio_refresh.py).
@@ -515,14 +515,16 @@ class DemoLot:
 PORTFOLIO = (
     DemoLot("KO", date(2018, 8, 1), 80, 46.39),
     DemoLot("AAPL", date(2019, 2, 11), 50, 42.36),
-    DemoLot("MSFT", date(2020, 3, 23), 15, 135.98),
+    # Sold from both MSFT lots on one day: long-term out of this one,
+    # short-term out of the 2026 one - so the realised table shows both terms.
+    DemoLot("MSFT", date(2020, 3, 23), 15, 135.98, sales=((date(2026, 9, 30), 5, 512.90),)),
     DemoLot("JNJ", date(2021, 1, 4), 30, 156.50),
     DemoLot("META", date(2021, 5, 3), 10, 322.58, sales=((date(2024, 2, 2), 10, 474.99),)),
     DemoLot("NESN.SW", date(2021, 9, 1), 25, 115.88),
     DemoLot("AAPL", date(2022, 6, 16), 20, 130.06),
     DemoLot("NVDA", date(2022, 10, 13), 100, 11.96, sales=((date(2024, 6, 18), 40, 135.58),)),
     DemoLot("COST", date(2023, 5, 10), 6, 499.66),
-    DemoLot("MSFT", date(2026, 2, 2), 5, 423.37),
+    DemoLot("MSFT", date(2026, 2, 2), 5, 423.37, sales=((date(2026, 9, 30), 2, 512.90),)),
     DemoLot("AMZN", date(2026, 4, 15), 10, 248.50),
 )
 

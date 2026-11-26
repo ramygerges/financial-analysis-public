@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{#
+  The demo's tour (app/routers/demo.py): what the app does, a stop at a time,
+  each with links to a page already showing it on the made-up companies.
+  `analysis_ids` holds the seeded analyses still there, by ticker.
+#}
+{% block title %}Start here - Financial Analysis{% endblock %}
+
+{% macro stop(number, icon_name, title) -%}
+<section class="card p-5">
+  <h2 class="flex items-center gap-2.5 font-semibold text-slate-900 dark:text-slate-100">
+    <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm text-brand-700 dark:bg-brand-900/30 dark:text-brand-300">{{ number }}</span>
+    {{ title }}
+    {{ m.icon(icon_name, "ml-auto h-5 w-5 shrink-0 text-slate-300 dark:text-slate-600") }}
+  </h2>
+  <div class="mt-2 space-y-3 text-sm text-slate-600 dark:text-slate-300">{{ caller() }}</div>
+</section>
+{%- endmacro %}
+
+{% macro go(href, label) -%}
+<a href="{{ href }}" class="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 transition-colors hover:bg-brand-50 hover:text-brand-700 dark:bg-slate-700/60 dark:text-slate-200 dark:hover:bg-brand-900/30 dark:hover:text-brand-300">
+  {{ label }} {{ m.icon("arrow-right", "h-3.5 w-3.5") }}
+</a>
+{%- endmacro %}
+
+{% macro analysis_link(ticker, label) -%}
+{% if ticker in analysis_ids %}{{ go(url_for('business_analysis_page', analysis_id=analysis_ids[ticker]), label) }}{% else %}{{ go(url_for('analyses_page'), label) }}{% endif %}
+{%- endmacro %}
+
+{% block content %}
+<div class="mb-6 max-w-3xl">
+  <h1 class="text-2xl font-semibold tracking-tight">Start here</h1>
+  <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">
+    A personal equity-research platform. It reads companies&rsquo; financial statements from five providers
+    across the US, Korea, Taiwan, Hong Kong and Japan into one schema, screens and compares them, and takes
+    each business through the same research framework, with a portfolio tracker alongside.
+  </p>
+  <p class="mt-2 text-sm text-slate-500 dark:text-slate-400">
+    The companies here are made up. Each one&rsquo;s statements are a consistent set of books, ten years
+    of them, so every page has something to find. The portfolio is the exception: it holds real stocks.
+  </p>
+</div>
+
+<div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+  {% call stop(1, "filter", "Screen for ideas") %}
+  <p>Filter 37 companies on valuation, returns and balance-sheet tests, such as a market cap below the
+     company&rsquo;s cash, or shares shrinking 5% a year from buybacks.</p>
+  <div class="flex flex-wrap gap-2">
+    {{ go(url_for('screener_page') ~ '?searched=true&market_cap_less_than_cash=true&exclude_seen=false', "Worth less than its cash") }}
+    {{ go(url_for('screener_page') ~ '?searched=true&shares_dropping_cagr_5pct=true&exclude_seen=false', "Buying back its shares") }}
+    {{ go(url_for('screener_page'), "Open the screener") }}
+  </div>
+  {% endcall %}
+
+  {% call stop(2, "table", "Read ten years of one company") %}
+  <p>Every statement line and the measures built on them in one table: ROCE with and without cash,
+     owner earnings, free cash flow, an enterprise value net of cash, and how far today&rsquo;s price is
+     from what the business has earned. Annual, quarterly or annualised.</p>
+  <div class="flex flex-wrap gap-2">
+    {{ go(url_for('consolidated_analysis_page') ~ '?ticker=CBLT', "Cobalt Cloud: losses to 25% margins") }}
+    {{ go(url_for('consolidated_analysis_page') ~ '?ticker=2839.HK&period=quarter', "Jade Bay: reports half years") }}
+  </div>
+  {% endcall %}
+
+  {% call stop(3, "chart-bar", "Chart the trends, value the business") %}
+  <p>Statements and trend charts for any company, and a discounted cash flow valuation beside them.
+     Silverline Medical borrowed to buy a rival in 2021, and its customers have been paying more slowly since.</p>
+  <div class="flex flex-wrap gap-2">
+    {% if silverline %}{{ go(url_for('metrics_detail_page', company_id=silverline.id), "Silverline Medical's metrics") }}{% endif %}
+    {{ go(url_for('metrics_list_page'), "All companies") }}
+  </div>
+  {% endcall %}
+
+  {% call stop(4, "scale", "Compare companies and their shares") %}
+  <p>Line companies up on the same fundamentals, or chart their share prices against each other over any period.</p>
+  <div class="flex flex-wrap gap-2">
+    {{ go(url_for('compare_fundamentals_page'), "Compare fundamentals") }}
+    {{ go(url_for('compare_stocks_page') ~ '?tickers=CBLT,MDWB,NGFR', "Compare three share prices") }}
+  </div>
+  {% endcall %}
+
+  {% call stop(5, "clipboard", "Work through a business") %}
+  <p>Each analysis takes a company through the same framework, from red flags and business model to moat,
+     management and valuation: questions with answers in Markdown, a verdict, a thesis, a price to buy below,
+     and questions flagged to monitor.</p>
+  <div class="flex flex-wrap gap-2">
+    {{ analysis_link("CBLT", "A good business, with a thesis") }}
+    {{ analysis_link("SLVM", "One rejected for red flags") }}
+    {{ analysis_link("487A.T", "One still under way") }}
+    {{ go(url_for('analysis_framework_page'), "The framework itself") }}
+  </div>
+  {% endcall %}
+
+  {% call stop(6, "briefcase", "Track a portfolio") %}
+  <p>Positions bought in lots and partly sold, in more than one currency, with dividends received and the
+     return compared with the S&amp;P 500&rsquo;s, dividends reinvested on both sides.</p>
+  <div class="flex flex-wrap gap-2">
+    {{ go(url_for('portfolio_page'), "Portfolio") }}
+    {{ go(url_for('benchmark_page'), "vs S&P 500") }}
+    {{ go(url_for('portfolio_dividends_page'), "Dividends") }}
+    {{ go(url_for('portfolio_transactions_page'), "Transactions") }}
+  </div>
+  {% endcall %}
+</div>
+
+{% if public %}
+<div class="card mt-4 max-w-3xl p-5 text-sm text-slate-600 dark:text-slate-300">
+  <h2 class="font-semibold text-slate-900 dark:text-slate-100">Switched off here</h2>
+  <p class="mt-2">
+    Fetching statements from Financial Modeling Prep, OpenDART, MOPS, HKEX and Yahoo, and having Claude answer
+    an analysis&rsquo;s questions, both run on a copy of the app with its own API keys. In this demo their pages
+    say what they do instead, so looking around costs nothing.
+  </p>
+</div>
+{% endif %}
+{% endblock %}

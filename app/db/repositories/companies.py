@@ -70,6 +70,24 @@ def search(conn: Connection, query: str, limit: int = 10) -> list[Company]:
     return [row_to_model(row, Company) for row in conn.execute(rows).mappings()]
 
 
+def example_tickers(conn: Connection) -> list[str]:
+    """
+    Up to two stored tickers for a field's hint to name, so whatever it suggests
+    typing turns up: the largest company with no exchange suffix and the largest
+    with one, so the hint shows both forms. Market caps are in each company's
+    own currency, which makes "largest" among the suffixed ones rough - an
+    example only has to exist.
+    """
+    suffixed = table.c.ticker.like("%.%")
+    examples = []
+    for kind in (sa.not_(suffixed), suffixed):
+        stmt = sa.select(table.c.ticker).where(kind).order_by(table.c.market_cap.desc(), table.c.ticker.asc()).limit(1)
+        ticker = conn.execute(stmt).scalar()
+        if ticker:
+            examples.append(ticker)
+    return examples
+
+
 def count_matching(conn: Connection, query: str = "") -> int:
     """How many companies `fetch_page` has to page through for this query."""
     query = (query or "").strip()

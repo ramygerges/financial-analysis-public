@@ -118,6 +118,19 @@ def held_tickers(conn: Connection) -> list[str]:
     return [ticker for (ticker,) in conn.execute(stmt)]
 
 
+def held_names(conn: Connection) -> dict[str, str | None]:
+    """
+    Every held ticker, with the name its last quote gave - None until the
+    portfolio has been refreshed once, since a holding stores no name itself.
+    """
+    stmt = (
+        sa.select(holdings_table.c.ticker, quotes_table.c.name)
+        .select_from(holdings_table.outerjoin(quotes_table, quotes_table.c.ticker == holdings_table.c.ticker))
+        .distinct()
+    )
+    return {ticker: name for ticker, name in conn.execute(stmt)}
+
+
 # ----------------------------------------------------------------------- quotes
 
 

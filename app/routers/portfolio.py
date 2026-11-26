@@ -54,8 +54,13 @@ def _table_context(conn) -> dict:
     today = date.today()
     positions = valuation.value_positions(holdings, quotes, dividends, sales, today)
 
+    realised = valuation.realised_positions(positions)
+
     return {
         "positions": positions,
+        # The table of what has been sold, under the holdings.
+        "realised": realised,
+        "realised_totals": valuation.realised_totals(realised),
         # Each position's share of the portfolio, which no single position can
         # know - see valuation.position_weights.
         "weights": valuation.position_weights(positions),

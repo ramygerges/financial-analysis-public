@@ -36,7 +36,7 @@
       hx-trigger="load, submit"
       hx-sync="this:replace"
       hx-indicator="#compare-busy, #compare-result"
-      x-data='stockComparison("{{ url_for("company_search_fragment") }}", {{ picker | tojson }})'
+      x-data='stockComparison("{{ url_for("stock_search_fragment") }}", {{ picker | tojson }})'
       @compare-drawn="absent = $event.detail.absent"
       @submit.prevent>
   <input type="hidden" name="tickers" value="{{ tickers | join(',') }}" :value="tickers.join(',')">
@@ -64,15 +64,17 @@
         </span>
       </template>
 
-      {# Suggestions come from companies already stored, but anything Yahoo
-         prices can be added - see static/js/compare-stocks.js. #}
+      {# Suggestions come from companies already stored and the portfolio's
+         holdings, but anything Yahoo prices can be added - see
+         static/js/compare-stocks.js. The hint names stored companies, so
+         whatever it suggests typing turns up (compare_stocks.hint). #}
       <div class="relative min-w-48 flex-1 sm:max-w-xs" @click.outside="close()" @keydown.escape="close()">
         <input id="ticker-entry" autocomplete="off" spellcheck="false"
                class="field-input uppercase placeholder:normal-case"
                x-ref="input"
                :disabled="full()"
-               :placeholder="full() ? 'Remove one to add another' : 'Add a ticker, e.g. AAPL or 7203.T'"
-               placeholder="Add a ticker, e.g. AAPL or 7203.T"
+               :placeholder="placeholder()"
+               placeholder="{{ picker.hint }}"
                @input.debounce.200ms="search($event.target.value)"
                @focus="search($event.target.value)"
                @keydown.arrow-down.prevent="move(1)"
@@ -90,8 +92,9 @@
                       :class="index === highlighted ? 'bg-brand-50 dark:bg-slate-700' : ''"
                       class="flex w-full items-baseline gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm">
                 <span class="shrink-0 font-mono font-medium" x-text="result.ticker"></span>
-                <span class="shrink-0 text-slate-400">-</span>
+                <span class="shrink-0 text-slate-400" x-show="result.name">-</span>
                 <span class="truncate text-slate-600 dark:text-slate-300" x-text="result.name"></span>
+                <span x-show="result.held" class="ml-auto shrink-0 self-center rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-500 dark:bg-slate-700 dark:text-slate-300">In portfolio</span>
               </button>
             </li>
           </template>

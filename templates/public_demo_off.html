@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{#
+  A tool that fetches or deletes statements, as the public demo shows it
+  (app/public_demo.py): what it does, and why it is off here, in place of its
+  form. A running copy of the app has the form.
+#}
+{% block title %}{{ tool }} - Financial Analysis{% endblock %}
+
+{% block content %}
+<div class="mb-6">
+  <h1 class="text-2xl font-semibold tracking-tight">{{ tool }}</h1>
+</div>
+
+<div class="card max-w-2xl p-5">
+  <p class="text-sm text-slate-700 dark:text-slate-200">{{ what }}</p>
+  <p class="mt-3 flex items-start gap-2 text-sm text-slate-500 dark:text-slate-400">
+    {{ m.icon("info-circle", "mt-0.5 h-4 w-4 shrink-0 text-amber-500") }}
+    <span>{{ why }}</span>
+  </p>
+  <a href="{{ url_for('demo_start') }}" class="btn-secondary mt-4 inline-flex">Take the tour instead</a>
+</div>
+{% endblock %}

@@ -176,10 +176,11 @@
         <span class="font-medium tabular-nums {{ gain_tone(totals.gain_usd) }}">{{ signed_money(totals.gain_usd) }}</span>
       </span>
       {% if totals.sale_count %}
-      <span title="Gain on shares you have sold, converted at the rate on the sale date">
+      <a href="#realised" title="Gain on shares you have sold, converted at the rate on the sale date - the sales are in the table below"
+         class="decoration-slate-300 decoration-dotted underline-offset-4 hover:underline dark:decoration-slate-600">
         Realised
         <span class="font-medium tabular-nums {{ gain_tone(totals.realised_gain_usd) }}">{{ signed_money(totals.realised_gain_usd) }}</span>
-      </span>
+      </a>
       {% endif %}
       <span title="Every dividend received since each lot was bought, including on shares since sold, each converted at the rate on its own ex-date">
         Dividends
@@ -351,7 +352,11 @@
         </thead>
 
         <tbody id="portfolio-rows" class="divide-y divide-slate-100 dark:divide-slate-700/60">
-          {% for v in positions %}
+          {# What is still HELD. A position sold out entirely leaves this table
+             for the realised one below; it still counts in the totals above,
+             whose realised gain and dividends include it. Its lots, and the
+             sale that closed it, can still be corrected on Transactions. #}
+          {% for v in positions if not v.is_closed %}
           {# The data- attributes are the sort keys, read by applySort() in
              static/js/portfolio-table.js. `data-order` is the server's own
              order, so clearing the sort restores it without a round trip, and
@@ -748,6 +753,12 @@
               </table>
             </td>
           </tr>
+          {% else %}
+          <tr>
+            <td colspan="99" class="px-3 py-6 text-center text-sm text-slate-500 dark:text-slate-400">
+              Nothing held right now. What you sold is under Realised gains and losses below.
+            </td>
+          </tr>
           {% endfor %}
         </tbody>
       </table>
@@ -774,4 +785,188 @@
       Closes refresh automatically when they are over 24 hours old.
     </span>
   </div>
+
+  {# ---------------------------------------------------------- realised #}
+  {#
+    WHAT HAS BEEN SOLD, a row per position, under what is still held. The
+    holdings table answers "what do I own"; this one answers "what did selling
+    make me", and splits it the way a tax return does: each sale is short- or
+    long-term by how long its lot had been held ON THE DAY IT WAS SOLD
+    (services/portfolio.py, RealisedSale), so it never changes afterwards. A
+    row opens onto its sales, through the same toggle as the lots above, keyed
+    "sold:" so the two never open each other.
+
+    Only there once something has been sold - an empty table for someone who
+    never has is noise.
+  #}
+  {% if realised %}
+  <section id="realised" class="mt-8 scroll-mt-6">
+    <div class="mb-3 flex items-center gap-2">
+      <h2 class="text-lg font-semibold tracking-tight">Realised gains and losses</h2>
+      {% call m.info_tip(label="About realised gains", width="w-96") %}
+      What the shares you have sold made. Cost converts to USD at the rate on each <em>purchase date</em> and
+      proceeds at the rate on each <em>sale date</em>, so a currency move in between is part of the gain. A sale is
+      <em>long-term</em> when its lot had been held more than a year on the day it was sold, and short-term
+      otherwise. Prices per share stay in the currency they were paid and received in.
+      {% endcall %}
+    </div>
+
+    <div class="card overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-700">
+          <thead class="bg-slate-50 text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
+            <tr>
+              <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-left font-medium">Ticker</th>
+              <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-right font-medium">Shares sold</th>
+              <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-left font-medium" title="How long the shares had been held when they were sold">Term</th>
+              <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-left font-medium">Bought</th>
+              <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-left font-medium">Sold</th>
+              <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-right font-medium">Avg cost</th>
+              <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-right font-medium">Avg sale price</th>
+              <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-right font-medium">Cost (USD)</th>
+              <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-right font-medium">Proceeds (USD)</th>
+              <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-right font-medium">Realised (USD)</th>
+              <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-right font-medium">Realised %</th>
+              <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-right font-medium">Still held</th>
+              <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-right font-medium">Sales</th>
+            </tr>
+          </thead>
+
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-700/60">
+            {% for r in realised %}
+            {% set key = "sold:" ~ r.ticker %}
+            <tr @click="toggleLotsFromRow($event, '{{ key }}')" @mousemove="pointAtRow($event)"
+                class="hover:bg-slate-50 dark:hover:bg-slate-700/30">
+              <td class="whitespace-nowrap px-3 py-2">
+                <span class="font-mono text-xs font-semibold {{ 'cursor-help decoration-slate-300 decoration-dotted underline-offset-4 hover:underline dark:decoration-slate-600' if r.name }}"
+                      {% if r.name %}title="{{ r.name }}"{% endif %}>{{ r.ticker }}</span>
+              </td>
+              <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ r.shares_sold | format_ratio }}</td>
+              <td class="whitespace-nowrap px-3 py-2">
+                {% if r.term == 'long' %}
+                  {% set term_title = "Every share sold after being held more than a year" %}
+                {% elif r.term == 'short' %}
+                  {% set term_title = "Every share sold after being held a year or less" %}
+                {% else %}
+                  {% set term_title = (r.long_term_shares | format_ratio) ~ " of " ~ (r.shares_sold | format_ratio) ~ " shares sold long-term: " ~ (signed_money(r.long_term_usd) | striptags) ~ " USD long-term, " ~ (signed_money(r.short_term_usd) | striptags) ~ " USD short-term" %}
+                {% endif %}
+                {{ term_badge(r.term, term_title) }}
+              </td>
+              <td class="whitespace-nowrap px-3 py-2 text-slate-500 dark:text-slate-400">{{ r.first_purchase }}</td>
+              <td class="whitespace-nowrap px-3 py-2 text-slate-500 dark:text-slate-400">
+                {{ r.first_sold }}{% if r.last_sold != r.first_sold %} &ndash; {{ r.last_sold }}{% endif %}
+              </td>
+              <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                {{ r.average_cost | format_ratio }}<span class="ml-0.5 text-xs text-slate-400">{{ r.currency or "" }}</span>
+              </td>
+              <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                {{ r.average_sale_price | format_ratio }}<span class="ml-0.5 text-xs text-slate-400">{{ r.currency or "" }}</span>
+              </td>
+              <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                {% if r.cost_usd is none %}<span class="text-slate-400">N/A</span>{% else %}{{ r.cost_usd | format_ratio }}{% endif %}
+              </td>
+              <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                {% if r.proceeds_usd is none %}<span class="text-slate-400">N/A</span>{% else %}{{ r.proceeds_usd | format_ratio }}{% endif %}
+              </td>
+              <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums {{ gain_tone(r.realised_usd) }}">
+                <span title="{{ signed_money(r.realised) | striptags }} {{ r.currency or '' }} in the currency the shares trade in">{{ signed_money(r.realised_usd) }}</span>
+              </td>
+              <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums {{ gain_tone(r.realised_percent) }}">{{ signed_percent(r.realised_percent) }}</td>
+              <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                {% if r.shares_held > 0 %}{{ r.shares_held | format_ratio }}
+                {% else %}<span class="text-slate-400">Sold out</span>{% endif %}
+              </td>
+              <td class="whitespace-nowrap px-3 py-2 text-right">
+                <button type="button" @click="toggleLots('{{ key }}')"
+                        :aria-expanded="isOpen('{{ key }}') ? 'true' : 'false'"
+                        :title="isOpen('{{ key }}') ? 'Hide sales' : '{{ r.sales | length }} sale{{ '' if r.sales | length == 1 else 's' }} - click to show'"
+                        class="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700/60 dark:hover:text-slate-300">
+                  <span class="tabular-nums">{{ r.sales | length }}</span>
+                  <span :class="isOpen('{{ key }}') ? 'rotate-180' : ''" class="inline-flex transition-transform">
+                    {{ m.icon("chevron-down", "h-3.5 w-3.5") }}
+                  </span>
+                </button>
+              </td>
+            </tr>
+
+            {# Each sale on its own line: which lot it came out of, how long that
+               lot had been held, and what it made. #}
+            <tr x-show="isOpen('{{ key }}')" x-cloak class="bg-slate-50/70 dark:bg-slate-900/40">
+              <td colspan="99" class="px-3 py-2">
+                <table class="w-full text-xs">
+                  <thead>
+                    <tr class="text-slate-400">
+                      <th class="py-1 pr-4 text-left font-medium">Sold</th>
+                      <th class="py-1 pr-4 text-left font-medium">Lot</th>
+                      <th class="py-1 pr-4 text-left font-medium">Bought</th>
+                      <th class="py-1 pr-4 text-left font-medium">Term</th>
+                      <th class="py-1 pr-4 text-right font-medium">Shares</th>
+                      <th class="py-1 pr-4 text-right font-medium">Bought at</th>
+                      <th class="py-1 pr-4 text-right font-medium">Sold at</th>
+                      <th class="py-1 pr-4 text-right font-medium">Cost (USD)</th>
+                      <th class="py-1 pr-4 text-right font-medium">Proceeds (USD)</th>
+                      <th class="py-1 pr-4 text-right font-medium">Realised (USD)</th>
+                      <th class="py-1 text-right font-medium">Realised %</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for s in r.sales %}
+                    <tr class="border-t border-slate-200/70 dark:border-slate-700/50">
+                      <td class="whitespace-nowrap py-1 pr-4 text-slate-500 dark:text-slate-400">{{ s.sale.sold_on }}</td>
+                      <td class="py-1 pr-4 text-slate-400">#{{ s.lot_number }}</td>
+                      <td class="whitespace-nowrap py-1 pr-4 text-slate-500 dark:text-slate-400">{{ s.purchase_date }}</td>
+                      <td class="whitespace-nowrap py-1 pr-4">
+                        {{ term_badge(s.term, "Held " ~ ("{:,}".format(s.days_held)) ~ " days — " ~ ("long-term from " if s.term == 'short' else "long-term since ") ~ s.lot.long_term_from) }}
+                      </td>
+                      <td class="py-1 pr-4 text-right tabular-nums">{{ s.sale.shares | format_ratio }}</td>
+                      <td class="whitespace-nowrap py-1 pr-4 text-right tabular-nums">
+                        {{ s.purchase_price | format_ratio }} <span class="text-slate-400">{{ r.currency or "" }}</span>
+                      </td>
+                      <td class="whitespace-nowrap py-1 pr-4 text-right tabular-nums">
+                        {{ s.sale.price | format_ratio }} <span class="text-slate-400">{{ r.currency or "" }}</span>
+                      </td>
+                      <td class="py-1 pr-4 text-right tabular-nums">
+                        {% if s.cost_usd is none %}<span class="text-slate-400">N/A</span>{% else %}{{ s.cost_usd | format_ratio }}{% endif %}
+                      </td>
+                      <td class="py-1 pr-4 text-right tabular-nums">
+                        {% if s.proceeds_usd is none %}<span class="text-slate-400">N/A</span>{% else %}{{ s.proceeds_usd | format_ratio }}{% endif %}
+                      </td>
+                      <td class="py-1 pr-4 text-right tabular-nums {{ gain_tone(s.realised_usd) }}">{{ signed_money(s.realised_usd) }}</td>
+                      <td class="py-1 text-right tabular-nums {{ gain_tone(s.realised_percent) }}">{{ signed_percent(s.realised_percent) }}</td>
+                    </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      {# The total, and the same total split by term. #}
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-200 px-4 py-2 text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+        <span>
+          Realised
+          <span class="font-medium tabular-nums {{ gain_tone(realised_totals.realised_usd) }}">{{ signed_money(realised_totals.realised_usd) }}</span>
+          {% if realised_totals.realised_percent is not none %}
+          <span class="tabular-nums {{ gain_tone(realised_totals.realised_percent) }}">({{ signed_percent(realised_totals.realised_percent) }})</span>
+          {% endif %}
+        </span>
+        <span title="Sold after being held a year or less">
+          Short-term
+          <span class="font-medium tabular-nums {{ gain_tone(realised_totals.short_term_usd) }}">{{ signed_money(realised_totals.short_term_usd) }}</span>
+        </span>
+        <span title="Sold after being held more than a year">
+          Long-term
+          <span class="font-medium tabular-nums {{ gain_tone(realised_totals.long_term_usd) }}">{{ signed_money(realised_totals.long_term_usd) }}</span>
+        </span>
+        <span class="text-slate-400">
+          on {% if realised_totals.cost_usd is none %}N/A{% else %}{{ realised_totals.cost_usd | format_ratio }}{% endif %} cost,
+          from {{ realised_totals.sale_count }} sale{{ '' if realised_totals.sale_count == 1 else 's' }}
+        </span>
+      </div>
+    </div>
+  </section>
+  {% endif %}
 </div>

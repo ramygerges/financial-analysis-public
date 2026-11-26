@@ -20,9 +20,12 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from app.config import get_settings
+from app.db.engine import get_connection
+from app.db.repositories import companies
+from app.db.repositories import portfolio as portfolio_repo
 from app.services import portfolio_refresh
 from app.services import stock_comparison as comparison_service
 from app.services.yahoo_client import EPOCH_FROM, YahooClient
@@ -164,6 +167,66 @@ def _chart(comparison: comparison_service.Comparison, slots: dict[str, int]) -> 
     }
 
 
+def hint(conn) -> str:
+    """
+    The ticker field's placeholder, naming stored companies - the ones the
+    suggestions will find - rather than tickers that may not be there. The
+    demo stores only made-up companies, so "e.g. AAPL" would send a visitor
+    looking for a suggestion that never comes.
+    """
+    examples = companies.example_tickers(conn)
+    return f"Add a ticker, e.g. {' or '.join(examples)}" if examples else "Add a ticker"
+
+
+def _rank(query: str, ticker: str, name: str | None) -> int | None:
+    """companies.search's order for one row: ticker prefix, name prefix, anywhere; None if no match."""
+    query, ticker, name = query.upper(), ticker.upper(), (name or "").upper()
+    if ticker.startswith(query):
+        return 0
+    if name.startswith(query):
+        return 1
+    if query in ticker or query in name:
+        return 2
+    return None
+
+
+def suggestions(conn, query: str, limit: int) -> list[dict]:
+    """
+    Stored companies and the portfolio's holdings matching what was typed, best
+    match first. A holding needs no stored statements to be compared, and in
+    the demo the holdings are the only real stocks there are.
+    """
+    query = (query or "").strip()
+    held = portfolio_repo.held_names(conn)
+    found = [
+        {"ticker": c.ticker, "name": c.name, "held": c.ticker in held}
+        for c in companies.search(conn, query, limit)
+    ]
+    stored = {row["ticker"] for row in found}
+    found += [
+        {"ticker": ticker, "name": name, "held": True}
+        for ticker, name in held.items()
+        if ticker not in stored and query and _rank(query, ticker, name) is not None
+    ]
+
+    def order(row):
+        rank = _rank(query, row["ticker"], row["name"])
+        # A company the database's collation matched and Python's upper() didn't - an accent, say - goes last.
+        return (2 if rank is None else rank, len(row["ticker"]), row["ticker"])
+
+    return sorted(found, key=order)[:limit]
+
+
+@router.get("/fragments/stock-search", name="stock_search_fragment")
+def stock_search_fragment(
+    q: str = Query(default=""),
+    limit: int = Query(default=8, ge=1, le=25),
+    conn=Depends(get_connection),
+):
+    """The picker's suggestions, as JSON for the same reason as company_search_fragment."""
+    return {"results": suggestions(conn, q, limit)}
+
+
 @router.get("/compare-stocks", name="compare_stocks_page")
 def compare_stocks_page(
     request: Request,
@@ -171,6 +234,7 @@ def compare_stocks_page(
     period: str = Query(default=""),
     start: str = Query(default=""),
     end: str = Query(default=""),
+    conn=Depends(get_connection),
 ):
     """
     The shell: the picker, filled in from the query string, and an empty panel
@@ -214,6 +278,7 @@ def compare_stocks_page(
                 "today": today.isoformat(),
                 "limit": MAX_TICKERS,
                 "pattern": SYMBOL_PATTERN,
+                "hint": hint(conn),
             },
         },
     )

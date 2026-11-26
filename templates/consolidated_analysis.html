@@ -32,7 +32,7 @@
     <div class="relative" x-data="tickerSearch('{{ url_for('company_search_fragment') }}')"
          @click.outside="close()" @keydown.escape="close()">
       <label for="ticker" class="field-label">Ticker</label>
-      <input id="ticker" name="ticker" value="{{ ticker }}" required placeholder="e.g. AAPL or JVM"
+      <input id="ticker" name="ticker" value="{{ ticker }}" required placeholder="{{ m.ticker_hint(ticker_examples) }}"
              class="field-input uppercase" autocomplete="off"
              x-ref="input"
              @input.debounce.200ms="search($event.target.value)"

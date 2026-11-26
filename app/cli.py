@@ -388,5 +388,23 @@ def migrate(
             raise typer.Exit(code=1)
 
 
+@cli.command("demo-reset")
+def demo_reset():
+    """
+    Put the demo's database back as the seed left it: every change visitors
+    made is gone. Refused unless DEMO_MODE is on and every stored company is
+    one of the demo's made-up ones (app/demo_seed.py).
+    """
+    from app import demo_seed
+
+    with get_engine().connect() as conn:
+        try:
+            demo_seed.reset(conn)
+        except demo_seed.ResetRefused as exc:
+            typer.secho(f"Not reset: {exc}", fg=typer.colors.RED)
+            raise typer.Exit(code=1)
+    typer.secho("The demo is back as the seed left it.", fg=typer.colors.GREEN)
+
+
 if __name__ == "__main__":
     cli()

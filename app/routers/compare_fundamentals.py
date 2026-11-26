@@ -212,6 +212,8 @@ def compare_fundamentals_page(request: Request, conn=Depends(get_connection)):
     context.update(
         {
             "active_page": "compare_fundamentals",
+            # The ticker fields' hints: the first names one example, the second the other.
+            "ticker_examples": companies.example_tickers(conn),
             "periods": PERIODS,
             "groups": comparison.metric_groups(),
             "max_metrics": comparison.MAX_METRICS,

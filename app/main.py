@@ -13,11 +13,13 @@ from app.routers import (
     consolidated_analysis,
     dashboard,
     delete_statements,
+    demo,
     metrics,
     populate_companies,
     portfolio,
     screener,
 )
+from app.public_demo import PublicDemoMiddleware, start_resets
 from app.security import SameOriginMiddleware
 from app.static_files import RevalidatedStaticFiles
 
@@ -30,16 +32,23 @@ async def lifespan(app: FastAPI):
     # this names it in the log at boot, and the dashboard card explains it. The
     # app still has to come up for that card to be readable.
     log_startup_report(engine)
+    # The public demo going back to its seed on a schedule, when it is set to.
+    resets = start_resets()
     yield
+    if resets is not None:
+        resets.cancel()
     dispose_engine()
 
 
 app = FastAPI(title="Financial Analysis", version="2.0.0", lifespan=lifespan)
 
 app.add_middleware(SameOriginMiddleware)
+# Outermost, so a refused request in the public demo never reaches a route.
+app.add_middleware(PublicDemoMiddleware)
 app.mount("/static", RevalidatedStaticFiles(directory="static"), name="static")
 
 app.include_router(dashboard.router)
+app.include_router(demo.router)
 app.include_router(commands.router)
 app.include_router(populate_companies.router)
 app.include_router(delete_statements.router)

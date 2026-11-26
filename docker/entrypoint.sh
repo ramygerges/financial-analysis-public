@@ -28,7 +28,11 @@ else:
 EOF
 
 python -m app.cli migrate
-python scripts/seed_demo.py
+python -m app.demo_seed
 
 echo "Financial Analysis demo: open http://localhost:${DEMO_PORT:-8080}"
-exec uvicorn app.main:app --host 0.0.0.0 --port 8000
+# PORT is what hosting platforms tell an app to listen on; 8000 in Docker
+# Compose. The proxy headers give the public demo's rate limit each visitor's
+# own address rather than the platform's proxy's.
+exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}" \
+  --proxy-headers --forwarded-allow-ips "${FORWARDED_ALLOW_IPS:-*}"

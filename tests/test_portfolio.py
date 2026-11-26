@@ -1726,18 +1726,17 @@ class TestTermColumn:
         assert {word for _, word in badges} == {"Long", "Short", "Partial Long"}
         assert len({style for style, _ in badges}) == 1
 
-    async def test_a_sold_out_position_shows_a_dash_rather_than_a_term(self, client, conn):
-        lot = repo.insert_holding(conn, make_holding(ticker="GONE", purchase_date=date.today() - timedelta(days=800)))
-        repo.upsert_quote(conn, make_quote(ticker="GONE"))
-        repo.insert_sale(conn, LotSale(holding_id=lot.id, sold_on=date.today() - timedelta(days=10),
+    async def test_a_sold_out_lot_shows_a_dash_rather_than_a_term(self, client, conn):
+        """In a position still held, a lot sold out of entirely is not being held for any length of time."""
+        gone = repo.insert_holding(conn, make_holding(ticker="AAPL", purchase_date=date.today() - timedelta(days=800)))
+        repo.insert_holding(conn, make_holding(ticker="AAPL", purchase_date=date.today() - timedelta(days=30)))
+        repo.upsert_quote(conn, make_quote(ticker="AAPL"))
+        repo.insert_sale(conn, LotSale(holding_id=gone.id, sold_on=date.today() - timedelta(days=10),
                                        shares=10.0, price=150.0, usd_rate=1.0))
         async with client as ac:
             body = (await ac.get("/portfolio")).text
-        cell = body.split('<td x-show="cols[\'term\']"')[1].split("</td>")[0]
-        assert "&mdash;" in cell and "Sold out" in cell
-        assert ">Long<" not in cell and ">Short<" not in cell
-        # Empty, not zero, so sorting by Term sinks it rather than ranking it Short.
-        assert 'data-term=""' in body
+        lots = body.split("isOpen('AAPL')\" x-cloak")[1].split("</table>")[0]
+        assert "Sold out — nothing left to hold" in lots
 
     async def test_the_column_explains_that_the_anniversary_is_still_short(self, client, conn):
         repo.insert_holding(conn, make_holding(ticker="AAPL"))
@@ -1746,3 +1745,158 @@ class TestTermColumn:
             body = (await ac.get("/portfolio")).text
         assert 'aria-label="What is Term?"' in body
         assert "year ago today is still Short" in body
+
+
+class TestRealised:
+    """
+    The table of what selling made, under the holdings. What can go wrong is
+    the TERM: it is fixed by how long the lot had been held on the day it was
+    SOLD - not today, and not by the position's other lots - and a sale on the
+    lot's first anniversary is still short-term.
+    """
+
+    def _lot(self, id, bought, price=100.0, rate=1.0, shares=10.0):
+        return make_holding(id=id, ticker="T", purchase_date=bought, average_purchase_price=price,
+                            shares=shares, purchase_usd_rate=rate)
+
+    def _realised(self, lots, sales, quote=None):
+        positions = portfolio.value_positions(
+            lots, {"T": quote or make_quote(ticker="T")}, sales=sales, today=date(2026, 11, 25)
+        )
+        return portfolio.realised_positions(positions)
+
+    def test_a_sale_takes_the_term_it_had_on_the_day_it_was_sold(self):
+        lot = self._lot(1, date(2024, 2, 5))
+        on_anniversary = LotSale(id=1, holding_id=1, sold_on=date(2025, 2, 5), shares=2.0, price=150.0, usd_rate=1.0)
+        day_after = LotSale(id=2, holding_id=1, sold_on=date(2025, 2, 6), shares=3.0, price=150.0, usd_rate=1.0)
+        [row] = self._realised([lot], {1: [day_after, on_anniversary]})
+        assert [(s.sale.sold_on, s.term) for s in row.sales] == [
+            (date(2025, 2, 5), portfolio.SHORT_TERM),
+            (date(2025, 2, 6), portfolio.LONG_TERM),
+        ]
+        assert row.term == portfolio.PARTIAL_LONG_TERM and row.long_term_shares == 3.0
+        assert (row.short_term_usd, row.long_term_usd) == (100.0, 150.0)
+
+    def test_one_day_two_lots_two_terms(self):
+        """The demo's MSFT: sold out of an old lot and a new one on the same day."""
+        old, new = self._lot(1, date(2020, 3, 23), 135.98, shares=15.0), self._lot(2, date(2026, 2, 2), 423.37, shares=5.0)
+        day = date(2026, 9, 30)
+        [row] = self._realised([old, new], {
+            1: [LotSale(id=1, holding_id=1, sold_on=day, shares=5.0, price=512.90, usd_rate=1.0)],
+            2: [LotSale(id=2, holding_id=2, sold_on=day, shares=2.0, price=512.90, usd_rate=1.0)],
+        })
+        assert [(s.lot_number, s.term) for s in row.sales] == [(1, portfolio.LONG_TERM), (2, portfolio.SHORT_TERM)]
+        assert row.shares_sold == 7.0 and row.shares_held == 13.0
+        assert row.short_term_usd == pytest.approx(2 * (512.90 - 423.37))
+        assert row.long_term_usd == pytest.approx(5 * (512.90 - 135.98))
+
+    def test_cost_converts_at_the_purchase_rate_and_proceeds_at_the_sale_rate(self):
+        lot = self._lot(1, date(2023, 1, 2), price=1_000.0, rate=0.0080)   # yen, bought at 0.0080
+        sale = LotSale(id=1, holding_id=1, sold_on=date(2025, 6, 2), shares=10.0, price=1_000.0, usd_rate=0.0070)
+        quote = make_quote(ticker="T", currency="JPY", last_close=1_000.0, usd_rate=0.0065)
+        [row] = self._realised([lot], {1: [sale]}, quote)
+        assert row.cost_usd == pytest.approx(80.0) and row.proceeds_usd == pytest.approx(70.0)
+        assert row.realised == 0.0                                   # flat in yen
+        assert row.realised_usd == pytest.approx(-10.0)              # the yen fell
+        assert row.realised_percent == pytest.approx(-12.5)
+        assert row.realised_usd == pytest.approx(row.position.realised_gain_usd)
+
+    def test_a_sale_missing_its_rate_leaves_the_usd_figures_unknown_not_short(self):
+        lots = [self._lot(1, date(2023, 1, 2)), self._lot(2, date(2023, 6, 1))]
+        sales = {
+            1: [LotSale(id=1, holding_id=1, sold_on=date(2025, 6, 2), shares=5.0, price=150.0, usd_rate=1.0)],
+            2: [LotSale(id=2, holding_id=2, sold_on=date(2025, 6, 3), shares=5.0, price=150.0, usd_rate=None)],
+        }
+        [row] = self._realised(lots, sales)
+        assert row.realised_usd is None and row.proceeds_usd is None and row.realised_percent is None
+        assert row.cost_usd == 1_000.0
+        assert portfolio.realised_totals([row]).realised_usd is None
+
+    def test_only_positions_with_sales_and_their_sales_oldest_first(self):
+        lots = [self._lot(1, date(2023, 1, 2)), make_holding(id=2, ticker="HELD")]
+        sales = {1: [
+            LotSale(id=1, holding_id=1, sold_on=date(2025, 6, 2), shares=1.0, price=150.0, usd_rate=1.0),
+            LotSale(id=2, holding_id=1, sold_on=date(2024, 6, 2), shares=1.0, price=120.0, usd_rate=1.0),
+        ]}
+        realised = self._realised(lots, sales)
+        assert [r.ticker for r in realised] == ["T"]
+        assert [s.sale.sold_on for s in realised[0].sales] == [date(2024, 6, 2), date(2025, 6, 2)]
+        assert (realised[0].first_sold, realised[0].last_sold) == (date(2024, 6, 2), date(2025, 6, 2))
+        assert realised[0].average_sale_price == 135.0 and realised[0].average_cost == 100.0
+
+    def test_the_totals_split_by_term(self):
+        lot = self._lot(1, date(2024, 2, 5))
+        sales = {1: [
+            LotSale(id=1, holding_id=1, sold_on=date(2024, 6, 1), shares=2.0, price=90.0, usd_rate=1.0),
+            LotSale(id=2, holding_id=1, sold_on=date(2025, 6, 1), shares=4.0, price=150.0, usd_rate=1.0),
+        ]}
+        totals = portfolio.realised_totals(self._realised([lot], sales))
+        assert (totals.short_term_usd, totals.long_term_usd, totals.realised_usd) == (-20.0, 200.0, 180.0)
+        assert totals.cost_usd == 600.0 and totals.realised_percent == 30.0 and totals.sale_count == 2
+
+
+class TestSoldOutPositions:
+    """A position sold out entirely leaves the holdings table for the realised one, and stays in the totals."""
+
+    def _sell_out(self, conn, ticker="GONE"):
+        lot = repo.insert_holding(conn, make_holding(ticker=ticker, average_purchase_price=100.0, shares=10.0))
+        repo.upsert_quote(conn, make_quote(ticker=ticker, last_close=120.0))
+        repo.insert_sale(conn, LotSale(holding_id=lot.id, sold_on=date(2026, 6, 1), shares=10.0,
+                                       price=150.0, usd_rate=1.0))
+
+    async def test_it_leaves_the_holdings_table_but_not_the_totals(self, client, conn):
+        self._sell_out(conn)
+        repo.insert_holding(conn, make_holding(ticker="AAPL"))
+        repo.upsert_quote(conn, make_quote(ticker="AAPL"))
+        async with client as ac:
+            body = (await ac.get("/portfolio")).text
+        holdings, realised = body.split('id="realised"')
+        assert 'data-holding="AAPL"' in holdings and 'data-holding="GONE"' not in holdings
+        assert "GONE" in realised and "Sold out" in realised
+        assert "+500.00" in holdings.split("<table")[0]       # 10 x (150 - 100) still in the strip
+
+    async def test_with_everything_sold_the_table_says_where_it_went(self, client, conn):
+        self._sell_out(conn)
+        async with client as ac:
+            body = (await ac.get("/portfolio")).text
+        assert "Nothing held right now" in body
+        assert "No holdings yet" not in body
+        assert 'id="realised"' in body
+
+
+class TestRealisedTable:
+    async def test_nothing_sold_no_table(self, client, conn):
+        repo.insert_holding(conn, make_holding(ticker="AAPL"))
+        repo.upsert_quote(conn, make_quote(ticker="AAPL"))
+        async with client as ac:
+            body = (await ac.get("/portfolio")).text
+        assert 'id="realised"' not in body
+
+    async def test_a_position_sold_from_shows_its_sales_terms_and_what_is_left(self, client, conn):
+        old = repo.insert_holding(conn, make_holding(ticker="MSFT", purchase_date=date(2020, 3, 23),
+                                                     average_purchase_price=100.0, shares=15.0))
+        new = repo.insert_holding(conn, make_holding(ticker="MSFT", purchase_date=date(2026, 2, 2),
+                                                     average_purchase_price=400.0, shares=5.0))
+        repo.upsert_quote(conn, make_quote(ticker="MSFT", name="Microsoft Corporation", last_close=500.0))
+        for lot, shares in ((old, 5.0), (new, 2.0)):
+            repo.insert_sale(conn, LotSale(holding_id=lot.id, sold_on=date(2026, 9, 30), shares=shares,
+                                           price=500.0, usd_rate=1.0))
+        async with client as ac:
+            body = (await ac.get("/portfolio")).text
+        table = body.split('id="realised"')[1]
+        assert "Realised gains and losses" in table
+        assert ">Partial Long<" in table and ">Long<" in table and ">Short<" in table
+        assert "+2,200.00" in table                       # 5 x 400 + 2 x 100
+        assert "Short-term" in table and "+200.00" in table and "+2,000.00" in table
+        assert re.search(r">\s*13\.00\s*</td>", table)          # still held: 10 + 3
+        assert "isOpen('sold:MSFT')" in table
+        # The headline strip's Realised points down to it.
+        assert 'href="#realised"' in body
+
+    async def test_a_sold_out_position_says_so(self, client, conn):
+        lot = repo.insert_holding(conn, make_holding(ticker="META", purchase_date=date(2021, 5, 3), shares=10.0))
+        repo.upsert_quote(conn, make_quote(ticker="META"))
+        repo.insert_sale(conn, LotSale(holding_id=lot.id, sold_on=date(2024, 2, 2), shares=10.0, price=474.99, usd_rate=1.0))
+        async with client as ac:
+            body = (await ac.get("/portfolio")).text
+        assert "Sold out" in body.split('id="realised"')[1]
