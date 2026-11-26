@@ -428,6 +428,15 @@
 </form>
 {%- endmacro %}
 
+{#
+  A ticker field's hint, "e.g. TSAE or 5540.T", from companies.example_tickers:
+  stored companies, so what it suggests typing turns up in the suggestions. The
+  demo stores only made-up companies, where "e.g. AAPL" would find nothing.
+#}
+{% macro ticker_hint(examples) -%}
+{{ ("e.g. " ~ examples | join(" or ")) if examples else "" }}
+{%- endmacro %}
+
 {% macro field_error(errors, name) -%}
 {% if errors and errors.get(name) %}
 <p class="mt-1 text-xs text-rose-600 dark:text-rose-400">{{ errors[name] }}</p>

@@ -19,16 +19,21 @@ when it is wrong:
 import html
 import json
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import httpx
 import pytest
 
+from app.db import engine as engine_module
+from app.db.repositories import companies
+from app.db.repositories import portfolio as portfolio_repo
 from app.main import app as fastapi_app
+from app.models import PortfolioHolding, PortfolioQuote
 from app.routers import compare_stocks as page
 from app.services import portfolio_refresh, stock_comparison
 from app.services.benchmark import MAX_CHART_POINTS, downsample
 from app.services.yahoo_client import PriceHistory, YahooClient, YahooError
+from tests.fixtures.sample_data import make_company
 
 # Forty consecutive days. The arithmetic does not care which days a market was
 # open - the axis is whatever the histories contain - and a real calendar here
@@ -358,9 +363,11 @@ WINDOW = f"period=custom&start={DAYS[0].isoformat()}&end={LAST.isoformat()}"
 
 
 @pytest.fixture
-def client():
-    # No database: neither route reads one.
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=fastapi_app), base_url="http://test")
+def client(conn):
+    # The page reads the database for its hint; the result never does.
+    fastapi_app.dependency_overrides[engine_module.get_connection] = lambda: conn
+    yield httpx.AsyncClient(transport=httpx.ASGITransport(app=fastapi_app), base_url="http://test")
+    fastapi_app.dependency_overrides.clear()
 
 
 @pytest.fixture
@@ -436,6 +443,87 @@ class TestPage:
         async with client as ac:
             response = await ac.get("/compare-stocks?tickers=A,B,C,D,E,F,G")
         assert picker_of(response.text)["tickers"] == ["A", "B", "C", "D", "E"]
+
+
+def hold(conn, ticker, name=None):
+    """A lot of `ticker`, and the quote a refresh would store for it when `name` is given."""
+    portfolio_repo.insert_holding(conn, PortfolioHolding(
+        ticker=ticker, purchase_date=date(2024, 1, 2), average_purchase_price=100.0, shares=10.0,
+    ))
+    if name:
+        portfolio_repo.upsert_quote(conn, PortfolioQuote(ticker=ticker, fetched_at=datetime.now(), name=name))
+
+
+class TestSuggestions:
+    """
+    What the picker offers as you type: stored companies and the portfolio's
+    holdings. The demo stores only made-up companies, so without the holdings
+    typing AAPL - which the portfolio holds - would offer nothing.
+    """
+
+    async def search(self, client, q):
+        async with client as ac:
+            response = await ac.get("/fragments/stock-search", params={"q": q})
+        assert response.status_code == 200
+        return response.json()["results"]
+
+    async def test_a_holding_is_offered_though_no_statements_are_stored(self, client, conn):
+        hold(conn, "AAPL", "Apple Inc.")
+        assert await self.search(client, "aap") == [{"ticker": "AAPL", "name": "Apple Inc.", "held": True}]
+
+    async def test_a_holding_is_found_by_its_name_once_a_refresh_has_named_it(self, client, conn):
+        hold(conn, "NESN.SW", "Nestle S.A.")
+        assert [r["ticker"] for r in await self.search(client, "nestl")] == ["NESN.SW"]
+
+    async def test_a_holding_not_yet_refreshed_is_offered_by_its_ticker(self, client, conn):
+        hold(conn, "AAPL")
+        assert await self.search(client, "AAPL") == [{"ticker": "AAPL", "name": None, "held": True}]
+
+    async def test_a_stored_company_that_is_also_held_is_offered_once_and_says_so(self, client, conn):
+        companies.insert(conn, make_company(ticker="AAPL", name="Apple Inc."))
+        hold(conn, "AAPL", "Apple Inc.")
+        hold(conn, "AAPL", "Apple Inc.")  # a second lot
+        assert await self.search(client, "AAPL") == [{"ticker": "AAPL", "name": "Apple Inc.", "held": True}]
+
+    async def test_holdings_and_companies_share_one_ranking(self, client, conn):
+        """A ticker that starts with what was typed first, whichever list it came from."""
+        companies.insert(conn, make_company(ticker="CAAP", name="Corporacion America"))
+        companies.insert(conn, make_company(ticker="AAON", name="AAON Inc."))
+        hold(conn, "AAPL", "Apple Inc.")
+        assert [r["ticker"] for r in await self.search(client, "AA")] == ["AAON", "AAPL", "CAAP"]
+
+    async def test_a_company_that_is_not_held_says_so(self, client, conn):
+        companies.insert(conn, make_company(ticker="CBLT", name="Cobalt Cloud Systems"))
+        assert await self.search(client, "CBLT") == [{"ticker": "CBLT", "name": "Cobalt Cloud Systems", "held": False}]
+
+    async def test_nothing_typed_offers_nothing(self, client, conn):
+        hold(conn, "AAPL", "Apple Inc.")
+        assert await self.search(client, "") == []
+
+
+class TestHint:
+    """The field's placeholder names stored companies, so what it suggests typing turns up."""
+
+    async def test_it_names_the_largest_company_of_each_kind_of_ticker(self, client, conn):
+        for ticker, cap in (("TSAE", 41), ("NGFR", 1), ("5540.T", 624), ("2839.HK", 8)):
+            companies.insert(conn, make_company(ticker=ticker, market_cap=cap * 10**9))
+        async with client as ac:
+            response = await ac.get("/compare-stocks")
+        assert picker_of(response.text)["hint"] == "Add a ticker, e.g. TSAE or 5540.T"
+        assert 'placeholder="Add a ticker, e.g. TSAE or 5540.T"' in response.text
+
+    async def test_one_kind_alone_is_named_alone(self, client, conn):
+        companies.insert(conn, make_company(ticker="CBLT"))
+        async with client as ac:
+            response = await ac.get("/compare-stocks")
+        assert picker_of(response.text)["hint"] == "Add a ticker, e.g. CBLT"
+
+    async def test_with_no_companies_it_names_none(self, client, conn):
+        hold(conn, "AAPL", "Apple Inc.")  # held, but the hint is for stored companies
+        async with client as ac:
+            response = await ac.get("/compare-stocks")
+        assert picker_of(response.text)["hint"] == "Add a ticker"
+        assert "AAPL" not in response.text
 
 
 class TestResult:

@@ -33,9 +33,10 @@ def _parse_date(raw: str | None) -> date | None:
         return None
 
 
-def _base_context(ticker: str, period: str, from_date, to_date):
+def _base_context(conn, ticker: str, period: str, from_date, to_date):
     return {
         "active_page": "delete",
+        "ticker_examples": companies.example_tickers(conn),
         "ticker": ticker,
         "period": period,
         "selected_from": from_date or "",
@@ -59,7 +60,7 @@ def delete_statements_page(
 ):
     ticker = ticker.strip().upper()
     period = period if period in ("annual", "quarter") else "annual"
-    context = _base_context(ticker, period, from_date, to_date)
+    context = _base_context(conn, ticker, period, from_date, to_date)
 
     if ticker:
         company = companies.fetch_from_ticker(conn, ticker)
@@ -83,7 +84,7 @@ def delete_statements_run(
 ):
     ticker = ticker.strip().upper()
     period = period if period in ("annual", "quarter") else "annual"
-    context = _base_context(ticker, period, from_date, to_date)
+    context = _base_context(conn, ticker, period, from_date, to_date)
 
     company = companies.fetch_from_ticker(conn, ticker)
     if company is None:

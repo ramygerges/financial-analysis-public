@@ -55,7 +55,7 @@
              @click.outside="close()" @keydown.escape="close()">
           <label for="{{ side.key }}-ticker" class="field-label">Ticker</label>
           <input id="{{ side.key }}-ticker" name="{{ side.key }}" value="{{ side.ticker }}"
-                 placeholder="{{ 'e.g. AAPL' if loop.first else 'e.g. 1346.HK' }}"
+                 placeholder="{{ m.ticker_hint(ticker_examples[:1] if loop.first else ticker_examples[-1:]) }}"
                  class="field-input uppercase placeholder:normal-case" autocomplete="off" spellcheck="false"
                  x-ref="input"
                  @input.debounce.200ms="search($event.target.value)"

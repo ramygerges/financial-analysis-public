@@ -3,8 +3,9 @@
  *
  * THE PICKER IS CLIENT STATE. The tickers, the window and the custom dates live
  * in one Alpine component on the form, and every change resubmits it; htmx
- * swaps the result in underneath. Suggestions come from `tickerSearch` - the
- * companies already stored - but they suggest without restricting, because
+ * swaps the result in underneath. Suggestions come from `tickerSearch`, here
+ * pointed at the companies already stored and the portfolio's holdings
+ * (compare_stocks.suggestions) - but they suggest without restricting, because
  * anything Yahoo prices can be compared: an ETF, an index, a company never
  * ingested. Whether Yahoo knows a symbol is for Yahoo to say, so an unknown one
  * is named in the result rather than refused here.
@@ -31,6 +32,11 @@ function stockComparison(searchEndpoint, options) {
 
     full() {
       return this.tickers.length >= options.limit;
+    },
+
+    /* The hint names stored companies, so what it suggests typing turns up. */
+    placeholder() {
+      return this.full() ? 'Remove one to add another' : options.hint;
     },
 
     /* Enter takes the highlighted suggestion, or else what was typed: most

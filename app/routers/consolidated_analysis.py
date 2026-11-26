@@ -92,6 +92,7 @@ def consolidated_analysis_page(
     arranged = arrange_groups(consolidated_row_order.fetch(conn))
     context = {
         "active_page": "consolidated",
+        "ticker_examples": companies.example_tickers(conn),
         "ticker": (ticker or "").strip().upper(),
         "period": period if period in ("annual", "quarter") else "annual",
         "from_date": from_date,

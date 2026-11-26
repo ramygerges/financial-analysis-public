@@ -69,6 +69,52 @@ class TestSearchRepository:
         assert companies.search(seeded, "_") == []
 
 
+class TestExampleTickers:
+    """What the ticker fields' hints name: stored companies, one of each ticker form."""
+
+    def test_the_largest_without_a_suffix_then_the_largest_with_one(self, conn):
+        for ticker, cap in (("TSAE", 41), ("NGFR", 1), ("5540.T", 624), ("2839.HK", 8), ("NOCAP", None)):
+            companies.insert(conn, make_company(ticker=ticker, market_cap=cap and cap * 10**9))
+        assert companies.example_tickers(conn) == ["TSAE", "5540.T"]
+
+    def test_a_company_with_no_market_cap_is_named_when_it_is_all_there_is(self, conn):
+        companies.insert(conn, make_company(ticker="NOCAP", market_cap=None))
+        assert companies.example_tickers(conn) == ["NOCAP"]
+
+    def test_no_companies_no_examples(self, conn):
+        assert companies.example_tickers(conn) == []
+
+
+class TestHints:
+    """
+    Every field that searches stored companies hints at stored ones. The demo
+    stores only made-up companies, where "e.g. AAPL" would find nothing.
+    """
+
+    @pytest.fixture
+    def stored(self, conn):
+        for ticker, cap in (("TSAE", 41), ("5540.T", 624)):
+            companies.insert(conn, make_company(ticker=ticker, market_cap=cap * 10**9))
+
+    @pytest.mark.parametrize("path", ["/consolidated-analysis", "/delete-statements"])
+    async def test_a_single_field_names_both(self, client, stored, path):
+        async with client as ac:
+            body = (await ac.get(path)).text
+        assert 'placeholder="e.g. TSAE or 5540.T"' in body
+        assert "e.g. AAPL" not in body
+
+    async def test_compare_fundamentals_names_one_in_each_field(self, client, stored):
+        async with client as ac:
+            body = (await ac.get("/compare-fundamentals")).text
+        assert 'placeholder="e.g. TSAE"' in body and 'placeholder="e.g. 5540.T"' in body
+        assert "e.g. AAPL" not in body and "e.g. 1346.HK" not in body
+
+    async def test_with_no_companies_the_hint_is_empty_rather_than_wrong(self, client, conn):
+        async with client as ac:
+            body = (await ac.get("/consolidated-analysis")).text
+        assert 'placeholder=""' in body and "e.g. AAPL" not in body
+
+
 class TestSearchEndpoint:
     async def test_returns_ticker_name_and_exchange(self, client, seeded):
         async with client as ac:
