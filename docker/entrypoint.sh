@@ -30,7 +30,12 @@ EOF
 python -m app.cli migrate
 python -m app.demo_seed
 
-echo "Financial Analysis demo: open http://localhost:${DEMO_PORT:-8080}"
+# Railway names the public domain it serves the app at; Docker Compose has none.
+if [ -n "$RAILWAY_PUBLIC_DOMAIN" ]; then
+  echo "Financial Analysis demo: open https://$RAILWAY_PUBLIC_DOMAIN/start"
+else
+  echo "Financial Analysis demo: open http://localhost:${DEMO_PORT:-8080}"
+fi
 # PORT is what hosting platforms tell an app to listen on; 8000 in Docker
 # Compose. The proxy headers give the public demo's rate limit each visitor's
 # own address rather than the platform's proxy's.

@@ -671,6 +671,38 @@ and trusts the platform's `X-Forwarded-For` for visitors' addresses; set
 It needs a MySQL 8 database (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`,
 `DB_NAME`); on its first start it creates the tables and seeds them.
 
+### On Railway
+
+Railway builds the `Dockerfile` it finds at the root. A project needs two
+services:
+
+1. **MySQL**, from Railway's database templates.
+2. **The app**, from this repository (or `railway up` from a checkout), with
+   these variables. The `${{MySQL.…}}` ones are Railway references, filled in
+   from the MySQL service over the private network:
+
+   ```
+   DEMO_MODE=true
+   PUBLIC_DEMO=true
+   DEMO_RESET_HOURS=24
+   DB_HOST=${{MySQL.MYSQLHOST}}
+   DB_PORT=${{MySQL.MYSQLPORT}}
+   DB_USER=${{MySQL.MYSQLUSER}}
+   DB_PASSWORD=${{MySQL.MYSQLPASSWORD}}
+   DB_NAME=${{MySQL.MYSQLDATABASE}}
+   ```
+
+   Under the app's Settings, set the healthcheck path to `/start` with a
+   timeout of 300 seconds, so a deployment counts as up only after the
+   migrations and the seed. Then generate a domain under Networking, and link
+   to `https://<domain>/start`.
+
+Connected to this repository's `main` branch, Railway redeploys on every
+push to it, and the seed leaves an existing demo database as it is.
+
+Keep the app to one replica: the write limit and the reset schedule live in
+the process, so two would each keep their own.
+
 ## Setup
 
 Requires Python 3.10+, Node (for the Tailwind build) and a MySQL database with
