@@ -1,3 +1,4 @@
+import ipaddress
 from functools import lru_cache
 from typing import Literal
 
@@ -41,6 +42,16 @@ class Settings(BaseSettings):
     # DEMO_RESET_HOURS it goes back to the seed on that schedule.
     public_demo: bool = False
     demo_reset_hours: float | None = None
+
+    # Visit alerts (app/visit_alerts.py): a notification through ntfy when
+    # someone new opens the app. Off without a topic. Anyone who knows the
+    # topic can read the alerts, so it should be long and random.
+    visit_alerts_ntfy_topic: str | None = None
+    visit_alerts_ntfy_server: str = "https://ntfy.sh"
+    # The key in /visit-alerts/me?key=..., which marks a browser as the owner's.
+    visit_alerts_me_key: str | None = None
+    # Addresses never alerted on, comma-separated: single IPs or CIDR ranges.
+    visit_alerts_ignore_ips: str = ""
 
     # OpenDART (opendart.fss.or.kr) supplies statements for Korean listings FMP
     # doesn't carry - its KOSDAQ coverage is 448 of roughly 1,700. Optional:
@@ -88,6 +99,14 @@ class Settings(BaseSettings):
             raise ValueError("PUBLIC_DEMO needs DEMO_MODE too: the public demo serves only the demo's made-up data.")
         if self.demo_reset_hours is not None and self.demo_reset_hours <= 0:
             raise ValueError("DEMO_RESET_HOURS has to be more than 0, or left unset for no resets.")
+        for part in self.visit_alerts_ignore_ips.split(","):
+            try:
+                if part.strip():
+                    ipaddress.ip_network(part.strip(), strict=False)
+            except ValueError:
+                raise ValueError(
+                    f"VISIT_ALERTS_IGNORE_IPS: {part.strip()!r} is not an IP address or a CIDR range."
+                ) from None
         return self
 
     @property

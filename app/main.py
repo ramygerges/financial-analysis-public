@@ -22,6 +22,8 @@ from app.routers import (
 from app.public_demo import PublicDemoMiddleware, start_resets
 from app.security import SameOriginMiddleware
 from app.static_files import RevalidatedStaticFiles
+from app.visit_alerts import VisitAlertsMiddleware
+from app.visit_alerts import router as visit_alerts_router
 
 
 @asynccontextmanager
@@ -43,12 +45,16 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Financial Analysis", version="2.0.0", lifespan=lifespan)
 
 app.add_middleware(SameOriginMiddleware)
-# Outermost, so a refused request in the public demo never reaches a route.
+# Outside everything but visit alerts, so a refused request in the public demo
+# never reaches a route.
 app.add_middleware(PublicDemoMiddleware)
+# Outermost, so it sees the pages the public demo serves in place of a tool's.
+app.add_middleware(VisitAlertsMiddleware)
 app.mount("/static", RevalidatedStaticFiles(directory="static"), name="static")
 
 app.include_router(dashboard.router)
 app.include_router(demo.router)
+app.include_router(visit_alerts_router)
 app.include_router(commands.router)
 app.include_router(populate_companies.router)
 app.include_router(delete_statements.router)
