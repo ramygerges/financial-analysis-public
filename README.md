@@ -703,6 +703,33 @@ push to it, and the seed leaves an existing demo database as it is.
 Keep the app to one replica: the write limit and the reset schedule live in
 the process, so two would each keep their own.
 
+### Visit alerts
+
+The app can send a notification to your phone when someone new opens it,
+through [ntfy](https://ntfy.sh), a free push-notification app that needs no
+account (`app/visit_alerts.py`):
+
+```
+Opened /start · came from linkedin.com
+Chrome on Mac
+81.2.69.142 · Comcast Cable Communications, LLC
+San Jose, California, US (approximate)
+```
+
+| Setting | What it does |
+| --- | --- |
+| `VISIT_ALERTS_NTFY_TOPIC` | Turns alerts on, sent to this ntfy topic. Anyone who knows it can read them, so make it long and random. Subscribe to it in the ntfy app. |
+| `VISIT_ALERTS_ME_KEY` | Opening `/visit-alerts/me?key=<this>` once in a browser leaves that browser out of alerts for 400 days. Do it on each of your devices. |
+| `VISIT_ALERTS_IGNORE_IPS` | Addresses never alerted on, comma-separated: IPs or CIDR ranges. |
+| `VISIT_ALERTS_NTFY_SERVER` | Another ntfy server than `https://ntfy.sh`. |
+
+Only a browser loading a page counts. Search engines, link previews, scripts,
+a page's own requests, pages that aren't found and Railway's health checks
+don't, and one address is alerted on at most once every six hours. The
+network and place come from ipinfo.io's free lookup, so each new visitor's
+address goes to ipinfo.io as well as to ntfy. An alert whose lookup fails is
+sent without them.
+
 ## Setup
 
 Requires Python 3.10+, Node (for the Tailwind build) and a MySQL database with
