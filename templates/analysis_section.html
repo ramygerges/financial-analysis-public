@@ -37,7 +37,9 @@
 {% else %}
 <div class="mb-6">
   {{ m.breadcrumbs(trail) }}
-  <div class="flex items-center gap-2.5">
+  {# Wraps, so on a phone the buttons take a line of their own rather than
+     running off the side. #}
+  <div class="flex flex-wrap items-center gap-x-2.5 gap-y-2">
     {{ m.completion_mark(section.completion, "section", "h-6 w-6") }}
     <h1 class="min-w-0 text-2xl font-semibold tracking-tight">{{ section.title }}</h1>
     {% call m.info_tip("How this page works", width="w-96") %}
@@ -73,8 +75,12 @@
    `pr-9` is the gutter those arrows sit in, to the right of each card: their
    width (h-7 w-7) plus the gap before them (ml-2). Padding rather than a
    narrower card, so the add-heading button and the section links below line
-   up with the cards' right edge too. #}
-<div class="max-w-3xl space-y-6 pr-9"
+   up with the cards' right edge too.
+
+   Not on a phone, where the arrows are gone and the cards have the width:
+   there it went to the answers, which the gutter and the cards' own padding
+   had squeezed to little more than half the screen. #}
+<div class="max-w-3xl space-y-6 sm:pr-9"
      x-data='reorderable({{ url_for("analysis_headings_order", section_id=section.id) | string | tojson }}, "heading")'>
   {% for heading in section.headings %}{% include "partials/framework_heading.html" %}{% endfor %}
 

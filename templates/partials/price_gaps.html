@@ -42,8 +42,8 @@ The {{ close.day.strftime("%-d %b %Y") }} close, {{ close.currency }} {{ close.p
 {%- set explained = workings[fiscal_date][column] %}
 <span id="gap-{{ loop.index0 }}-{{ fiscal_date }}" hx-swap-oob="true" class="block h-4 text-xs"
       {%- if explained %} data-gap-workings='{{ explained.as_data() | tojson }}'{% endif %}>
-{%- if fiscal_date == latest_date %}{{ m.gap_label(basis.gap(limit.value, limit.currency), "this limit price", "Your price" if basis.typed else "Today's price") }}
-{%- elif close %}{{ m.gap_label(close.gap(limit.value, limit.currency), "this limit price", year_end_close(close, limit.currency)) }}
+{%- if fiscal_date == latest_date %}{{ m.gap_label(basis.gap(limit.value, limit.currency), "this limit price", "Your price" if basis.typed else "Today's price", brief=true) }}
+{%- elif close %}{{ m.gap_label(close.gap(limit.value, limit.currency), "this limit price", year_end_close(close, limit.currency), brief=true) }}
 {%- endif -%}
 </span>
 {%- endfor %}

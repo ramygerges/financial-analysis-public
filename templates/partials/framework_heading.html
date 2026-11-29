@@ -15,6 +15,9 @@
   card's down arrow are hidden by CSS alone - the cards are the only
   <section>s in the list, so :first-of-type and :last-of-type pick them out -
   which keeps them right however the cards are moved, added or removed.
+
+  A phone has no arrows, nor the gutter they need: the width goes to the
+  answers, and the headings keep the order they were given elsewhere.
 #}
 {% macro arrow(direction, step, label, hidden_at_the_end) -%}
 <button type="button" data-move="{{ direction }}" @click="move($el, {{ step }})" aria-label="{{ label }}"
@@ -24,12 +27,12 @@
 </button>
 {%- endmacro %}
 <section data-heading data-order-id="{{ heading.id }}" class="group/heading card relative" aria-labelledby="heading-{{ heading.id }}">
-  <div class="absolute left-full top-1/2 ml-2 flex -translate-y-1/2 flex-col gap-1">
+  <div class="absolute left-full top-1/2 ml-2 flex -translate-y-1/2 flex-col gap-1 max-sm:hidden">
     {{ arrow("up", -1, "Move Up", "group-first-of-type/heading:invisible") }}
     {{ arrow("down", 1, "Move Down", "group-last-of-type/heading:invisible") }}
   </div>
 
-  <div class="flex items-start gap-2.5 border-b border-slate-200 px-5 py-3 dark:border-slate-700">
+  <div class="flex items-start gap-2.5 border-b border-slate-200 px-4 py-3 sm:px-5 dark:border-slate-700">
     <span class="mt-1">{{ m.completion_mark(heading.completion, "heading") }}</span>
     <h2 class="min-w-0 flex-1 font-semibold">
       {{ m.inline_edit(url_for('analysis_heading_edit', heading_id=heading.id), "title", heading.title,
@@ -45,7 +48,7 @@
 
   {# The heading's questions are a `reorderable` list of their own, dragged by
      their grips and saved as a whole order, like the headings around them. #}
-  <div class="space-y-5 p-5"
+  <div class="space-y-5 p-4 sm:p-5"
        x-data='reorderable({{ url_for("analysis_questions_order", heading_id=heading.id) | string | tojson }}, "question")'>
     {% for question in heading.questions %}{% include "partials/framework_question.html" %}{% endfor %}
 

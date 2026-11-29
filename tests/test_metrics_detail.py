@@ -52,7 +52,7 @@ def company(conn):
 
 def columns(body: str) -> list[str]:
     """Every statement table's date columns, in order, all four tables together."""
-    return re.findall(r'<th scope="col" class="whitespace-nowrap px-4 py-2\.5 text-right[^"]*">(\w{3} \d{4})</th>', body)
+    return re.findall(r'<th scope="col" class="whitespace-nowrap [^"]*text-right[^"]*">(\w{3} \d{4})</th>', body)
 
 
 def counts(body: str) -> dict[str, int]:

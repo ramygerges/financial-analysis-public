@@ -165,9 +165,14 @@
   #}
   <div id="comparison" class="flex h-7 min-w-0 flex-1 items-center justify-end gap-2 self-center overflow-hidden whitespace-nowrap text-sm">
     {# Only a completed comparison says anything. One selected cell shows its ring
-       and nothing else - there is no prompt to read. #}
+       and nothing else - there is no prompt to read.
+
+       A phone has no room for it beside the tabs - it showed one date and a
+       dot - and the tabs are often scrolled out of sight there anyway, a long
+       way above the cells compared. So there it is a bar across the foot of
+       the screen, its words wrapping, over the table rather than in it. #}
     <template x-if="ready">
-      <span class="flex min-w-0 items-center gap-2">
+      <span class="flex min-w-0 items-center gap-2 max-sm:fixed max-sm:inset-x-4 max-sm:bottom-4 max-sm:z-40 max-sm:flex-wrap max-sm:gap-y-1 max-sm:whitespace-normal max-sm:rounded-xl max-sm:bg-white max-sm:px-4 max-sm:py-3 max-sm:shadow-lg max-sm:ring-1 max-sm:ring-slate-200 dark:max-sm:bg-slate-800 dark:max-sm:ring-slate-600">
         <span class="min-w-0 truncate font-semibold text-slate-900 dark:text-slate-100" x-text="first.metric"></span>
         <span class="shrink-0 font-mono text-slate-500 dark:text-slate-400"
               x-text="ordered[0].date + ' → ' + ordered[1].date"></span>
@@ -182,7 +187,7 @@
           <span class="truncate text-amber-700 dark:text-amber-500" x-text="result.note"></span>
         </template>
         <button type="button" @click="clear()" aria-label="Clear the comparison"
-                class="inline-flex shrink-0 cursor-pointer items-center rounded-md p-1 text-slate-400 hover:bg-slate-50 hover:text-slate-700 dark:hover:bg-slate-700/60 dark:hover:text-slate-200">
+                class="inline-flex shrink-0 cursor-pointer items-center rounded-md p-1 text-slate-400 max-sm:ml-auto hover:bg-slate-50 hover:text-slate-700 dark:hover:bg-slate-700/60 dark:hover:text-slate-200">
           {{ m.icon("x-mark", "h-4 w-4") }}
         </button>
       </span>
@@ -324,16 +329,22 @@
   The rules are the cells' own - the header's an inset shadow - in a table
   whose borders are kept apart: a collapsed table's borders belong to no one
   cell, and stay behind, or are painted over, when the sticky cells move.
+
+  On a phone the metric column keeps to `row-label`'s width, its names
+  wrapping, and the cells' padding is a little tighter, so two fiscal dates fit
+  beside it rather than part of one. The grips are gone there: dragging rows
+  in a box that scrolls inside a scrolling page is no job for a phone, and the
+  order made elsewhere still holds.
 #}
 <div class="card overflow-hidden">
   <div class="max-h-[70vh] overflow-auto">
     <table class="min-w-full border-separate border-spacing-0 text-sm">
       <thead>
         <tr>
-          <th scope="col" class="sticky left-0 top-0 z-30 bg-white px-4 py-3 text-left font-semibold text-slate-500 shadow-[inset_0_-1px_0_var(--color-slate-200)] dark:bg-slate-800 dark:text-slate-400 dark:shadow-[inset_0_-1px_0_var(--color-slate-700)]">Metric</th>
+          <th scope="col" class="sticky left-0 top-0 z-30 bg-white px-3 py-3 text-left sm:px-4 font-semibold text-slate-500 shadow-[inset_0_-1px_0_var(--color-slate-200)] dark:bg-slate-800 dark:text-slate-400 dark:shadow-[inset_0_-1px_0_var(--color-slate-700)]">Metric</th>
           {% for row in rows | reverse %}
           {# An opaque background is required: without it the scrolling rows show through. #}
-          <th scope="col" class="sticky top-0 z-20 whitespace-nowrap bg-white px-4 py-3 text-right font-semibold text-slate-500 shadow-[inset_0_-1px_0_var(--color-slate-200)] dark:bg-slate-800 dark:text-slate-400 dark:shadow-[inset_0_-1px_0_var(--color-slate-700)]">{{ row["Fiscal Date"] }}</th>
+          <th scope="col" class="sticky top-0 z-20 whitespace-nowrap bg-white px-3 py-3 text-right sm:px-4 font-semibold text-slate-500 shadow-[inset_0_-1px_0_var(--color-slate-200)] dark:bg-slate-800 dark:text-slate-400 dark:shadow-[inset_0_-1px_0_var(--color-slate-700)]">{{ row["Fiscal Date"] }}</th>
           {% endfor %}
         </tr>
       </thead>
@@ -346,7 +357,7 @@
         <tr>
           <th scope="colgroup" colspan="{{ rows | length + 1 }}"
               class="px-0 pb-2 text-left {{ 'pt-4' if loop.first else 'pt-6 shadow-[inset_0_1px_0_var(--color-slate-200)] dark:shadow-[inset_0_1px_0_var(--color-slate-700)]' }}">
-            <span class="sticky left-0 flex w-max items-center gap-2 px-4 text-[0.9375rem] font-semibold text-slate-900 dark:text-slate-100">
+            <span class="sticky left-0 flex w-max items-center gap-2 px-3 text-[0.9375rem] sm:px-4 font-semibold text-slate-900 dark:text-slate-100">
               {{ m.icon(group.icon, "h-5 w-5 text-brand-600 dark:text-brand-400") }}{{ group.label }}
             </span>
           </th>
@@ -374,11 +385,11 @@
         {% set gap_slot = limit_columns.index(column) if column in limit_columns else none %}
         <tr data-order-id="{{ column }}" @pointerdown="grab($el, $event)" x-show="!isHidden('{{ column | e }}')"{% if column in hidden_rows %} style="display: none"{% endif %}
             class="group/row relative cursor-grab hover:bg-slate-50 dark:hover:bg-slate-700/30">
-          <th scope="row" class="sticky left-0 z-10 whitespace-nowrap border-slate-200 bg-white py-2.5 pl-1.5 pr-3 text-left font-medium text-slate-900 group-hover/row:bg-slate-50 in-[tr:not(:first-child)]:border-t dark:border-slate-700/70 dark:bg-slate-800 dark:text-slate-200 dark:group-hover/row:bg-slate-700">
+          <th scope="row" class="row-label sticky left-0 z-10 border-slate-200 bg-white py-2.5 pl-3 pr-2 text-left sm:pl-1.5 sm:pr-3 font-medium text-slate-900 group-hover/row:bg-slate-50 in-[tr:not(:first-child)]:border-t dark:border-slate-700/70 dark:bg-slate-800 dark:text-slate-200 dark:group-hover/row:bg-slate-700">
             <span class="flex items-center gap-1">
               <button type="button" data-drag-handle aria-label="Drag to move {{ column }}" aria-keyshortcuts="ArrowUp ArrowDown"
                       @keydown.arrow-up.prevent="move($el, -1)" @keydown.arrow-down.prevent="move($el, 1)"
-                      class="group/tip relative flex h-6 w-5 shrink-0 cursor-grab touch-none items-center justify-center rounded text-slate-300 transition-colors group-hover/row:text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:text-slate-600 dark:group-hover/row:text-slate-500 dark:hover:bg-slate-700/60 dark:hover:text-slate-300">
+                      class="group/tip relative flex h-6 w-5 shrink-0 cursor-grab touch-none items-center justify-center rounded text-slate-300 max-sm:hidden transition-colors group-hover/row:text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:text-slate-600 dark:group-hover/row:text-slate-500 dark:hover:bg-slate-700/60 dark:hover:text-slate-300">
                 {{ m.icon("grip", "h-4 w-4") }}
                 {{ m.hover_tip("Drag to move", side="right") }}
               </button>
@@ -410,7 +421,7 @@
           <td data-value="{{ row[column] }}" @click="select('{{ column | e }}', '{{ row["Fiscal Date"] }}', $el.dataset.value)"
               {%- if explained %} data-limit-workings='{{ explained.as_data() | tojson }}'{% endif %}
               :class="isSelected('{{ column | e }}', '{{ row["Fiscal Date"] }}') ? 'ring-2 ring-inset ring-brand-600 bg-brand-50 dark:bg-slate-700' : ''"
-              class="cursor-pointer whitespace-nowrap border-slate-200 px-4 py-2.5 text-right tabular-nums in-[tr:not(:first-child)]:border-t dark:border-slate-700/70 hover:bg-slate-100 dark:hover:bg-slate-700/50 {{ 'text-slate-300 dark:text-slate-600' if row[column] == 'N/A' else 'text-slate-900 dark:text-slate-100' }}">
+              class="cursor-pointer whitespace-nowrap border-slate-200 px-3 py-2.5 text-right sm:px-4 tabular-nums in-[tr:not(:first-child)]:border-t dark:border-slate-700/70 hover:bg-slate-100 dark:hover:bg-slate-700/50 {{ 'text-slate-300 dark:text-slate-600' if row[column] == 'N/A' else 'text-slate-900 dark:text-slate-100' }}">
             {%- if explained and row[column] != 'N/A' %}<span data-figure class="underline decoration-slate-300 decoration-dotted underline-offset-4 dark:decoration-slate-500">{{ row[column] }}</span>{% else %}{{ row[column] }}{% endif %}
             {%- if gap_slot is not none %}<span id="gap-{{ gap_slot }}-{{ row['Fiscal Date'] }}" class="block h-4 text-xs"></span>{% endif %}</td>
           {% endfor %}
@@ -429,7 +440,7 @@
           <th scope="colgroup" colspan="{{ rows | length + 1 }}"
               class="px-0 py-2 text-left shadow-[inset_0_1px_0_var(--color-slate-200)] dark:shadow-[inset_0_1px_0_var(--color-slate-700)]">
             <button type="button" @click="open = !open; if (!open) revealed = []" :aria-expanded="open" aria-expanded="false"
-                    class="sticky left-0 flex w-max cursor-pointer items-center gap-2 px-4 py-1 text-sm font-semibold text-slate-500 transition-colors hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100">
+                    class="sticky left-0 flex w-max cursor-pointer items-center gap-2 px-3 py-1 text-sm sm:px-4 font-semibold text-slate-500 transition-colors hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100">
               {{ m.icon("eye-off", "h-4 w-4") }}
               <span>Hidden rows</span>
               <span class="rounded-full bg-slate-100 px-1.5 text-xs tabular-nums text-slate-600 dark:bg-slate-700 dark:text-slate-300"
@@ -441,7 +452,7 @@
         {% for group in groups %}
         {% for column in row_order[group.key] %}
         <tr x-show="open && (isHidden('{{ column | e }}') || revealed.includes('{{ column | e }}'))" style="display: none">
-          <th scope="row" class="sticky left-0 z-10 whitespace-nowrap border-t border-slate-200 bg-white py-2 pl-4 pr-4 text-left font-medium text-slate-500 dark:border-slate-700/70 dark:bg-slate-800 dark:text-slate-400">
+          <th scope="row" class="row-label sticky left-0 z-10 border-t border-slate-200 bg-white py-2 pl-3 pr-2 text-left sm:px-4 font-medium text-slate-500 dark:border-slate-700/70 dark:bg-slate-800 dark:text-slate-400">
             <label class="flex cursor-pointer items-center gap-2.5">
               <input type="checkbox" :checked="!isHidden('{{ column | e }}')"
                      @change="if ($event.target.checked && !revealed.includes('{{ column | e }}')) revealed.push('{{ column | e }}'); setHidden('{{ column | e }}', !$event.target.checked)"
@@ -450,7 +461,7 @@
             </label>
           </th>
           {% for row in rows | reverse %}
-          <td class="whitespace-nowrap border-t border-slate-200 px-4 py-2 text-right tabular-nums text-slate-400 dark:border-slate-700/70 dark:text-slate-500">{{ row[column] }}</td>
+          <td class="whitespace-nowrap border-t border-slate-200 px-3 py-2 text-right sm:px-4 tabular-nums text-slate-400 dark:border-slate-700/70 dark:text-slate-500">{{ row[column] }}</td>
           {% endfor %}
         </tr>
         {% endfor %}
