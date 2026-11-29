@@ -316,7 +316,7 @@
 {% endfor %}
 </style>
 <div class="card overflow-hidden">
-  <div class="overflow-x-auto">
+  <div class="relative overflow-x-auto">
     <table data-columns-table data-hide="{{ hidden_columns | join(' ') }}" :data-hide="hidden.join(' ')"
            class="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-700">
       <thead class="bg-slate-50 dark:bg-slate-800/60">
@@ -352,7 +352,7 @@
           x-text="hidden.length">{{ hidden_columns | length }}</span>
     <span class="inline-flex transition-transform" :class="open && 'rotate-180'">{{ m.icon("chevron-down", "h-4 w-4") }}</span>
   </button>
-  <div x-show="open" style="display: none" class="overflow-x-auto border-t border-slate-200 dark:border-slate-700">
+  <div x-show="open" style="display: none" class="relative overflow-x-auto border-t border-slate-200 dark:border-slate-700">
     {# As wide as its columns: two of them spread across the card would sit a screen apart. #}
     <table data-columns-table data-listed="{{ hidden_columns | join(' ') }}" :data-listed="[...hidden, ...revealed].join(' ')"
            class="divide-y divide-slate-200 text-sm dark:divide-slate-700">

@@ -90,6 +90,14 @@
 @utility card {
   @apply rounded-2xl bg-white shadow-card dark:bg-slate-800 dark:shadow-none dark:ring-1 dark:ring-slate-700;
 }
+/* The name heading a row of a table whose figures scroll sideways past a
+   sticky first column. On a phone the column is held to 9.5rem and its names
+   wrap: as wide as its longest name, it took most of the screen and left room
+   for barely one figure beside it. From `sm` up it is that wide again. A
+   width on the cell, which sets its column's, as a max-width would not. */
+@utility row-label {
+  @apply whitespace-nowrap max-sm:w-38 max-sm:min-w-38 max-sm:whitespace-normal;
+}
 /* A row of views over the same thing, as underlined words (`aria-selected`
    marks the one showing) - the calculator's Sweep / History tabs. */
 @utility tabs {

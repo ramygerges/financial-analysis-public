@@ -251,16 +251,22 @@
   names the button for screen readers, which read the words as its
   description - and, made into an id, ties the two together, so each tip on a
   page needs a label of its own.
+
+  Under `lg` the words drop under the (i) across the whole content column
+  instead - main is the box they are placed in (base.html), and `top-auto`
+  leaves them on the (i)'s line, `mt-7` below it. Hung from an (i) at the end
+  of a page's title, as most are, a box this wide ran off the side of the
+  screen, and - there even while unseen - let the page pan sideways.
 #}
 {% macro info_tip(label="About this page", align="left", width="w-80", size="h-5 w-5") -%}
 {%- set id = "tip-" ~ (label | lower | replace(" ", "-") | replace("'", "") | replace("&", "and")) -%}
-<span class="group/info relative inline-flex align-middle">
+<span class="group/info relative inline-flex align-middle max-lg:static">
   <button type="button" aria-label="{{ label }}" aria-describedby="{{ id }}"
           class="inline-flex cursor-help items-center rounded-full p-0.5 text-slate-400 transition-colors hover:text-brand-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 dark:text-slate-500 dark:hover:text-brand-300">
     {{ icon("info-circle", size) }}
   </button>
   <span id="{{ id }}" role="tooltip"
-        class="pointer-events-none absolute top-full z-40 mt-2 {{ 'right-0' if align == 'right' else 'left-0' }} {{ width }} max-w-[calc(100vw-2rem)] rounded-lg bg-slate-900 px-3 py-2 text-left text-xs font-normal leading-relaxed tracking-normal text-white opacity-0 shadow-lg transition-opacity duration-100 group-hover/info:opacity-100 group-hover/info:delay-200 group-focus-within/info:opacity-100 dark:bg-slate-600">{{ caller() }}</span>
+        class="pointer-events-none absolute top-full z-40 mt-2 {{ 'right-0' if align == 'right' else 'left-0' }} {{ width }} max-w-[calc(100vw-2rem)] rounded-lg bg-slate-900 px-3 py-2 text-left text-xs font-normal leading-relaxed tracking-normal text-white opacity-0 shadow-lg transition-opacity duration-100 group-hover/info:opacity-100 group-hover/info:delay-200 group-focus-within/info:opacity-100 max-lg:inset-x-4 max-lg:top-auto max-lg:mt-7 max-lg:w-auto max-lg:max-w-none md:max-lg:inset-x-8 dark:bg-slate-600">{{ caller() }}</span>
 </span>
 {%- endmacro %}
 
@@ -447,13 +453,13 @@
 {% if not rows %}
 <p class="p-6 text-sm text-slate-500 dark:text-slate-400">{{ empty_message }}</p>
 {% else %}
-<div class="overflow-x-auto">
+<div class="relative overflow-x-auto">
   <table class="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-700">
     <thead>
       <tr>
-        <th scope="col" class="sticky left-0 z-10 bg-slate-50 px-4 py-2.5 text-left font-medium text-slate-500 dark:bg-slate-800/95 dark:text-slate-400">Line item</th>
+        <th scope="col" class="sticky left-0 z-10 bg-slate-50 px-3 py-2.5 text-left sm:px-4 font-medium text-slate-500 dark:bg-slate-800/95 dark:text-slate-400">Line item</th>
         {% for row in rows %}
-        <th scope="col" class="whitespace-nowrap px-4 py-2.5 text-right font-medium text-slate-500 dark:text-slate-400">{{ row.fiscal_date.strftime("%b %Y") if row.fiscal_date else "" }}</th>
+        <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-right sm:px-4 font-medium text-slate-500 dark:text-slate-400">{{ row.fiscal_date.strftime("%b %Y") if row.fiscal_date else "" }}</th>
         {% endfor %}
       </tr>
     </thead>
@@ -462,14 +468,14 @@
       {% for attr, label, fmt, group in fields %}
       {% if group != ns.current_group %}
       <tr class="bg-slate-50/70 dark:bg-slate-700/30">
-        <th colspan="{{ rows|length + 1 }}" class="sticky left-0 bg-slate-50/70 px-4 py-1.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:bg-slate-700/30 dark:text-slate-400">{{ group }}</th>
+        <th colspan="{{ rows|length + 1 }}" class="sticky left-0 bg-slate-50/70 px-3 py-1.5 text-left sm:px-4 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:bg-slate-700/30 dark:text-slate-400">{{ group }}</th>
       </tr>
       {% set ns.current_group = group %}
       {% endif %}
       <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30">
-        <th scope="row" class="sticky left-0 z-10 whitespace-nowrap bg-white px-4 py-2 text-left font-normal text-slate-700 dark:bg-slate-800 dark:text-slate-300">{{ label }}</th>
+        <th scope="row" class="row-label sticky left-0 z-10 bg-white px-3 py-2 text-left sm:px-4 font-normal text-slate-700 dark:bg-slate-800 dark:text-slate-300">{{ label }}</th>
         {% for row in rows %}
-        <td class="whitespace-nowrap px-4 py-2 text-right tabular-nums text-slate-900 dark:text-slate-100">{{ row[attr] | format_field(fmt) }}</td>
+        <td class="whitespace-nowrap px-3 py-2 text-right sm:px-4 tabular-nums text-slate-900 dark:text-slate-100">{{ row[attr] | format_field(fmt) }}</td>
         {% endfor %}
       </tr>
       {% endfor %}
@@ -574,11 +580,17 @@
   undervalued" in green, "35% overvalued" in red, and nothing at all when there
   is no comparison to make. The hover text is a sentence: `against` names the
   price - "Today's price" - and `what` the value, "this limit price".
+
+  `brief` cuts it to "20% under" on a phone, for a table's cell, which it
+  would otherwise make the widest in its column - the colour still says which.
 #}
-{% macro gap_label(percent, what, against="The price") -%}
+{% macro gap_label(percent, what, against="The price", brief=false) -%}
 {%- if percent is not none -%}
+{%- set words = percent | describe_gap -%}
 <span class="font-medium {{ 'text-emerald-600 dark:text-emerald-400' if percent >= 0 else 'text-rose-600 dark:text-rose-400' }}"
-      title="{{ against }} is {{ '{:,.0f}'.format(percent | abs) }}% {{ 'below' if percent >= 0 else 'above' }} {{ what }}">{{ percent | describe_gap }}</span>
+      title="{{ against }} is {{ '{:,.0f}'.format(percent | abs) }}% {{ 'below' if percent >= 0 else 'above' }} {{ what }}">
+  {%- if brief and words.endswith("valued") %}{{ words[:-6] }}<span class="max-sm:hidden">valued</span>{% else %}{{ words }}{% endif -%}
+</span>
 {%- endif -%}
 {%- endmacro %}
 

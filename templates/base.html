@@ -109,8 +109,11 @@
 
     <div @click="sidebarOpen = false" x-show="sidebarOpen" x-cloak class="fixed inset-0 z-30 bg-slate-900/40 md:hidden"></div>
 
-    <!-- Main content -->
-    <main class="min-w-0 flex-1 px-4 pb-12 pt-20 md:px-8 md:pt-8 lg:px-10">
+    <!-- Main content. `relative` makes it the box an info tip's words are placed in under `lg`
+         (m.info_tip). Under `md`, where it is the whole width of the screen, whatever sticks out of
+         its sides is clipped: off the screen anyway, a hover tip waiting unseen at the edge would
+         otherwise let the whole page pan sideways on a phone. -->
+    <main class="relative min-w-0 flex-1 px-4 pb-12 pt-20 max-md:overflow-x-clip md:px-8 md:pt-8 lg:px-10">
       <div class="mx-auto max-w-7xl">
         {% if demo_mode() %}
         <div class="card mb-4 flex items-start gap-3 border-l-4 border-l-amber-400 p-4" role="note">
