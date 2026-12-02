@@ -904,6 +904,22 @@ python -m pytest
 
 All FMP calls are mocked with `respx`, so the suite makes no network requests.
 
+### Provider data the public copy leaves out
+
+FMP's and Yahoo's terms don't allow their data to be passed on, so the public
+copy of this repository leaves out three files, from every commit:
+
+- `tests/fixtures/fmp_oracle_036540.json` and
+  `tests/fixtures/yahoo_lever_style_1346hk.json`: real FMP and Yahoo output
+  that `tests/test_derived_metrics.py` and `tests/test_yahoo_client.py` check
+  this app's own figures against. Without them those tests skip, saying why.
+- `app/demo_prices.json.gz`: the public demo's frozen Yahoo prices. Without it
+  the demo's real stocks have no prices while `PUBLIC_DEMO` is on;
+  `scripts/record_demo_prices.py` records it again.
+
+`scripts/publish_public_copy.sh` builds the public copy from `main` and pushes
+it. Run it again after new commits to bring the copy up to date.
+
 ### Verifying against your real data (read-only)
 
 There is an opt-in suite that runs read-only checks against the real database:

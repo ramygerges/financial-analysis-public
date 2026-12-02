@@ -14,6 +14,9 @@ committed so the check doesn't need the network or an API key.
 
 Where we deliberately differ from FMP, the test says so and pins the difference
 rather than relaxing the tolerance.
+
+FMP's terms don't allow its data to be passed on, so the public copy of this
+repository leaves the fixture out, and the tests that compare against it skip.
 """
 
 import json
@@ -25,7 +28,11 @@ import pytest
 from app.services.derived_metrics import derive, market_cap_from_price
 from app.services.fmp_parsing import parse_balance_sheet, parse_cash_flow_statement, parse_income_statement
 
-ORACLE = json.loads((Path(__file__).parent / "fixtures" / "fmp_oracle_036540.json").read_text())
+ORACLE_PATH = Path(__file__).parent / "fixtures" / "fmp_oracle_036540.json"
+ORACLE = json.loads(ORACLE_PATH.read_text()) if ORACLE_PATH.exists() else None
+needs_oracle = pytest.mark.skipif(
+    ORACLE is None, reason="needs FMP's figures for 036540.KQ, which the public copy leaves out"
+)
 COMPANY_ID = 1
 PERIOD = "annual"
 
@@ -101,6 +108,8 @@ def _by_date(rows):
 
 def oracle_years():
     """Fiscal dates where the fixture has all four payloads."""
+    if ORACLE is None:
+        return []
     income, balance = _by_date(ORACLE["income"]), _by_date(ORACLE["balance"])
     cash_flow, metrics = _by_date(ORACLE["cash_flow"]), _by_date(ORACLE["key_metrics"])
     return sorted(set(income) & set(balance) & set(cash_flow) & set(metrics), reverse=True)
@@ -128,10 +137,12 @@ def derived_for(date_str):
     )
 
 
+@needs_oracle
 def test_the_fixture_covers_a_meaningful_history():
     assert len(oracle_years()) >= 14
 
 
+@needs_oracle
 @pytest.mark.parametrize("date_str", oracle_years())
 @pytest.mark.parametrize("field", EXACT_FIELDS)
 def test_matches_fmp_exactly(date_str, field):
@@ -145,6 +156,7 @@ def test_matches_fmp_exactly(date_str, field):
     assert actual == pytest.approx(expected, rel=0.005)
 
 
+@needs_oracle
 @pytest.mark.parametrize("date_str", oracle_years())
 def test_tangible_book_value_includes_minority_interest(date_str):
     """
@@ -183,6 +195,7 @@ PER_SHARE_FIELDS = [
 SHARE_COUNT_MOVED = {"2019-12-31", "2018-12-31", "2017-12-31"}
 
 
+@needs_oracle
 @pytest.mark.parametrize("date_str", [d for d in oracle_years() if d not in SHARE_COUNT_MOVED])
 @pytest.mark.parametrize("field", PER_SHARE_FIELDS)
 def test_per_share_figures_match_when_the_share_count_was_stable(date_str, field):
@@ -193,6 +206,7 @@ def test_per_share_figures_match_when_the_share_count_was_stable(date_str, field
     assert getattr(ours, field) == pytest.approx(expected, rel=0.005)
 
 
+@needs_oracle
 @pytest.mark.parametrize("date_str", sorted(SHARE_COUNT_MOVED))
 def test_per_share_divergence_is_bounded_when_shares_moved(date_str):
     """Not a match, but it must stay a share-count difference rather than drift."""
@@ -200,6 +214,7 @@ def test_per_share_divergence_is_bounded_when_shares_moved(date_str):
     assert ours.revenue_per_share == pytest.approx(published["revenuePerShare"], rel=0.15)
 
 
+@needs_oracle
 def test_every_field_the_analysis_surfaces_actually_gets_populated():
     """
     The regression that would matter most in production: a DART company ingests
@@ -232,6 +247,7 @@ def test_derivation_survives_completely_missing_statements():
     assert result.pe_ratio is None
 
 
+@needs_oracle
 def test_zero_denominators_produce_none_not_an_exception():
     income = parse_income_statement(
         {**_by_date(ORACLE["income"])[oracle_years()[0]], "netIncome": 0, "revenue": 0}, COMPANY_ID, PERIOD

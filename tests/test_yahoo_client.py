@@ -11,6 +11,8 @@ Which makes 1346.HK the ideal subject - a ticker FMP covers completely, so its
 published numbers are an oracle for whether the fallback agrees.
 
 The fixture is real output from both, committed so these run without network.
+Neither provider's terms allow its data to be passed on, so the public copy of
+this repository leaves the fixture out, and the tests that read it skip.
 """
 
 import json
@@ -31,9 +33,12 @@ from app.services.yahoo_client import (
     _prefix,
 )
 
-FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "yahoo_lever_style_1346hk.json").read_text())
-FMP_INCOME = {row["date"]: row for row in FIXTURE["fmp_income"]}
-FMP_METRICS = {row["date"]: row for row in FIXTURE["fmp_key_metrics"]}
+FIXTURE_PATH = Path(__file__).parent / "fixtures" / "yahoo_lever_style_1346hk.json"
+FIXTURE = json.loads(FIXTURE_PATH.read_text()) if FIXTURE_PATH.exists() else None
+FMP_INCOME = {row["date"]: row for row in FIXTURE["fmp_income"]} if FIXTURE else {}
+needs_fixture = pytest.mark.skipif(
+    FIXTURE is None, reason="needs Yahoo's and FMP's figures for 1346.HK, which the public copy leaves out"
+)
 
 
 def rows(kind):
@@ -46,6 +51,7 @@ class TestPeriodPrefix:
         assert _prefix(period) == expected
 
 
+@needs_fixture
 class TestAgreementWithFMP:
     """
     The headline check: for a company both cover, the fallback must produce the
@@ -78,6 +84,7 @@ class TestAgreementWithFMP:
         assert FIXTURE["profile"]["companyName"] == "Lever Style Corporation"
 
 
+@needs_fixture
 class TestStatementsSurviveTheParser:
     """A dict failing the required-field gate is dropped silently by ingestion."""
 
@@ -104,6 +111,7 @@ class TestStatementsSurviveTheParser:
         assert cash_flow.get("depreciationAndAmortization") is not None
 
 
+@needs_fixture
 class TestBalanceSheetIntegrity:
     def test_current_and_non_current_assets_sum_to_total(self):
         for row in rows("balance"):
