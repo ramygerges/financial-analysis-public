@@ -149,6 +149,9 @@ class TestWrites:
         assert huge.status_code == 413
 
 
+@pytest.mark.skipif(
+    not demo_prices.SNAPSHOT.exists(), reason="needs Yahoo's price snapshot, which the public copy leaves out"
+)
 class TestPrices:
     async def test_real_stocks_come_from_the_snapshot_and_never_from_yahoo(self, public, no_network):
         async with YahooClient() as client:
